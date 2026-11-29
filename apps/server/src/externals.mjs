@@ -11,6 +11,14 @@
  *   ① 命令在不在；② 网关端口通不通；③ 怎么装、怎么让它常驻。
  * 这样它**怎么更新都不用动我们一行代码** —— 这正是不把它做成"插件"的意义。
  *
+ * ── 2026-11-29 起，这张表里分**两种**外部件 ──────────────────────────────
+ * · **只探测的**（magpie）：装法归它自己（官方脚本 / 官方下载口 / 它自己的 daemon），
+ *   我们只报"装没装、端口通不通"，从不代它起停。
+ * · **可托管的**（`manage` 字段，目前是词元驿站 tokenstation）：用户在自己的项目里，
+ *   愿意被班底按开关拉起 —— 因为"它没开，员工就用不上模型"这不是它自己的运维问题，
+ *   是班底的用户体验问题。托管口径见 `externals-run.mjs`：
+ *   **开 = 启动时拉起，关 = 不拉，崩了不管**（不做崩溃重启、不做自动降级 —— 弱绑定，用户定的）。
+ *
  * ⚠️ 安装/常驻命令都写在**这张表里**，跟运行时那份命令表同理：
  * 控制面只能发**外部件 id + 哪一步**，命令由**那台机器**自己查表 —— 递不出任意命令。
  */
@@ -20,6 +28,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { pathDirs } from './path-env.mjs';
+import { repoRoot } from './config.mjs';
 
 export const EXTERNALS = {
   magpie: {
@@ -147,6 +156,37 @@ export const EXTERNALS = {
       'linux arm64': 'https://usemagpie.ai/download/linux-arm64',
     },
   },
+  /**
+   * 词元驿站（token-station，2026-11-29）—— 自己的项目，所以**可托管**。
+   *
+   * 为什么它和 magpie 不同、值得单独一个 `manage`：magpie 是别人家的软件，我们只敢
+   * "看着"（装法、常驻都归它自己）；词元驿站是我们自己的源码，可以约定"按这几个参数起、
+   * 把端口钉死"。而用户的真实痛点是「它没开 → 员工就用不上模型」—— 这个只能靠班底
+   * 启动时顺手把它拉起来解决，界面上提醒一句是没有用的（用户已经这么说过）。
+   *
+   * ⚠️ **端口必须钉死**：它默认 18900，但**端口冲突时会自动挑一个可用的**（`cli.mjs` 的
+   * usage 写着"冲突时自动选择可用端口"）。托管形态下那个"自动"是毒药 —— 拉起来之后
+   * 班底不知道它落在哪个端口，后面所有调用都打偏。所以 `argv` 里显式给 `--port`。
+   *
+   * ⚠️ **只认 headless 那个入口**（`packages/standalone/cli.mjs`），不认 exe：桌面版是
+   * Tauri 壳，起来会开它自己的窗口，那是"用户自己在用"，不是"班底在托管一个服务"。
+   */
+  tokenstation: {
+    id: 'tokenstation',
+    label: '词元驿站',
+    note: '本机模型网关：免费池与账号渠道统一成一个 OpenAI 兼容入口，员工直接用它跑活。数据都在本机。',
+    home: 'https://github.com/shepherd-chenxs/token-station',
+    gatewayPort: 18900,
+    /** 可托管（按开关起停）。字段含义见 externals-run.mjs 的文件头 */
+    manage: {
+      /** 运行体 = 源码目录里的这个入口（相对 dir） */
+      entry: ['packages', 'standalone', 'cli.mjs'],
+      /** 它的 engines 要求；低于这个版本的 node 起不来，界面要照实说，别让用户对着超时猜 */
+      minNode: 22,
+      /** 钉端口 + 把它的数据目录放进班底的数据目录（清理时一起走，不散落在用户家目录） */
+      argv: (port, dataDir) => ['--port', String(port), '--data-dir', dataDir],
+    },
+  },
 };
 
 /** 一层层找"它装哪儿了"——不 spawn，纯看文件（心跳里每秒都可能跑，要便宜） */
@@ -167,6 +207,53 @@ const HOMES = {
     magpie: () => [path.join(os.homedir(), '.config', 'magpie'), path.join(os.homedir(), 'AppData', 'Local', 'magpie')],
   },
 };
+
+/**
+ * 「可托管」外部件的**运行体在哪儿** —— 不是一个 exe，是一个**源码目录**
+ * （目录里按 `manage.entry` 拼出入口）。只有声明了 `manage` 的才走这条路。
+ *
+ * 顺序即优先级：环境变量 > 常见位置。**账本里配的那个更优先**，但它不在这张表里 ——
+ * 这张表是纯声明，不碰数据（与文件头"只认命令与端口"同一条边界）。
+ *
+ * 为什么默认能猜中：开发/自托管时两个仓库通常并排放 —— bandi 在
+ * `E:\CodeSpace\github\bandi`，token-station 就在隔壁，这条能省掉一次手填。
+ */
+const SOURCE_DIRS = {
+  tokenstation: () => {
+    const out = [];
+    const env = String(process.env.BANDI_TOKENSTATION_DIR ?? '').trim();
+    if (env) out.push(path.resolve(env));
+    out.push(path.join(path.dirname(repoRoot), 'token-station'));
+    out.push(path.join(os.homedir(), 'token-station'));
+    return out;
+  },
+};
+
+/** 这个外部件可托管的运行体候选目录（保序、去重）；不含账本里配的那个（那是调用方的事） */
+export function sourceCandidates(id) {
+  const seen = new Set();
+  const out = [];
+  for (const d of SOURCE_DIRS[id]?.() ?? []) {
+    const abs = path.resolve(d);
+    const key = abs.toLowerCase(); // Windows 上大小写不敏感，别把同一个目录算两次
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(abs);
+  }
+  return out;
+}
+
+/** 目录里有没有这个外部件的入口；有就返回入口绝对路径，否则 null */
+export function entryIn(id, dir) {
+  const e = EXTERNALS[id];
+  if (!e?.manage || !dir) return null;
+  const p = path.join(String(dir), ...e.manage.entry);
+  try {
+    return fs.existsSync(p) ? p : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * 在 PATH 上找 —— 用户态装的那种（Linux 上是 `~/.local/bin/magpie`）通常就这么能看见。
@@ -227,7 +314,7 @@ function whereIs(id) {
 }
 
 /** 端口通不通。超时卡在 300ms —— 端口被防火墙吞掉时别把心跳拖住 */
-function portOpen(port, timeoutMs = 300) {
+export function portOpen(port, timeoutMs = 300) {
   return new Promise((resolve) => {
     let settled = false;
     const done = (ok) => {
@@ -293,13 +380,22 @@ export async function declared() {
      * 而"端口在应答"这件事骗不了人：能应答就说明它确实装着并在跑。
      */
     const installed = !!where || gateway === true || panel === true;
+    /*
+     * 可托管的那种**没有 exe**（词元驿站是源码目录里的 `packages/standalone/cli.mjs`），
+     * 上面三条判据全落空 → 不跑的时候会被当成"没装"，界面上给一颗装不了的安装钮。
+     * 所以补一条：常见位置里有它的入口，也算装过。账本里手配的那个目录这里看不到
+     * （这张表不碰数据），由前端拿 `managed[].dir` 兜 —— 两处都判，别只修一边。
+     */
+    const manageDir = e.manage ? (sourceCandidates(e.id).find((d) => entryIn(e.id, d)) ?? '') : '';
     out.push({
       id: e.id,
       label: e.label,
-      installed,
-      where: where ?? '',
+      installed: installed || !!manageDir,
+      where: where ?? manageDir,
       gateway,
       gatewayPort: e.gatewayPort ?? null,
+      /** 能不能被班底按开关起停（现在只有词元驿站）。界面的开关只画在这个为真的卡上 */
+      manageable: !!e.manage,
       panelKind: win ? 'app' : 'web',
       panel,
       panelPort: win ? null : (e.panelPort ?? null),
@@ -413,6 +509,10 @@ export function publicExternals(platform = process.platform) {
       panelPort: win ? null : (e.panelPort ?? null),
       installCmd: spec?.cmd ?? null,
       serveCmd: e.serve?.[win ? 'win32' : 'posix']?.cmd ?? null,
+      /** 可托管？给前端画「随班底启动」开关用；`entry` 只是给人看的一句话，别拿去拼路径 */
+      manage: e.manage
+        ? { gatewayPort: e.gatewayPort ?? null, minNode: e.manage.minNode ?? null, entry: e.manage.entry.join('/') }
+        : null,
       // 一键装不了时的兜底：官方固定下载口（浏览器点开就能拿到安装包）
       downloadUrl: e.download?.[plat.toLowerCase()] ?? null,
       /**

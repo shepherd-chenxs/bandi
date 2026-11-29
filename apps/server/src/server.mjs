@@ -50,6 +50,8 @@ import { runChain } from './routes/chain.mjs';
 // 飞书通道的服务端本体（不是路由）：启动时要 bootSync 把旧配置迁给对应员工
 import * as feishu from './feishu.mjs';
 import { handleLocal } from './routes/local.mjs';
+// 「可托管」外部件的启停（2026-11-29）：开关在插件页，拉起在这里 —— 口径见该文件头
+import * as externalsRun from './externals-run.mjs';
 // 身份中枢进门（2026-11-06）：`GET /hub/enter?ticket=…` —— 验票 → 查本地授权表 → 发会话
 import { handleHub } from './routes/hub.mjs';
 import * as hub from './hub/join.mjs';
@@ -921,6 +923,21 @@ server.listen(port, SERVER.boundHost, () => {
    * 这里立个旗，`issueRunCredential` 见到没有它就当场警告 —— 别再让下一轮人靠猜。
    */
   globalThis.__BANDI_SERVING = true;
+
+  /*
+   * 可托管外部件（2026-11-29）：账本里开了「随班底启动」的，这一下把它们拉起来。
+   *
+   * **不 await、不拦启动** —— 一个模型网关没起来，不该让人连班底界面都打不开
+   * （与上面那些「XX 失败不影响启动」同一条口径）。它自己会把成败打到标准输出与
+   * `数据目录/logs/external-<id>.log`，界面上再显示状态。
+   *
+   * 崩了不管、不重启、不换备用源 —— 用户 2026-11-29 明确要的是**开关**，不是强绑定。
+   *
+   * 退出时收掉**我们自己起的**那些（`shutdownAll` 只认 spawn 出来的 pid，用户自己开的
+   * 一律不碰）。挂在 `exit` 上而不是 SIGINT：那是个同步钩子，不会抢在别处的收尾逻辑前面。
+   */
+  void externalsRun.startEnabled();
+  process.on('exit', () => externalsRun.shutdownAll());
 });
 
 /*

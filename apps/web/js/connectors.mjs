@@ -515,19 +515,46 @@ export function plgCardHTML(c) {
  * 没有"停用/卸载"（那是插件和连接器的语义，独立软件去它自己的安装器里卸）。
  */
 
+/**
+ * PUT 一条 JSON（2026-11-29）：`ui.mjs` 的 `post` 只会发 POST，而本机外部件的开关/目录
+ * 是 PUT 语义。不去改那个公共封装（动它要过全仓的调用方），这里就地补一个。
+ */
+const putJson = (p, d) =>
+  api(p, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d ?? {}) });
+
 /** 本机外部件现状（probed）；接口没拉到就空 —— 整段不画，别挡插件/连接器 */
 export const extSoftware = () => S.extSoftware?.externals ?? [];
+
+/**
+ * 「可托管」那几条的**开关状态**（2026-11-29）：`/api/local/externals` 的 `managed` 栏。
+ *
+ * 跟 `externals` 分开是服务端定的（一份是端口探测、一份要读账本）。老服务端没有这一栏
+ * → 返回 null → 界面上**一个开关也不画**（不是画个默认关着，那会误导）。
+ */
+export const extManaged = (id) => (S.extSoftware?.managed ?? []).find((x) => x.id === id) ?? null;
 
 /** 清单条目 + 现状 + 最近任务 合成一张软件卡（「公开」「已安装」两处共用同一个样子） */
 function swCardHTML(e, probedList) {
   const p = (probedList ?? []).find((x) => x.id === e.id);
-  const installed = !!p?.installed;
+  const m = extManaged(e.id);                       // 可托管的那条（词元驿站）：开关状态
+  /* 可托管的那种没有 exe：账本里配了目录也算"装过"（服务端探测看不到账本，见 declared 的注释） */
+  const installed = !!p?.installed || !!m?.dir;
   const t = S.extSoftware?.tasks?.[e.id] ?? null;   // 最近一次装/起任务 —— 服务端存的，刷新照样在
   const busy = !installed && !!t && !t.done;        // 排队/执行中：按钮收起来，别让人重复点
   const tags = [
     '<span class="set-tag">独立软件</span>',
     installed ? '<span class="set-tag">已安装</span>' : '',
-    installed && p.gateway ? '<span class="set-tag">网关在跑</span>' : '',
+    /* 可托管的报**开关与本机进程**（这三态是用户关心的）；其余（magpie）报网关在不在 ——
+       它归它自己管，班底没有开关可给 */
+    m
+      ? m.running
+        ? '<span class="set-tag">运行中</span>'
+        : m.enabled
+          ? '<span class="set-tag">已开 · 没在跑</span>'
+          : '<span class="set-tag">已关闭</span>'
+      : installed && p.gateway
+        ? '<span class="set-tag">网关在跑</span>'
+        : '',
     busy ? `<span class="set-tag">${t.running ? '安装中…' : '排队中…'}</span>` : '',
     !installed && t?.status === 'failed' ? '<span class="set-tag">上次没装成</span>' : '',
   ]
@@ -646,12 +673,36 @@ export function openPlgDetail(kind, id) {
     if (!e) return;
     const p = extSoftware().find((x) => x.id === id);
     $('plgDlgTitle').textContent = '软件详情';
+    const mv = extManaged(id);
     const tags = [
       '<span class="set-tag">独立软件</span>',
-      p?.installed ? '<span class="set-tag">已安装</span>' : '<span class="set-tag">未安装</span>',
+      p?.installed || mv?.dir ? '<span class="set-tag">已安装</span>' : '<span class="set-tag">未安装</span>',
     ].join('');
     const bits = [];
     if (p?.where) bits.push(`<div class="plg-meta">装在：${esc(p.where)}</div>`);
+    /* 可托管（2026-11-29，词元驿站）：**开关 + 现在怎么样 + 目录**。
+       开关的语义是"班底启动时拉不拉它"，不是"立刻起停" —— 所以下面另给一颗即时按钮，
+       否则用户拨了开关发现没反应（要等下次重启才生效），会以为坏了。 */
+    if (mv) {
+      const why = mv.running
+        ? `正在跑（端口 ${mv.gatewayPort} 在应答）${mv.pid ? ' · 班底起的' : ' · 不是班底起的，关开关也不会停它'}`
+        : mv.enabled
+          ? (mv.error ? `开着，但没在跑：${mv.error}` : '开着，但现在没跑 —— 点下面「立即启动」')
+          : '关着。开了之后，班底每次启动会把它拉起来';
+      bits.push(`
+        <div class="plg-sw">
+          <label class="switch"><input type="checkbox" data-ext-enabled="${esc(id)}"${mv.enabled ? ' checked' : ''} /><span></span></label>
+          <div class="plg-sw-text"><b>随班底启动</b><div class="plg-meta">${esc(why)}</div></div>
+        </div>`);
+      if (!mv.dir) {
+        bits.push('<div class="plg-warn">还不知道它的源码目录 —— 填一次（要含 packages/standalone/cli.mjs），记住之后不用再填。</div>');
+      }
+      bits.push(`
+        <div class="plg-dirrow">
+          <input data-ext-dir="${esc(id)}" placeholder="源码目录，例如 D:\\code\\token-station" value="${esc(mv.dir || '')}" />
+          <button data-dlg-act="ext-save-dir">保存目录</button>
+        </div>`);
+    }
     if (p?.gatewayPort) bits.push(`<div class="plg-meta">网关（127.0.0.1:${p.gatewayPort}）：${p.gateway ? '在应答 ✓' : '没起'}</div>`);
     /* 面板分两种形态（2026-11-04 用户纠正）：Windows 上 magpie 是桌面软件，面板是它自己的窗口（不是网页）；
        Linux 上才是网页（端口 3430）。别在 Windows 上报"端口 3430 没起"——那是拿网页的尺子量窗口。 */
@@ -691,6 +742,15 @@ export function openPlgDetail(kind, id) {
     else if (p?.installed && panelUp) acts = `<button class="primary" data-dlg-act="ext-panel">打开它的面板</button>`;
     else if (p?.installed && p.panelKind === 'web' && e.serveCmd) acts = `<button class="primary" data-dlg-act="ext-serve">把它的面板起起来</button>`;
     if (e.home) acts += `<button data-dlg-act="ext-home">打开官网</button>`;
+    /* 可托管：开关管"下次启动拉不拉"，这颗管"现在就起"。两颗分开是刻意的 —— 见上面 why 那段 */
+    if (mv) {
+      acts =
+        mv.running
+          ? mv.pid
+            ? `<button data-dlg-act="ext-stop">停止</button>${acts}`
+            : acts // 不是班底起的：不给停（停了是替用户做主，他可能正拿它调别的客户端）
+          : `<button class="primary" data-dlg-act="ext-start">立即启动</button>${acts}`;
+    }
     body.innerHTML = `
       <div class="plg-d-head">
         <div class="plg-ico" style="--ico-c:${CAT_COLORS.软件}">${PLG_ICONS.软件}</div>
@@ -747,9 +807,56 @@ export function openPlgDetail(kind, id) {
           }
         } else if (act === 'ext-home') {
           window.open(e.home, '_blank', 'noopener');
+        } else if (act === 'ext-start' || act === 'ext-stop') {
+          /* 立刻起/停（2026-11-29）。起不来服务端回 409 并带原因（目录没配 / node 太旧 /
+             端口被占）—— `api` 会把它抛成 Error，这里照原话给用户看，别吞成"操作失败"。 */
+          el.disabled = true;
+          try {
+            await post(`/api/local/externals/${act === 'ext-start' ? 'start' : 'stop'}`, { id });
+            toast(act === 'ext-start' ? '起来了。' : '停了。');
+            dlg.close();
+            await repaintExtensions();
+            renderList();
+          } catch (err) {
+            el.disabled = false;
+            toast(err.message, 'error');
+            await repaintExtensions();   // 状态可能已经变了（比如端口被别人占），重画一次
+          }
+        } else if (act === 'ext-save-dir') {
+          const input = body.querySelector(`[data-ext-dir="${id}"]`);
+          el.disabled = true;
+          try {
+            await putJson('/api/local/externals/dir', { id, dir: input?.value ?? '' });
+            toast('记下了。');
+            dlg.close();
+            await repaintExtensions();
+            renderList();
+          } catch (err) {
+            el.disabled = false;
+            toast(err.message, 'error');
+          }
         }
       };
     });
+    /* 开关（2026-11-29）：拨了就写账本。**不顺手起停** —— 那颗是旁边的「立即启动」 */
+    const sw = body.querySelector('[data-ext-enabled]');
+    if (sw) {
+      sw.onchange = async () => {
+        const on = sw.checked;
+        sw.disabled = true;
+        try {
+          await putJson('/api/local/externals/enabled', { id, enabled: on });
+          toast(on ? '开了 —— 下次班底启动会把它拉起来。' : '关了 —— 下次班底启动不会再拉它。');
+          await repaintExtensions();
+          renderList();
+          dlg.close();
+        } catch (err) {
+          sw.checked = !on;   // 写不进去就把开关拨回去，别让界面显示一个没生效的状态
+          sw.disabled = false;
+          toast(err.message, 'error');
+        }
+      };
+    }
     dlg.showModal();
     return;
   }

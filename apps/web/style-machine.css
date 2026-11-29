@@ -189,6 +189,15 @@ button.expert-fire:hover { color: var(--bad); border-color: var(--bad);
 /* 动作条吸底（margin-top:auto）：内容短的也不悬在半空，长的被正文滚动区顶住不越界 */
 #plgDlg .dlg-actions { margin: 12px -20px -20px; margin-top: auto; padding: 13px 20px;
   background: var(--panel); border-top: 1px solid var(--line); justify-content: flex-end; }
+/* 可托管外部件的「随班底启动」开关（2026-11-29）—— 开关本身复用 style-ide.css 的 .switch */
+.plg-sw { display: flex; align-items: flex-start; gap: 10px; margin: 12px 0 2px; }
+.plg-sw .switch { flex: 0 0 auto; margin-top: 1px; }
+.plg-sw-text { flex: 1; min-width: 0; }
+.plg-sw-text > b { font-size: 13px; font-weight: 500; color: var(--text); }
+/* 目录那一行：输入框吃满、按钮不吃满（全局 input 是 width:100%，这里要靠 flex 掰回来） */
+.plg-dirrow { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.plg-dirrow > input { flex: 1; min-width: 0; width: auto; }
+.plg-dirrow > button { flex: 0 0 auto; }
 .exd-role .exd-on { color: var(--ok); }
 /* 简介跟在姓名下面（头像右侧那块），与页签上方留出间距 */
 .exd-intro { margin-top: 6px; font-size: 13px; line-height: 1.7; color: var(--text); }

@@ -10,6 +10,9 @@ import { sendJson, fail, readBody, readRawBody } from '../http.mjs';
 import { dataDir, dbPath } from '../config.mjs';
 import * as store from '../store.mjs';
 import * as externals from '../externals.mjs';
+// 「可托管」外部件的开关与起停（2026-11-29，词元驿站第一例）。口径见该文件头：
+// 开 = 班底启动时拉起 / 关 = 不拉 / 崩了不管
+import * as externalsRun from '../externals-run.mjs';
 import * as localMode from '../local-mode.mjs';
 // 本机接口的**接口级授权**（2026-10-31 IAM §8.5 / 姊妹文档 v5）：声明式、默认拒绝
 import { authorizeLocal } from '../security/local-policy.mjs';
@@ -180,8 +183,57 @@ export async function handleLocal(req, res, url) {
            那条，点开 401 —— 节点那边一直是对的，只有本机忘了走同一套。 */
         externals: await externals.withPanelUrls(await externals.declared()),
         catalog: externals.publicExternals(`${process.platform} ${process.arch}`),
+        /* 可托管的那几个此刻的样子（2026-11-29）：开关、目录、端口在不在、是不是班底起的。
+           单独一栏而不是塞进 externals 每一条里 —— 上面那份是**探测**（每次都要等端口，
+           300ms 一条），这份要读账本，两件事别搅在一起。 */
+        managed: await externalsRun.states(),
         tasks,
       }), true;
+    }
+
+    /* ------------------------------------------- 可托管外部件：开关与起停（2026-11-29）
+     * 四条动作，全部只对声明了 `manage` 的外部件有效（现在只有词元驿站）。
+     *   PUT  enabled  {id, enabled}  开 / 关。**只写账本** —— 语义是"下次班底启动时拉不拉"；
+     *                                要立刻看到效果走下面那条 start（两件事混在一起，点一下
+     *                                开关得等 15 秒，用户会以为卡死）
+     *   POST start / stop  {id}      立刻起 / 停。start 幂等（端口通就 reused，不拉第二份）；
+     *                                stop 只关**班底起的那个**，用户自己开的一律不动（他可能
+     *                                正拿它调别的客户端）
+     *   PUT  dir      {id, dir}      指定源码目录（没猜中的机器上手填一次，写进账本）
+     *
+     * ⚠️ **id 走 body 不走路径**：本机授权表（security/local-policy.mjs 的 rowFor）是**精确
+     * 路径**匹配，不认 `/externals/:id/start` 这种带参路径。要带参就得改匹配器 ——
+     * 那是给一条接口动地基，不划算；`/api/local/hosts/add` 这些老接口也是这么处理的。
+     *
+     * 起不来回 409 而不是 5xx：那是"目录没配 / node 太旧 / 端口被占"这类**环境没就绪**，
+     * 话要照实说给用户看，不是服务端出 bug。
+     */
+    const extAct = { '/api/local/externals/enabled': 'enabled', '/api/local/externals/dir': 'dir', '/api/local/externals/start': 'start', '/api/local/externals/stop': 'stop' }[url.pathname];
+    if (extAct) {
+      const body =
+        req.method === 'PUT' || req.method === 'POST' ? await readBody(req) : null;
+      const extId = String(body?.id ?? '').trim();
+      if (!extId) return fail(res, 400, 'E1129', '要指定外部件 id'), true;
+
+      if (extAct === 'enabled' && req.method === 'PUT') {
+        const r = externalsRun.setEnabled(extId, body?.enabled === true);
+        if (r.error) return fail(res, 400, 'E1129', r.error), true;
+        return sendJson(res, 200, { managed: await externalsRun.states() }), true;
+      }
+      if (extAct === 'dir' && req.method === 'PUT') {
+        const r = externalsRun.setDir(extId, body?.dir);
+        if (r.error) return fail(res, 400, 'E1129', r.error), true;
+        return sendJson(res, 200, { managed: await externalsRun.states() }), true;
+      }
+      if (extAct === 'start' && req.method === 'POST') {
+        const r = await externalsRun.start(extId);
+        return sendJson(res, r.running ? 200 : 409, { ...r, managed: await externalsRun.states() }), true;
+      }
+      if (extAct === 'stop' && req.method === 'POST') {
+        const r = await externalsRun.stop(extId);
+        return sendJson(res, 200, { ...r, managed: await externalsRun.states() }), true;
+      }
+      return fail(res, 405, 'E1129', `这个接口不支持 ${req.method}`), true;
     }
 
     /* ------------------------------------------------------------------------ 导出 */

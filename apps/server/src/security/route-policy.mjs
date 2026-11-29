@@ -69,6 +69,12 @@ export const ROUTES = [
   { id: 'local.status', m: ['GET'], path: p('/api/local/status'), auth: 'local' },
   // 外部件现状（2026-11-04）：插件页「软件」商店条目 —— 只读
   { id: 'local.externals', m: ['GET'], path: p('/api/local/externals'), auth: 'local' },
+  // 可托管外部件的开关与起停（2026-11-29，词元驿站第一例）——
+  // id 走 body 不走路径：local-policy 的 rowFor 是精确路径匹配，带参路径登记不进去
+  { id: 'local.externals.enabled', m: ['PUT'], path: p('/api/local/externals/enabled'), auth: 'local' },
+  { id: 'local.externals.dir', m: ['PUT'], path: p('/api/local/externals/dir'), auth: 'local' },
+  { id: 'local.externals.start', m: ['POST'], path: p('/api/local/externals/start'), auth: 'local' },
+  { id: 'local.externals.stop', m: ['POST'], path: p('/api/local/externals/stop'), auth: 'local' },
   { id: 'local.backups', m: ['GET'], path: p('/api/local/backups'), auth: 'local' },
   { id: 'local.export', m: ['POST'], path: p('/api/local/export'), auth: 'local' },
   { id: 'local.import', m: ['POST'], path: p('/api/local/import'), auth: 'local' },

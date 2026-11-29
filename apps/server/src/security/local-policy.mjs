@@ -27,6 +27,19 @@ export const LOCAL_POLICY = [
   { method: 'GET', path: '/api/local/status', principals: ['user'], secret: 'never' },
   // 外部件现状（2026-11-04）：插件页「软件」商店条目要画"装没装、网关/面板通不通" —— 只读
   { method: 'GET', path: '/api/local/externals', principals: ['user'], secret: 'never' },
+  /*
+   * 可托管外部件的开关与起停（2026-11-29，词元驿站第一例）。
+   *
+   * 只读那条是 `never`，这四条是 `network` —— 因为它们**动进程**（起/停/改目录）。
+   * 本机终端与桌面壳（loopback）零摩擦：用户点一下开关不该被要求填秘密；从局域网或反代
+   * 进来则必须带 `X-Bandi-Local` —— 起停是能影响"员工还能不能干活"的动作，不能裸奔。
+   * 不选 `always`：桌面壳自己就是 loopback，`always` 会让界面上的开关永远 E4097（与
+   * 导出/导入踩过的那条同一个坑，见下面 POST export 的注释）。
+   */
+  { method: 'PUT', path: '/api/local/externals/enabled', principals: ['user'], secret: 'network' },
+  { method: 'PUT', path: '/api/local/externals/dir', principals: ['user'], secret: 'network' },
+  { method: 'POST', path: '/api/local/externals/start', principals: ['user'], secret: 'network' },
+  { method: 'POST', path: '/api/local/externals/stop', principals: ['user'], secret: 'network' },
   { method: 'GET', path: '/api/local/backups', principals: ['user'], secret: 'never' },
 
   /*
