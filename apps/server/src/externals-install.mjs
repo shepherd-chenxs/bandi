@@ -68,6 +68,16 @@ async function downloadOne(url, dest, onBytes) {
 }
 
 async function download(dist, dest, log) {
+  /*
+   * 不是 http(s) 的一律当**本地文件**（绝对路径、`file://`、内网共享盘）。
+   * 为什么留这条：包发 Release 之前总得能试；内网分发也不必先架个 HTTP 服务。
+   */
+  if (!/^https?:\/\//i.test(dist.url)) {
+    const local = path.resolve(dist.url.replace(/^file:\/\//i, ''));
+    log(`用本地包：${local}\n`);
+    fs.copyFileSync(local, dest);
+    return { url: `本地 ${local}`, bytes: fs.statSync(dest).size };
+  }
   const tries = urlsFor(dist);
   const fails = [];
   for (const [i, url] of tries.entries()) {

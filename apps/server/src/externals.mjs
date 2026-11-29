@@ -200,7 +200,12 @@ export const EXTERNALS = {
      */
     install: {
       dist: {
-        url: 'https://github.com/shepherd-chenxs/token-station/releases/latest/download/token-station-standalone.zip',
+        /**
+         * 地址。`BANDI_TOKENSTATION_URL` 可以整个换掉 —— 本地包、内网共享盘的绝对路径都行
+         * （发 Release 之前、或者内网分发时不用改代码；见 externals-install 的本地文件分支）。
+         */
+        url: process.env.BANDI_TOKENSTATION_URL
+          || 'https://github.com/shepherd-chenxs/token-station/releases/latest/download/token-station-standalone.zip',
         /** 直连 GitHub 卡住时的前缀镜像（与 magpie 同款）。只当前缀，文件名不变 */
         mirrors: ['https://gh-proxy.com/'],
         /**

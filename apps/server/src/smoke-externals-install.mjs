@@ -177,6 +177,14 @@ try {
   check('新内容进来了', fs.readFileSync(path.join(r6.dir, 'packages', 'standalone', 'cli.mjs'), 'utf8').includes('v2'));
   check('旧版本的残留没了', !fs.existsSync(path.join(target, 'stale.txt')));
   check('没留下 .old- 目录', !fs.readdirSync(path.join(tmp, 'externals')).some((n) => n.includes('.old-')));
+
+  /* ------------------------------------- ⑦ 本地文件也能装（发 Release 之前） */
+  console.log('\n⑦ 本地包不走 HTTP');
+  const localZip = path.join(tmp, 'local.zip');
+  fs.writeFileSync(localZip, good('local'));
+  const r7 = await installDist('tokenstation', { url: localZip, requires: ['src/core/runtime.js'] });
+  check('装上了', fs.readFileSync(path.join(r7.dir, 'packages', 'standalone', 'cli.mjs'), 'utf8').includes('local'));
+  check('报的是本地来源', r7.url.startsWith('本地 '), r7.url);
 } finally {
   await new Promise((r) => server.close(r));
   fs.rmSync(tmp, { recursive: true, force: true });
