@@ -29,7 +29,7 @@ mod shell;
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
 use tauri::webview::PageLoadEvent;
@@ -68,6 +68,41 @@ const SHOW_FALLBACK: Duration = Duration::from_secs(6);
 
 /// 窗口只露一次脸。`on_page_load` 可能因为重定向/二次导航来好几次，别重复 show。
 static SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// 小登录窗的尺寸（逻辑像素）。
+///
+/// 登录窗内容（2026-11-29 五次收紧后）：**没有卡片、没有标签行、没有副标题**，
+/// 一列 340px 宽、整块 321px 高（实测；错误态把脚注那行换成红字，高度仍是 321 ——
+/// 两态同高，表单绝不跳）。内容在壳里**靠上**摆：标题栏底 → 标识固定 26px，
+/// 多出来的高度全部给脚下（`html.tb-shell .wrap` 的 `margin-bottom: auto`）。
+/// 432 = 60（标题栏 44 + 16）+ 10（内容上边距）+ 321 + 24（富余）+ 16（下 padding），
+/// 脚下约 41px；错误文案换到第二行时底部剩 ~21px，仍不滚。
+/// 下限 408（富余归零），低于它就出滚动条。
+/// 登录窗**不可缩放**（`set_resizable(false)`，双击标题栏也就最大化不了），
+/// 登录成功后才由 `apply_window_mode` 切回主窗口（最大化、可缩放）。
+const LOGIN_WINDOW_W: f64 = 480.0;
+const LOGIN_WINDOW_H: f64 = 432.0;
+
+/// 登录页的文档标题，来自 apps/server/src/auth.mjs 的 `<title>班底 · 登录</title>`。
+///
+/// 登录页和面板的 URL 都是 `/`（守卫直接回登录 HTML，不做 302），所以 URL 分不出来；
+/// 文档标题是两者之间唯一稳定、又不依赖页面脚本的信号。`on_document_title_changed`
+/// 挂在 WebView2 的 DocumentTitleChanged 上，静态 `<title>` 在解析 head 时就报过来，
+/// 早于 `PageLoadEvent::Finished`，所以在「露脸」之前就能定下窗口形态。
+const LOGIN_DOC_TITLE: &str = "班底 · 登录";
+
+/// 窗口形态：小登录窗 / 主窗口。两者是**同一个 OS 窗口**的两种形态 —— 不另开第二个
+/// window，Cookie、WebView2 会话与健康巡检都留在原地。
+const MODE_UNKNOWN: u8 = 0;
+const MODE_LOGIN: u8 = 1;
+const MODE_MAIN: u8 = 2;
+
+/// 当前页面的种类，由 `on_document_title_changed` 写入；每次导航 Started 清回 UNKNOWN。
+static PAGE_MODE: AtomicU8 = AtomicU8::new(MODE_UNKNOWN);
+
+/// 窗口已经切成的形态。避免同一形态重复 set_size / maximize（登录失败重渲染、
+/// 面板普通刷新都会再走一次 Finished；后者不该把用户手动还原的窗口又顶成最大化）。
+static WINDOW_MODE: AtomicU8 = AtomicU8::new(MODE_UNKNOWN);
 
 /* ---------------------------------------------------------------- 健康巡检的节拍 */
 
@@ -119,6 +154,67 @@ document.addEventListener('contextmenu', function (e) {
     (t.tagName === 'INPUT' && /^(text|search|url|tel|password|email|number)$/.test(t.type)));
   if (!editable) e.preventDefault();
 }, false);
+"#;
+
+/// 桌面壳小登录窗的页面侧接线（2026-11-29）。
+///
+/// 登录页（apps/server/src/auth.mjs）本身零脚本；它顶部那条 `#titlebar` 默认
+/// `display:none`，这里在**文档开头**给 `<html>` 加 `tb-shell`，CSS 才把 44px
+/// 标题栏显示出来，并给「最小化 / 关闭」接线。
+///
+/// 为什么放 initialization_script、不在登录页里放 `<script src>`：
+///   · 登录闸只放行 `/icons/` 这类公开静态资源，`/js/*.js` 在没有会话时直接 401
+///     （登录页的表单与图标能过，脚本过不去）；
+///   · 登录页的 CSP 是 `script-src 'self'` + index.html 的内联脚本哈希，往登录页塞
+///     内联脚本还得改 CSP 白名单 —— 壳的注入两道都不经过，最省事也最稳。
+///
+/// `tb-shell` 加在**每个** Tauri 页面（面板自己也会加，幂等；错误页 / 兜底页没有
+/// `#titlebar`，这个类对它们没有样式作用）。接线只认「有 tbMin + tbClose、没有 tbMax」
+/// 的页面 —— 面板有最大化按钮 `tbMax`，由 apps/web/js/titlebar.mjs 自己接，别重复绑。
+///
+/// 用 MutationObserver 等 `<html>` 出现：initialization_script 在文档创建时执行，
+/// documentElement 不一定已经有；等它一出现就加类，赶在首帧之前，标题栏占的 44px
+/// 不会让卡片跳一下。
+const LOGIN_WINDOW_CHROME: &str = r#"
+(function () {
+  function mark() {
+    var el = document.documentElement;
+    if (!el) return false;
+    el.classList.add('tb-shell');
+    return true;
+  }
+  if (!mark()) {
+    var obs = new MutationObserver(function () {
+      if (mark()) obs.disconnect();
+    });
+    obs.observe(document, { childList: true, subtree: true });
+  }
+
+  var wireTries = 0;
+  function wire() {
+    var min = document.getElementById('tbMin');
+    var close = document.getElementById('tbClose');
+    // 面板页也有 tbMin / tbClose，但它还有 tbMax；登录页只有两颗。
+    if (!min || !close || document.getElementById('tbMax')) return;
+
+    var api = window.__TAURI__ && window.__TAURI__.window;
+    if (!api || !api.getCurrentWindow) {
+      // withGlobalTauri 的脚本与 IPC 初始化有极小的时序差：最多再等 1 秒。
+      if (window.__TAURI_INTERNALS__ && wireTries++ < 20) setTimeout(wire, 50);
+      return;
+    }
+    var win = api.getCurrentWindow();
+    function swallow(p) { if (p && typeof p.catch === 'function') p.catch(function () {}); }
+    min.addEventListener('click', function () { if (win.minimize) swallow(win.minimize()); });
+    close.addEventListener('click', function () { if (win.close) swallow(win.close()); });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', wire);
+  } else {
+    wire();
+  }
+})();
 "#;
 
 pub fn run() {
@@ -194,20 +290,21 @@ pub fn run() {
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title(title)
                 /*
-                 * 启动即最大化（2026-10-22：用户要的是"点最大化那个效果"，不是独占全屏）。
+                 * **不在这里写 `.maximized(true)`**（2026-11-29 小登录窗改造）。
                  *
-                 * 区别要说清，别再来回改：
-                 *   · `.maximized(true)` ← **本条**：铺满工作区，但**保留标题栏 / 窗口按钮 / 任务栏**，
-                 *     跟手动点右上角"最大化"一模一样，双击标题栏还能还原；
-                 *   · `.fullscreen(true)`：独占式的，连标题栏和任务栏一起吃掉（之前那版是错的，
-                 *     用户明确"顶部是要的"）。
+                 * 窗口现在有两种形态：未登录时是 480×432 的小登录窗，登录后才铺满工作区。
+                 * 建窗时还不知道页面是登录页（要等文档标题报过来），所以最大化挪到
+                 * `on_page_load` 里由 `apply_window_mode` 决定：
+                 *   · 主窗口 → 在 show **之前** `maximize()`。此时窗口还藏着，tao 先记下
+                 *     MAXIMIZED 标志、到 `show()` 才补 `ShowWindow(SW_MAXIMIZE)`；而
+                 *     `pre_stage_geometry` 已经把几何撑成工作区，WebView2 提前按最终尺寸
+                 *     画完 —— 2026-10-22 那条防闪链路原样保留；
+                 *   · 登录窗 → 只缩成 LOGIN_WINDOW_W×LOGIN_WINDOW_H 并居中，不最大化。
                  *
-                 * ⚠️ 光靠这一条**不够**：tao 对不可见窗口会跳过 `ShowWindow(SW_MAXIMIZE)`
-                 * （tao-0.37.1 `window_state.rs:360-373`，注释写着 "avoid the window from flashing"），
-                 * 直到 `show()` 才补最大化 —— 那一下会把窗口从 1024×688 瞬间撑满，
-                 * 而 WebView2 还没按新尺寸重画，多出来的边角就是窗口底色（见 `pre_stage_geometry`）。
+                 * 用户要的是"点最大化那个效果"（铺满工作区、保留任务栏），不是
+                 * `.fullscreen(true)` 独占全屏 —— 形态切回主窗口时仍然是同一种最大化。
                  *
-                 * 尺寸两条留着，**不是冗余**：用户一旦还原窗口（双击标题栏 / 拖标题栏），
+                 * 尺寸两条留着，**不是冗余**：用户一旦还原主窗口（双击标题栏 / 拖标题栏），
                  * 降落的就是这个 1024×688，最小 880×600 —— 否则会是系统随手给的大小。
                  *
                  * 2026-10-22：还原尺寸从 1280×860 一路等比例缩到 1024×688（×0.8，比例 1.488 不变）。
@@ -215,7 +312,26 @@ pub fn run() {
                  * 只改一个窗口比例就歪了。再小要注意：宽度 880 是下限，高度 688 已贴近 600 的最小值，
                  * 再缩就得同时松动 min_inner_size —— 那要看 UI 在 880 以内还能不能排得下。
                  */
-                .maximized(true)
+                /*
+                 * **自绘标题栏**（2026-11-28，用户看着原生那 32px 的细条问"这是原生的吗？
+                 * 改成自定义的，高度增加一些"）。
+                 *
+                 * 控制面正常时窗口**不带原生装饰**：标题栏改由页面画（apps/web/index.html
+                 * 顶部的 `#titlebar`，44px、能拖拽、双击最大化，最小化/最大化/关闭走 IPC）。
+                 * 拖拽/双击是 Tauri 内置脚本认 `data-tauri-drag-region`（drag.js，注入每页），
+                 * 按钮那三个命令在 capabilities 里单独放行。
+                 *
+                 * ⚠️ 只在 `ready` 时才关：`ready == false`（error_page）和 `watch_service`
+                 * 掉线兜底（offline.html）都是 `data:` URL —— origin 是 `null`，IPC 发不出去
+                 * （capability 的 `remote.urls` 匹配不了 null，见 offline.html 文件头的说明），
+                 * 页面画不出能用的窗口按钮。所以那两个场景**保持原生标题栏**（`set_decorations`
+                 * 在两处导航翻转时同步切换），用户在兜底页上照样有最小化/关闭和系统右键菜单。
+                 *
+                 * 边缘缩放与最大化贴边不用我们管：tao 对无边框窗口在 WM_NCHITTEST 里做了
+                 * 整圈边框命中（event_loop.rs，仅未最大化时），最大化时 WM_NCCALCSIZE 收进
+                 * 工作区（连自动隐藏任务栏那 1px 都留了）。
+                 */
+                .decorations(!ready)
                 /*
                  * 关掉壳层的文件拖放接管（2026-11-08 修「看板拖卡拖不动」）。
                  *
@@ -233,6 +349,12 @@ pub fn run() {
                  */
                 .initialization_script(SUPPRESS_WEB_CONTEXT_MENU)
                 /*
+                 * 小登录窗的页面侧接线（`tb-shell` + 最小化/关闭）。见
+                 * `LOGIN_WINDOW_CHROME` 的注释：登录页零脚本，且 /js 下的脚本没会话时
+                 * 被登录闸 401，所以这段只能从壳里注入。
+                 */
+                .initialization_script(LOGIN_WINDOW_CHROME)
+                /*
                  * **先藏起来，等页面画完再露脸。**
                  *
                  * 窗口一创建就可见的话，从创建到 WebView 画出第一帧之间的那一小段，
@@ -243,11 +365,32 @@ pub fn run() {
                  */
                 .visible(false)
                 /*
-                 * 页面加载完 → 再等一小段（`FIRST_PAINT_GRACE`）→ 露脸。
+                 * 页面种类 = 文档标题（登录页和面板的 URL 都是 `/`，见 LOGIN_DOC_TITLE 的注释）。
+                 * 这里只记 PAGE_MODE，**不动窗口** —— 导航还在进行时切形态会把上一个页面
+                 * 缩/放得很突兀；真正切窗口统一在 `PageLoadEvent::Finished` 里做。
+                 */
+                .on_document_title_changed(|_win, title| {
+                    let mode = if title.trim() == LOGIN_DOC_TITLE {
+                        MODE_LOGIN
+                    } else {
+                        MODE_MAIN
+                    };
+                    PAGE_MODE.store(mode, Ordering::SeqCst);
+                })
+                /*
+                 * 页面加载完 → 定窗口形态 → 再等一小段（`FIRST_PAINT_GRACE`）→ 露脸。
                  *
                  * 为什么不在回调里直接 show：① 这里跑在 WebView2 的事件线程上，show 之前
                  * 睡在这儿会卡事件，所以 sleep 放到新线程；② `Finished` 只是 `onload`，
                  * 第一帧可能还差 20~50ms（实测），等够再 show 才不露底色。
+                 *
+                 * 形态由 PAGE_MODE 定（标题回调写的，通常早于 Finished；`wait_page_mode`
+                 * 再兜一小段）：
+                 *   · 第一次露脸：先 `apply_window_mode`（登录窗缩尺寸 / 主窗口先 maximize），
+                 *     再等首帧、show —— 与隐藏期预摆几何是同一条防闪链路；
+                 *   · 窗口已经露脸（退出登录 → 登录页 / 登录成功 → 面板）：页面加载完再切，
+                 *     避免把上一个页面缩/放一下；
+                 *   · 兜底页（data:）/ 错误页：不套登录形态，保持原来的原生标题栏路径。
                  *
                  * 三种落地形态：
                  *   · 控制面正常（http://127.0.0.1:<port>/…）→ 等 `FIRST_PAINT_GRACE` 再 show；
@@ -256,20 +399,48 @@ pub fn run() {
                  * 另外初始的 about:blank 文档也可能报一次 Finished，那不是我们的页面，跳过。
                  */
                 .on_page_load(move |win, payload| {
-                    if let PageLoadEvent::Finished = payload.event() {
-                        let page = payload.url().as_str().to_string();
-                        if page == "about:blank" && !target_is_blank {
-                            return; // 初始空白导航，真正的页面还没来
+                    match payload.event() {
+                        PageLoadEvent::Started => {
+                            // 新文档开始加载：标题还没来，先清掉上一个页面的种类，
+                            // 免得这次 Finished 读到上一次导航残留的 MODE_LOGIN。
+                            PAGE_MODE.store(MODE_UNKNOWN, Ordering::SeqCst);
                         }
-                        let win = win.clone();
-                        let is_app =
-                            !app_origin.is_empty() && app_origin != "null" && page.starts_with(&app_origin);
-                        std::thread::spawn(move || {
-                            if is_app {
-                                std::thread::sleep(FIRST_PAINT_GRACE);
+                        PageLoadEvent::Finished => {
+                            let page = payload.url().as_str().to_string();
+                            if page == "about:blank" && !target_is_blank {
+                                return; // 初始空白导航，真正的页面还没来
                             }
-                            show_once(&win);
-                        });
+                            let win = win.clone();
+                            let is_app = !app_origin.is_empty()
+                                && app_origin != "null"
+                                && page.starts_with(&app_origin);
+                            let shown = SHOWN.load(Ordering::SeqCst);
+                            std::thread::spawn(move || {
+                                if is_app {
+                                    // 标题回调正常会先到；晚到 / 没到时最多再等 200ms。
+                                    // 仍判不出来就按主窗口走 —— 与改造前的行为一致。
+                                    let page_mode = wait_page_mode();
+                                    if !shown {
+                                        let mode = if page_mode == MODE_UNKNOWN {
+                                            MODE_MAIN
+                                        } else {
+                                            page_mode
+                                        };
+                                        apply_window_mode(&win, mode);
+                                        std::thread::sleep(FIRST_PAINT_GRACE);
+                                        show_once(&win, false);
+                                    } else if page_mode != MODE_UNKNOWN {
+                                        apply_window_mode(&win, page_mode);
+                                    }
+                                } else if !shown {
+                                    // data: 错误页：保持原生标题栏 + 最大化（改造前的落点）。
+                                    if !ready {
+                                        let _ = win.maximize();
+                                    }
+                                    show_once(&win, false);
+                                }
+                            });
+                        }
                     }
                 })
                 /*
@@ -303,15 +474,19 @@ pub fn run() {
             /*
              * 隐藏期就把窗口摆成「最大化后的几何」—— 这是 2026-10-22 修「启动闪一下」的关键一步，
              * 原因写在这条函数自己的注释里。只在 Windows 上做（Win32 调用）。
+             * 只有自绘标题栏（无边框）这条路才摆：错误页是带原生栏的普通窗口，SetWindowPos
+             * 设的是**外框**矩形，把它撑到工作区会让边框溢出屏幕（见 pre_stage_geometry 内部）。
              */
             #[cfg(windows)]
-            pre_stage_geometry(&win);
+            pre_stage_geometry(&win, ready);
 
-            // 兜底：迟迟等不到 NavigationCompleted 时，到点也要露脸（见 SHOW_FALLBACK 的注释）
+            // 兜底：迟迟等不到 NavigationCompleted 时，到点也要露脸（见 SHOW_FALLBACK 的注释）。
+            // 没等到页面种类就把窗口最大化露出来（老口径），别把 480×432 的登录窗尺寸
+            // 当成主窗口的默认大小。
             let fallback = win.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(SHOW_FALLBACK);
-                show_once(&fallback);
+                show_once(&fallback, true);
             });
 
             /*
@@ -344,13 +519,94 @@ pub fn run() {
         });
 }
 
+/// 等 `on_document_title_changed` 把页面种类报过来。
+///
+/// 静态 `<title>` 在解析 head 时就触发 DocumentTitleChanged，正常比
+/// `PageLoadEvent::Finished` 早；这里只是给"标题回调晚到"留一条窄兜底 —— 每 10ms
+/// 看一次，最多 200ms。判不出来返回 UNKNOWN，调用方按主窗口兜底（老行为）。
+fn wait_page_mode() -> u8 {
+    for _ in 0..20 {
+        let mode = PAGE_MODE.load(Ordering::SeqCst);
+        if mode != MODE_UNKNOWN {
+            return mode;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    MODE_UNKNOWN
+}
+
+/// 把同一个窗口切成登录窗 / 主窗口。幂等：`WINDOW_MODE` 已经是目标形态就直接返回。
+///
+/// 登录窗：480×432、居中、不可缩放/不可最大化，标题写「班底 · 登录」（任务栏可见）。
+/// 主窗口：可缩放、最小 880×600、标题回 `BANDI`、最大化。
+///
+/// 所有 setter 都是**投递到主线程执行**的（Tauri 的 dispatcher 保序），所以这里可以
+/// 从 on_page_load 的工作线程调用；执行顺序就是调用顺序：
+///   · 登录窗先 `unmaximize` 再 `set_size` —— 最大化状态下 set_size 只改还原尺寸，
+///     视觉上不缩；
+///   · 登录窗先放宽 `min_size` —— 建窗时写的是主窗口的 880，不放宽就缩不到 480；
+///   · 主窗口先恢复 min_size 再 `maximize`，别让登录窗的尺寸卡住主窗口。
+fn apply_window_mode(win: &tauri::WebviewWindow, mode: u8) {
+    if mode != MODE_LOGIN && mode != MODE_MAIN {
+        return;
+    }
+    /*
+     * 标题每次都对齐，不受下面的幂等早退影响：`watch_service` 在掉线时会写
+     * 「BANDI · 正在恢复连接」，恢复后只把标题设回 `BANDI`；如果掉线前是小登录窗，
+     * 这个函数会因为形态没变而早退，任务栏标题就停在主窗口的名字上。
+     */
+    if mode == MODE_LOGIN {
+        let _ = win.set_title(LOGIN_DOC_TITLE);
+    } else {
+        let _ = win.set_title(&window_title(""));
+    }
+    if WINDOW_MODE.swap(mode, Ordering::SeqCst) == mode {
+        return;
+    }
+
+    if mode == MODE_LOGIN {
+        let _ = win.unmaximize();
+        let _ = win.set_resizable(false);
+        let _ = win.set_maximizable(false);
+        let _ = win.set_minimizable(true);
+        let _ = win.set_min_size(Some(tauri::LogicalSize::new(LOGIN_WINDOW_W, LOGIN_WINDOW_H)));
+        let _ = win.set_size(tauri::LogicalSize::new(LOGIN_WINDOW_W, LOGIN_WINDOW_H));
+        let _ = win.center();
+        /*
+         * 登录页底色（apps/server/src/auth.mjs 的 --bg）：缩窗/重排时露出来的边
+         * 不是主窗口的底色。登录页本身没有手动主题开关，跟随系统 —— 与 win.theme() 同源。
+         */
+        let bg = match win.theme() {
+            Ok(tauri::Theme::Light) => tauri::webview::Color(0xf4, 0xf6, 0xf9, 255),
+            _ => tauri::webview::Color(0x0f, 0x11, 0x16, 255),
+        };
+        let _ = win.set_background_color(Some(bg));
+        eprintln!("[壳] 切到小登录窗 {LOGIN_WINDOW_W}×{LOGIN_WINDOW_H}");
+    } else {
+        let _ = win.set_resizable(true);
+        let _ = win.set_maximizable(true);
+        let _ = win.set_minimizable(true);
+        let _ = win.set_min_size(Some(tauri::LogicalSize::new(880.0, 600.0)));
+        align_background_with_theme(win);
+        let _ = win.maximize();
+        eprintln!("[壳] 切回主窗口（最大化）");
+    }
+}
+
 /// 露脸 + 拿焦点，**只做一次**。
 ///
 /// 由后台线程调用（见调用处注释）：`WebviewWindow` 是 Clone + Send 的，`show()` /
 /// `set_focus()` 会被 Tauri 投递到主线程执行，不要求当前就在主线程。
-fn show_once(win: &tauri::WebviewWindow) {
+///
+/// `maximize_if_unset`：只在 `SHOW_FALLBACK` 那条"页面加载事件迟迟不来"的兜底路径
+/// 传 true —— 还没定过形态就按老口径最大化，别把 1024×688/480×432 当成最终尺寸。
+fn show_once(win: &tauri::WebviewWindow, maximize_if_unset: bool) {
     if SHOWN.swap(true, Ordering::SeqCst) {
         return;
+    }
+    if maximize_if_unset && WINDOW_MODE.load(Ordering::SeqCst) == MODE_UNKNOWN {
+        let _ = win.maximize();
+        WINDOW_MODE.store(MODE_MAIN, Ordering::SeqCst);
     }
     let _ = win.show();
     let _ = win.set_focus();
@@ -362,9 +618,14 @@ fn show_once(win: &tauri::WebviewWindow) {
      * 自己拆了（而且那一下正好露在页面还没画的时刻，就是用户看到的那一闪）。
      * 所以顺序只能是：隐藏期只摆几何（`pre_stage_geometry`）→ show →
      * 在这个已经最大化的窗口上把 rcNormalPosition 写回 1024×688（同状态，视觉无变化）。
+     *
+     * ⚠️ 登录窗**不能**走这一条：`fix_restore_size` 的 showCmd 是 SW_SHOWMAXIMIZED，
+     * 会把 480×432 的小窗直接顶成最大化。
      */
     #[cfg(windows)]
-    fix_restore_size(win);
+    if WINDOW_MODE.load(Ordering::SeqCst) != MODE_LOGIN {
+        fix_restore_size(win);
+    }
 }
 
 /// 把窗口层与 WebView2 层的默认底色对齐到**页面首帧的实际底色**。
@@ -404,8 +665,15 @@ fn align_background_with_theme(win: &tauri::WebviewWindow) {
 /// 这条自己拆了。还原尺寸在露脸之后补（见 `fix_restore_size`）。
 ///
 /// 失败就静默放弃（窗口照样能出来，只是回到原来那条「show 时才最大化」的路）。
+///
+/// `ready == false`（错误页、带原生标题栏）时不做：这条函数按**无边框窗口**摆几何
+/// （SetWindowPos 设外框矩形＝客户区），带装饰的窗口这么设会让边框溢出工作区几像素。
+/// 错误页是罕见兜底路径，直接跳过、走「show 时才最大化」的老路就行。
 #[cfg(windows)]
-fn pre_stage_geometry(win: &tauri::WebviewWindow) {
+fn pre_stage_geometry(win: &tauri::WebviewWindow, ready: bool) {
+    if !ready {
+        return;
+    }
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
@@ -855,6 +1123,12 @@ fn watch_service(win: tauri::WebviewWindow, app_url: tauri::Url, port: u16) {
                         Ok(()) => {
                             offline = false;
                             let _ = win.set_title(&window_title(""));
+                            /*
+                             * 撤掉原生标题栏，把窗口还给页面的自绘标题栏（见建窗处
+                             * `.decorations(!ready)` 的注释）：控制面页面自己画栏 +
+                             * Tauri 的 drag region。兜底页期间借出去的原生栏在这里交还。
+                             */
+                            let _ = win.set_decorations(false);
                         }
                         Err(e) => eprintln!("[壳] 导航回控制面失败：{e} —— 巡检下一轮再试"),
                     }
@@ -887,6 +1161,13 @@ fn watch_service(win: tauri::WebviewWindow, app_url: tauri::Url, port: u16) {
                 Ok(()) => {
                     offline = true;
                     let _ = win.set_title(&window_title("正在恢复连接"));
+                    /*
+                     * 兜底页是 `data:` URL，IPC 发不出去（origin 是 `null`）—— 页面自绘
+                     * 标题栏的最小化/关闭按钮在那儿全是摆设，拖拽区也不工作。把**原生标题栏
+                     * 借给它**：用户在兜底页上照样有窗口按钮和系统右键菜单（页面文案里的
+                     * 「关掉这个窗口」有着落）。服务恢复后在上面那处交还。
+                     */
+                    let _ = win.set_decorations(true);
                     eprintln!("[壳] 已切到兜底页，等服务恢复（巡检每 {}s 一次）", HEALTH_INTERVAL_OFFLINE.as_secs());
                 }
                 // **不翻状态**：没导航成功就当没发生，下一轮重来（旧版在这里把用户永久卡在错误页）
