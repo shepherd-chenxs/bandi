@@ -36,6 +36,7 @@ import { sendJson, fail, readBody } from '../http.mjs';
 import * as auth from '../auth.mjs';
 import * as store from '../store.mjs';
 import * as csrf from '../security/csrf.mjs';
+import * as shellLogout from '../security/shell-logout.mjs';
 import { dataDir } from '../config.mjs';
 import { readHubConfig, hubBaseUrl } from '../hub/config.mjs';
 import { changePassword, HubError } from '../hub/client.mjs';
@@ -95,6 +96,13 @@ export async function handleUsers(req, res, url) {
     if (method === 'POST' && p === '/api/logout') {
       const sid = auth.sessionTokenOf(req);
       if (sid) store.deleteSession(sid);
+      /*
+       * **本机退出要留个记号**（2026-11-29）：桌面壳启动时读 `local_secret` 自动进门
+       * （`/shell/enter`），不落这个标记的话，关窗再开又签一张 180 天的票 —— 用户实报的
+       * 「点了退出登录，再点应用还是直接进去了」。只认**本机直连**：手机、局域网里别的
+       * 浏览器退出，不该把主机这个人踢回登录页（它们不是"这台机器上的人"）。
+       */
+      if (auth.isDirectLocalRequest(req)) shellLogout.mark(dataDir);
       /*
        * **两张票一起清**：除了登录会话票，还要让浏览器丢掉访问令牌 Cookie ——
        * 否则一个填过令牌的浏览器永远被"令牌优先"放进面板，退出登录退了个寂寞。

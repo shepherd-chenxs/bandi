@@ -190,7 +190,13 @@ try {
   check('零账号 GET / → 200 登录页', page0.status === 200, String(page0.status));
   check('表单提交到本机 /hub/login（人不跳域）', html0.includes('action="/hub/login"'));
   check('用户名 / 密码字段在', html0.includes('name="username"') && html0.includes('name="password"'));
-  check('登录即注册：没有单独的注册按钮', !html0.includes('value="register"') && (html0.match(/<button/g) ?? []).length === 1);
+  /*
+   * 断言"登录即注册"，不数 `<button>` 总数（2026-11-29 改）：页面上还有一颗
+   * **密码显隐**按钮（`type="button"`，`apps/web/login-pw.js` 接线），数按钮个数
+   * 会把它也算成"第二个动作"，报的却是"有注册按钮"—— 判据换成"提交按钮只有一个"。
+   */
+  check('登录即注册：没有单独的注册按钮',
+    !html0.includes('value="register"') && (html0.match(/type="submit"/g) ?? []).length === 1);
   const me0 = await call('GET', '/api/me');
   check('回环 /api/me → {kind:user, via:loopback}（operator 2026-11-20 下线）',
     me0.status === 200 && me0.body?.kind === 'user' && me0.body?.via === 'loopback',

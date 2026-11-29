@@ -66,6 +66,16 @@ const auditDenies = () => {
   }
 };
 
+/** ⑧ 用：数一数库里现在有几张 shell 档会话（"有没有偷偷又签一张"的判据） */
+const shellSessionCount = () => {
+  const db = new DatabaseSync(path.join(tmp, 'bandi.db'), { readOnly: true });
+  try {
+    return db.prepare("SELECT COUNT(*) AS n FROM user_sessions WHERE kind = 'shell'").get().n;
+  } finally {
+    db.close();
+  }
+};
+
 const get = async (p, headers = {}) => {
   const r = await fetch(BASE + p, { headers, redirect: 'manual', signal: AbortSignal.timeout(8000) });
   const text = await r.text();
@@ -292,6 +302,85 @@ try {
   check('壳启动没有在审计里留「拒绝访问」（不再裸打 /api/state）',
     deniesAfterShell.all === deniesBeforeShell.all && deniesAfterShell.state === deniesBeforeShell.state,
     `全部 ${deniesBeforeShell.all} → ${deniesAfterShell.all}，其中 /api/state ${deniesBeforeShell.state} → ${deniesAfterShell.state}`);
+  /*
+   * ⑧ 本机退出登录（2026-11-29 用户实报）：「点了退出登录、关掉窗口，再点应用还是
+   *    直接进去了」。根因不是缓存 —— 退出只删当前那张票，壳下次启动又拿 `local_secret`
+   *    换一张 180 天的。现在本机直连的退出会落 `shell_logout`，进门通道关到
+   *    "有人真的登录一次"为止；手机 / 局域网退出不落这个标记（另测：见 ④ 的转发头形态）。
+   */
+  console.log('\n⑧ 本机退出登录 → 关门 → 登录一次后恢复');
+  const logout = await fetch(BASE + '/api/logout', {
+    method: 'POST',
+    headers: { Cookie: `bandi_sid=${sid}; bandi_csrf=smoke-csrf`, 'X-Bandi-CSRF': 'smoke-csrf' },
+    signal: AbortSignal.timeout(8000),
+  });
+  check('退出登录 → 200 且清场 Cookie',
+    logout.status === 200 && /bandi_sid=;/.test(String(logout.headers.get('set-cookie'))), `${logout.status}`);
+  check('本机直连的退出落了 shell_logout 标记', fs.existsSync(path.join(tmp, 'shell_logout')));
+
+  const shellsBefore = shellSessionCount();
+  // 带 Accept: text/html —— 模拟壳的**导航请求**（浏览器/WebView 打开地址时都带这个头）
+  const blocked = await get(`/shell/enter?secret=${encodeURIComponent(SECRET)}`, { Accept: 'text/html' });
+  check('标记在时进门通道关闭（回登录页，不签票）',
+    blocked.status === 200 && blocked.text.includes('action="/hub/login"') &&
+    !/bandi_sid=/.test(String(blocked.headers.get('set-cookie'))),
+    `${blocked.status} ${blocked.text.includes('action="/hub/login"') ? 'login' : 'not-login'}`);
+  check('也确实没偷偷多签一张 shell 会话', shellSessionCount() === shellsBefore, `${shellsBefore} → ${shellSessionCount()}`);
+
+  /* 人真的登录一次（这里用本机钥匙换票代表"登录"）：标记该被清掉 */
+  const relogin = await get(`/?token=${encodeURIComponent(token)}`);
+  check('登录一次 → 302 + 会话，标记被清掉',
+    relogin.status === 302 && /bandi_sid=/.test(String(relogin.headers.get('set-cookie'))) &&
+    !fs.existsSync(path.join(tmp, 'shell_logout')),
+    `${relogin.status} marked=${fs.existsSync(path.join(tmp, 'shell_logout'))}`);
+  const reopened = await get(`/shell/enter?secret=${encodeURIComponent(SECRET)}`);
+  check('标记清掉后自动进门恢复（302 + 新票）',
+    reopened.status === 302 && /bandi_sid=/.test(String(reopened.headers.get('set-cookie'))), `${reopened.status}`);
+
+  /*
+   * ⑧-b 手机 / 局域网退出**不落**标记：带转发头的退出不是"这台机器上的人按的"。
+   *     不测这条的话，随便谁在手机上退出，主机的壳就被踢回登录页。
+   */
+  console.log('\n⑧-b 经反代的退出不落标记（手机退出不该把主机踢成登录页）');
+  fs.rmSync(path.join(tmp, 'shell_logout'), { force: true });
+  await fetch(BASE + '/api/logout', {
+    method: 'POST',
+    headers: { Cookie: `bandi_sid=${sid}; bandi_csrf=smoke-csrf`, 'X-Bandi-CSRF': 'smoke-csrf', 'X-Forwarded-For': '203.0.113.9' },
+    signal: AbortSignal.timeout(8000),
+  });
+  check('带 X-Forwarded-For 的退出 → 不落标记', !fs.existsSync(path.join(tmp, 'shell_logout')));
+
+  /*
+   * ⑧-c 壳那一半：读到标记就不拼 `/shell/enter`，窗口直接开在登录页。
+   *     服务端拒（上面 ⑧ 已测）是兜底，壳这层是"连跳都不跳一下"，两个都要在。
+   */
+  console.log('\n⑧-c 壳读到标记：窗口直接开在登录页（不拼 /shell/enter）');
+  fs.writeFileSync(path.join(tmp, 'shell_logout'), 'smoke\n', { encoding: 'utf8', mode: 0o600 });
+  shellKid = spawn(process.execPath, [path.join(repoRoot, 'apps', 'desktop', 'shell.mjs')], {
+    cwd: repoRoot,
+    env: { ...process.env, BANDI_DATA: tmp, BANDI_DB: path.join(tmp, 'bandi.db'), BANDI_PORT: String(PORT) },
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let out2 = '';
+  shellKid.stdout.setEncoding('utf8');
+  shellKid.stdout.on('data', (d) => (out2 += d));
+  const ready2 = await (async () => {
+    const until = Date.now() + 20000;
+    while (Date.now() < until) {
+      const line = out2.split('\n').find((l) => l.startsWith('BANDI_SHELL READY '));
+      if (line) return line.trim();
+      await sleep(150);
+    }
+    return null;
+  })();
+  check('窗口开在原地址（登录页），没有 /shell/enter',
+    !!ready2 && !/\/shell\/enter/.test(ready2) && ready2.includes(`127.0.0.1:${PORT}`) && ready2.endsWith(' 0'),
+    String(ready2));
+  try { shellKid.stdin.write('STOP\n'); } catch { /* 已退 */ }
+  await Promise.race([new Promise((r) => shellKid.on('exit', r)), sleep(6000)]);
+  fs.rmSync(path.join(tmp, 'shell_logout'), { force: true });
+
 } catch (err) {
   console.log('\n跑挂了：' + String(err?.message ?? err));
   if (childLog) console.log('--- 服务端日志尾部 ---\n' + childLog.slice(-800));

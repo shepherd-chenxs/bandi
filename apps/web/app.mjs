@@ -42,6 +42,7 @@ import { applyFormDefaults, closeDrawer, pluginMust, refreshGroup, rerenderPanel
 import { startEvents } from './js/events.mjs';
 import { $, S } from './js/core.mjs';
 import { boot, openGroupDialog, openPluginAdd, startVersionWatch } from './js/misc.mjs';
+import { initTitlebar } from './js/titlebar.mjs';
 
 
 
@@ -792,6 +793,11 @@ setComposer(false);
 
    // 还没选会话，输入区先收起
 applyTheme();
+
+// 自绘标题栏（2026-11-28）：桌面壳里接上最小化/最大化/关闭三颗按钮。
+// 显示与否由 <head> 的内联脚本定的 html.tb-shell 管（抢首帧），这里只负责接线；
+// 浏览器 / PWA / Android 壳里 initTitlebar 直接返回，一个节点都不动。
+initTitlebar();
 
 boot();
 

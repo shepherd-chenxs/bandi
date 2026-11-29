@@ -37,6 +37,11 @@
   --accent: #0a84ff;         /* iOS 系统蓝（深色档提亮）—— 选中 / 主按钮 / 焦点环 */
   --ok: #3fb950; --bad: #f85149; --warn: #d29922;
 
+  /* 自绘标题栏（2026-11-28）：桌面壳 #titlebar 的定高。原生 Windows 标题栏约 32px，
+     用户点名"高度增加一些" —— 44px（与手机端导航栏 52 的同一思路：给图标留呼吸，
+     又不挤下面内容）。深浅主题共用一个值。 */
+  --tb-h: 44px;
+
   /* 下面这些是「散落各处、写死过」的颜色，抽出来就是为了浅色主题能一处覆盖 */
   --input: #0d0e10;          /* 输入框 / 代码块底 */
   --readonly: #0f1012;       /* 只读输入框 */
@@ -284,6 +289,60 @@ body {
 /* 有些页面是整页布局（工作台宫格），二级列表栏在那儿纯属占地方 —— 整列收掉，主区铺满 */
 body.no-list { grid-template-columns: 68px minmax(0, 1fr); }
 body.no-list .list-panel { display: none; }
+
+/* ---------- 零级：自绘标题栏（桌面壳 2026-11-28） ---------- */
+/*
+ * 壳在 `.decorations(false)` 关掉原生装饰后，标题栏由这里画（结构在 index.html）。
+ * 布局走**固定顶栏 + body 顶部内边距**，不动 body 网格的行列模板 ——
+ * mobile.css 在 ≤900px 时会把 body 的 rows/columns 整个换掉（列表/主区互斥铺满），
+ * 标题栏要是占一格 grid 行，两套模板就得各写一遍配平；fixed 出流就两边都不用管。
+ *
+ * 显示开关是 html.tb-shell（<head> 的内联脚本抢在首帧前定，浏览器/PWA/Android 壳
+ * 里永远没有这个类 → 整条栏永不出现，那几条规则也就全空转）。
+ *
+ * z-index=10 的位置：压过普通内容与 sticky 头（z:5），但让给一切弹层
+ * （抽屉 41 / 右键菜单 60 / 悬浮提示 80 / toast 90 / 日历 120）——
+ * 弹层盖住标题栏时窗口按钮点不到，与 dialog 的 top-layer 遮住整窗是同一口径。
+ */
+#titlebar { display: none; }
+html.tb-shell body { padding-top: var(--tb-h); }
+html.tb-shell #titlebar {
+  /* align-items:center：字标与按钮在同一水平线上（2026-11-29 用户圈过："这个跟右边的
+     按钮要在同一水平线上"）。原本是 stretch——字标盒被拉满 44px 后内部 baseline 对齐
+     贴着上缘，按钮却是 place-items:center 居中，一上一下。改 center 后字标盒取内容高、
+     垂直居中；.tb-controls 有 height:100% 不受影响，按钮热区仍通高。 */
+  display: flex; align-items: center;
+  position: fixed; top: 0; left: 0; right: 0; height: var(--tb-h);
+  background: var(--rail); border-bottom: 1px solid var(--line);
+  z-index: 10; user-select: none;
+}
+/* 字标：图形标 + 横排「班底」+ BANDI。左缘 14px —— 桌面图标栏 68px 里有 6px 边距，
+   字标贴太边会显得从窗框上刮下来。 */
+.tb-brand { display: flex; align-items: baseline; gap: 7px;
+            padding-left: 14px; line-height: 1; cursor: default; }
+/* 图形标（2026-11-29）：baseline 盒里 img 的底边会压在文字基线上、整体偏高，
+   单独改 center —— 在行内与文字组光学居中；align-items:baseline 只留给两段文字。
+   再上提 1.75px：16px 图标盒的中心（21.5）要贴住「班底」字形的墨迹中心（19.75，
+   canvas 实测），改完图标上下各越出字墨 2px，视觉对称。 */
+.tb-brand-ico { width: 16px; height: 16px; align-self: center; display: block;
+                transform: translateY(-1.75px); }
+.tb-brand-zh { font-size: 12.5px; font-weight: 600; letter-spacing: 2px; color: var(--text); }
+.tb-brand-en { font-size: 9px; font-weight: 500; letter-spacing: 3px; color: var(--dim); }
+/* 右上三颗：46px 通高直角（Windows 标题按钮的惯例），热区越大越好点。 */
+.tb-controls { margin-left: auto; display: flex; align-items: stretch; height: 100%; }
+.tb-btn { width: 46px; border: 0; padding: 0; margin: 0; border-radius: 0;
+          background: transparent; color: var(--dim); cursor: pointer;
+          display: grid; place-items: center; }
+.tb-btn:hover { background: var(--rail-hover); color: var(--text); }
+.tb-btn:active { background: var(--active); }
+.tb-btn svg { width: 10px; height: 10px; fill: none;
+              stroke: currentColor; stroke-width: 1; stroke-linecap: round; }
+/* 最大化按钮的两态：默认「最大化」，body.tb-max 时换「还原」（js/titlebar.mjs 摆） */
+.tb-btn .tb-ico-restore[hidden] { display: none; }
+.tb-btn .tb-ico-max[hidden] { display: none; }
+/* 关闭悬停红是 Windows 的系统惯例，别跟着主题走 */
+.tb-btn.tb-close:hover { background: #e81123; color: #fff; }
+.tb-btn.tb-close:active { background: #a90d1b; color: #fff; }
 
 /* ---------- 一级：图标栏 ---------- */
 /* 左栏顶部不再放字标（2026-11-28 用户拍板撤掉）：字标已在字标与图形标之间反复过一次，

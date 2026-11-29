@@ -19,6 +19,7 @@
 import * as store from '../store.mjs';
 import * as auth from '../auth.mjs';
 import * as csrf from '../security/csrf.mjs';
+import * as shellLogout from '../security/shell-logout.mjs';
 import { readHubConfig } from '../hub/config.mjs';
 import { loginThroughHub } from '../hub/login.mjs';
 import { HubError } from '../hub/client.mjs';
@@ -171,6 +172,8 @@ export async function handleHub(req, res, url, { dataDir, port }) {
     // （中枢票据的证明力不低于本地密码，见 auth.mjs 那段注释）
     kind: 'hub',
   });
+  // 人真的登录了一次 → 作废「这台机器按过退出」那笔记忆（下次开壳恢复自动进门）
+  if (auth.isDirectLocalRequest(req)) shellLogout.clear();
   store.touchHubLink(accountId);
 
   /*
@@ -295,6 +298,7 @@ async function handleLocalLogin(req, res, { dataDir, port }) {
     ua: req.headers['user-agent'] ?? '',
     kind: 'hub',
   });
+  if (auth.isDirectLocalRequest(req)) shellLogout.clear();
   store.touchHubLink(out.account.id);
   // 刚绑上设备身份：立刻报一次心跳，手机上马上就能看到「在线」，不用等下一轮 60 秒
   pokeHeartbeat();
