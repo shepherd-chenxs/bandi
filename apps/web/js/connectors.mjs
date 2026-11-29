@@ -584,7 +584,11 @@ function swCardHTML(e, probedList) {
  */
 async function installSoftware(id, btn) {
   if (btn) btn.disabled = true;
-  toast('在装了 —— 安装窗口弹出来后，按它的界面点完就行。');
+  /* 两种装法说法不一样（`installKind` 由服务端给）：绿色包没有窗口，说"按它的界面点完"会让人干等 */
+  const kind = (S.extSoftware?.catalog ?? []).find((x) => x.id === id)?.installKind;
+  toast(kind === 'dist'
+    ? '在装了 —— 下完会自己解压，屏幕上不会弹东西。'
+    : '在装了 —— 安装窗口弹出来后，按它的界面点完就行。');
   try {
     const r = await post('/api/install/tasks', { kind: 'external-install', family: id });
     if (!r.task?.id) throw new Error('任务没排上');
@@ -1117,8 +1121,16 @@ function watchBusySoftware() {
       if (!next) continue;
       if (next.done) {
         dirty = true; // 做完/失败 —— 交给整页重画（探针也会跟着更新）
-        if (next.status === 'done') S.pluginTab = 'installed';
-        else toast(`「${family}」没装成：${taskTail(next) || '看服务端日志'}`, 'error');
+        if (next.status === 'done') {
+          S.pluginTab = 'installed';
+          /* 绿色包装完给一句话：装 ≠ 启用 —— 开关还在卡片上，不说他会以为已经生效了 */
+          const hit = (S.extSoftware?.catalog ?? []).find((x) => x.id === family);
+          if (hit?.installKind === 'dist') {
+            toast(`「${hit.label}」装好了 —— 要它随班底启动，把卡片上的开关打开。`);
+          }
+        } else {
+          toast(`「${family}」没装成：${taskTail(next) || '看服务端日志'}`, 'error');
+        }
       } else {
         const line = `${next.running ? '安装中…' : '排队中…'} ${taskTail(next)}`.trim();
         for (const el of document.querySelectorAll(`[data-ext-tail="${CSS.escape(family)}"]`)) el.textContent = line;

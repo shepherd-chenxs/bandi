@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { dataDir } from './config.mjs';
-import { EXTERNALS, entryIn, portOpen, sourceCandidates } from './externals.mjs';
+import { EXTERNALS, entryIn, portOpen, resolveManageDir } from './externals.mjs';
+import { readBook, writeBook } from './externals-book.mjs';
 
 /**
  * 「可托管」外部件的起停（2026-11-29）。
@@ -26,9 +27,6 @@ import { EXTERNALS, entryIn, portOpen, sourceCandidates } from './externals.mjs'
  * 可能是别人的，一杀就是误杀。
  */
 
-/** 账本路径。测试用 BANDI_EXTERNALS 指到临时文件，绝不碰真实账本（同 connectors 的做法） */
-const bookFile = () => process.env.BANDI_EXTERNALS ?? path.join(dataDir, 'externals.json');
-
 /** 日志目录：每个外部件一份，落在数据目录下（与 server.log 同一个地方，排查时不用满机找） */
 const logsDir = () => path.join(dataDir, 'logs');
 
@@ -39,21 +37,8 @@ const procs = new Map();
 const errors = new Map();
 
 /* ------------------------------------------------------------------ 账本 */
-
-function readBook() {
-  try {
-    const obj = JSON.parse(fs.readFileSync(bookFile(), 'utf8'));
-    return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeBook(obj) {
-  const file = bookFile();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(obj, null, 2)}\n`, 'utf8');
-}
+/* 读写搬到 `externals-book.mjs`（2026-11-29）：`externals.mjs` 的 declared() 也要读它，
+ * 写在这里会成环。pid 仍旧只活在下面那个 Map 里，绝不落盘。 */
 
 /** 可托管的外部件 id（表里有 `manage` 的那些） */
 export function manageableIds() {
@@ -65,21 +50,13 @@ export function manageableIds() {
 /* ------------------------------------------------------- 运行体在哪儿 */
 
 /**
- * 定这个外部件的源码目录。
+ * 定这个外部件的运行体目录。
  *
- * 顺序：账本里配的（用户选过就别猜了）→ `sourceCandidates()` 的常见位置。
- * 都没有就返回 null —— 调用方要**照实说"还没配目录"**，别报一个含糊的"启动失败"。
+ * 实现搬到了 `externals.mjs` 的 `resolveManageDir()`（2026-11-29）：`declared()` 判
+ * "装没装"要用同一套顺序，两处各写一遍早晚会走岔。这里留着旧名字给老调用方。
  */
 export function resolveDir(id) {
-  const saved = String(readBook()[id]?.dir ?? '').trim();
-  if (saved) {
-    const abs = path.resolve(saved);
-    if (entryIn(id, abs)) return abs;
-  }
-  for (const d of sourceCandidates(id)) {
-    if (entryIn(id, d)) return d;
-  }
-  return null;
+  return resolveManageDir(id);
 }
 
 /* ------------------------------------------------------------------ 状态 */

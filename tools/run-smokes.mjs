@@ -143,6 +143,7 @@ const RUN = [
   // stop 只杀班底起的 / 起不来给原因 / 关着时启动不拉。假运行体 + 临时数据目录 + 18999 端口，
   // 不碰真实的词元驿站（它可能正开着 18900）。
   'apps/server/src/smoke-externals-run.mjs',
+  'apps/server/src/smoke-externals-install.mjs',
   'apps/server/src/smoke-pr-create.mjs',
   'apps/server/src/smoke-pr-link.mjs',
   'apps/server/src/smoke-pr-review.mjs',

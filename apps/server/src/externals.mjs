@@ -29,6 +29,7 @@ import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { pathDirs } from './path-env.mjs';
 import { repoRoot } from './config.mjs';
+import { bookDir } from './externals-book.mjs';
 
 export const EXTERNALS = {
   magpie: {
@@ -185,6 +186,33 @@ export const EXTERNALS = {
       minNode: 22,
       /** 钉端口 + 把它的数据目录放进班底的数据目录（清理时一起走，不散落在用户家目录） */
       argv: (port, dataDir) => ['--port', String(port), '--data-dir', dataDir],
+    },
+    /**
+     * 装：**绿色包**（2026-11-29）。
+     *
+     * 它没有"独立安装程序"那回事 —— 唯一的 exe 是带窗口的桌面版，正是班底不要的形态
+     * （`manage` 要的是那个无界面服务）。所以这里不跑任何外部命令，也不弹任何安装界面：
+     * 班底自己下载一个 zip、解压到数据目录、把目录记进账本，之后由 `manage` 那条拉起。
+     * 装法实现在 `externals-install.mjs`。
+     *
+     * ⚠️ 包里**不带 node**：班底的安装包自己就带一份（v22.21.0，满足它的 `^22.19.0`）。
+     * 「不许要求用户自装运行时」是 v1.0.0 定下的硬约束，这里只是照着用。
+     */
+    install: {
+      dist: {
+        url: 'https://github.com/shepherd-chenxs/token-station/releases/latest/download/token-station-standalone.zip',
+        /** 直连 GitHub 卡住时的前缀镜像（与 magpie 同款）。只当前缀，文件名不变 */
+        mirrors: ['https://gh-proxy.com/'],
+        /**
+         * 入口之外**还必须有的**文件（相对解压后的目录）。
+         *
+         * 这是**发布包契约**，不是猜它的内部结构：它的 `packages/standalone/service.mjs`
+         * 会 import 仓库根 `src/core` 下那几个运行时文件（不是只靠自己的目录）——
+         * 只打 `packages/standalone` 的包会"入口在、一跑就 MODULE_NOT_FOUND"。
+         * 装完当场校验一次，比让用户对着日志猜好。
+         */
+        requires: ['src/core/runtime.js'],
+      },
     },
   },
 };
@@ -355,6 +383,28 @@ export function lanAddrs() {
   return out.sort((a, b) => rank(a) - rank(b));
 }
 /**
+ * 可托管外部件的运行体目录：**账本里配的**（班底自己装的、或用户手填的）→ 常见位置。
+ * 都没有就 `null` —— 调用方要照实说"还没配目录"，别报一个含糊的"启动失败"。
+ *
+ * 2026-11-29 从 `externals-run.mjs` 搬上来：`declared()` 判"装没装"也要用它。
+ * 班底自己装到数据目录下的那份**不在** `sourceCandidates()` 里 ——
+ * 只看候选位置会把它当成"没装"，界面上又冒出一颗装不了的安装钮。
+ */
+export function resolveManageDir(id) {
+  const e = EXTERNALS[id];
+  if (!e?.manage) return null;
+  const saved = bookDir(id);
+  if (saved) {
+    const abs = path.resolve(saved);
+    if (entryIn(id, abs)) return abs;
+  }
+  for (const d of sourceCandidates(id)) {
+    if (entryIn(id, d)) return d;
+  }
+  return null;
+}
+
+/**
  * 这台机器上的外部件现状。**节点每次心跳都会报一份**（跟 runtimes 同一套机制），
  * 控制面自己那台也用它 —— 于是"网关没起"这种事在界面上是看得见的，
  * 而不是等 agent 报 502 才知道。
@@ -381,12 +431,12 @@ export async function declared() {
      */
     const installed = !!where || gateway === true || panel === true;
     /*
-     * 可托管的那种**没有 exe**（词元驿站是源码目录里的 `packages/standalone/cli.mjs`），
+     * 可托管的那种**没有 exe**（词元驿站跑的是目录里的 `packages/standalone/cli.mjs`），
      * 上面三条判据全落空 → 不跑的时候会被当成"没装"，界面上给一颗装不了的安装钮。
-     * 所以补一条：常见位置里有它的入口，也算装过。账本里手配的那个目录这里看不到
-     * （这张表不碰数据），由前端拿 `managed[].dir` 兜 —— 两处都判，别只修一边。
+     * 所以补一条：**账本里记的目录**、或常见位置里有它的入口，都算装过 ——
+     * 班底自己装到数据目录下的那份只有账本知道（见 resolveManageDir）。
      */
-    const manageDir = e.manage ? (sourceCandidates(e.id).find((d) => entryIn(e.id, d)) ?? '') : '';
+    const manageDir = e.manage ? (resolveManageDir(e.id) ?? '') : '';
     out.push({
       id: e.id,
       label: e.label,
@@ -507,7 +557,16 @@ export function publicExternals(platform = process.platform) {
       // 面板形态跟着**那台机器**走（同 platform 的口径）：Windows = 桌面窗口，POSIX = 网页
       panelKind: win ? 'app' : 'web',
       panelPort: win ? null : (e.panelPort ?? null),
-      installCmd: spec?.cmd ?? null,
+      installCmd: e.install?.dist
+        ? `下载绿色包并解压到数据目录（${e.install.dist.url}）`
+        : (spec?.cmd ?? null),
+      /**
+       * 装法是哪种 —— 界面拿它决定**说什么话**（2026-11-29）：
+       *   `dist`    = 班底自己下载解压，没有窗口（词元驿站）→ 别跟用户说"按它的界面点完"；
+       *   `program` = 跑它自己的安装程序（magpie）→ 安装界面是它的，用户自己点。
+       * `null` = 这台机器上装不了。
+       */
+      installKind: e.install?.dist ? 'dist' : spec ? 'program' : null,
       serveCmd: e.serve?.[win ? 'win32' : 'posix']?.cmd ?? null,
       /** 可托管？给前端画「随班底启动」开关用；`entry` 只是给人看的一句话，别拿去拼路径 */
       manage: e.manage
@@ -556,6 +615,17 @@ export function mirrorOk(prefix) {
 export function commandFor(step, id, platform = process.platform, opts = {}) {
   const e = EXTERNALS[id];
   if (!e) return null;
+  /*
+   * 绿色包（`dist`）：**没有可以跑的外部命令** —— 装的动作是班底自己下载解压
+   * （见 externals-install.mjs）。所以这里给的是"要什么"，不是"跑什么"。
+   * 跨平台同一份纯 JS 包，因此不走下面 win32/posix 那条分支。
+   */
+  if (e[step]?.dist) {
+    const m = String(opts.mirror ?? '').trim();
+    const base = e[step].dist;
+    const dist = m && mirrorOk(m) ? { ...base, mirrors: [m, ...(base.mirrors ?? [])] } : base;
+    return { dist, cmd: `下载绿色包并解压（${dist.url}）` };
+  }
   const win = /win/i.test(String(platform));
   const raw = e[step]?.[win ? 'win32' : 'posix'];
   const spec = typeof raw === 'function' ? raw(platform) : raw;
