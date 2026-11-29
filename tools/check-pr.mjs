@@ -100,6 +100,16 @@ const HOST_ALLOW = [
   // SQLite 官方项目主页（2026-11-20）：NOTICE 里标注 better-sqlite3 内置的数据库引擎
   // 出处与许可（public domain）—— 是官方源，不是中转站/网关。
   'sqlite.org',
+  // 自绘标题栏那批带来的 NSIS 安装脚本（apps/desktop/installer.nsi，2026-11-29）里的三处：
+  // · nsis.sourceforge.io —— NSIS 官方文档的 InstallDir 章节，**写在注释里标出处**，
+  //   makensis 不会去 GET 它（与上面 sqlite.org 同性质：文档引用，不是网络地址）；
+  // · source.chromium.org —— Chromium updater 的用户手册，同上，注释里的出处；
+  // · go.microsoft.com —— 这条是**真下载**：WebView2 引导安装器的微软官方固定下载口
+  //   （`fwlink/p/?LinkId=2124703`），与 magpie 那条 `usemagpie.ai/download/<平台>` 同类：
+  //   官方源、URL 不随版本变、不是中转站。装着装着自己去拉，失败会降级提示用户手动装。
+  'nsis.sourceforge.io',
+  'go.microsoft.com',
+  'source.chromium.org',
 ];
 
 /*

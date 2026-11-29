@@ -152,14 +152,17 @@ try {
   check('错误码是 E4010', noTok.json?.code === 'E4010', String(noTok.json?.code));
   /*
    * 2026-11-07 改口径：本地账号体系退场，登录页只剩**一张** —— 中枢账号密码框。
-   * 「登录即注册」：没有单独的注册按钮，页脚写明「提交就自动创建」（routes/hub.mjs
+   * 「登录即注册」：没有单独的注册按钮，页脚写明「提交即自动创建」（routes/hub.mjs
    * 的 mode 注释同口径），没有"零账号给建号页"的分支了。这里钉的是「给的是中枢登录页、且不泄面板」。
+   *
+   * 2026-11-29 登录页改版（auth.mjs 的 pageHtml）：卡片去掉、脚注措辞从「提交**就**自动创建」
+   * 收到「提交**即**自动创建」。断言跟着口径走 —— 钉的仍是「这一句在页上」，不是某个措辞永久不变。
    */
   const page = await get(baseB, '/');
   check('浏览器要页面 → 200 中枢登录页（零账号也是它）', page.status === 200 && page.text.includes('action="/hub/login"'), `${page.status}`);
   check('登录页有手机号+密码输入框，注册没有独立按钮（登录即注册）',
     page.text.includes('name="username"') && page.text.includes('type="password"')
-    && page.text.includes('提交就自动创建') && !page.text.includes('value="register"'));
+    && page.text.includes('提交即自动创建') && !page.text.includes('value="register"'));
   check('不是面板（/app.mjs 不出现在登录页）', !page.text.includes('/app.mjs'));
   /*
    * **壳不该看到登录页**（2026-11-08）：原生壳在 UA 末尾带 `BandiShell/<版本>`，
