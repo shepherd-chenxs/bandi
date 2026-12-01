@@ -18,8 +18,7 @@
   "bundle": {
     "active": true,
     "targets": [
-      "nsis",
-      "msi"
+      "nsis"
     ],
     "icon": [
       "icons/icon.ico"
@@ -51,11 +50,6 @@
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico",
         "installerHooks": "installer-hooks.nsh"
-      },
-      "wix": {
-        "language": [
-          "zh-CN"
-        ]
       }
     }
   }
