@@ -165,6 +165,44 @@ export function writeReplyStyle(id) {
 }
 
 
+/*
+ * 「国内镜像优先」（2026-12-01 用户："加一个国内镜像的开启按钮"）。
+ *
+ * 一条偏好管住**所有要出网的下载**：词元驿站外部件（装 / 更新 / 查版本）、班底自身更新。
+ *   开 = 镜像在前、直连兜底；关 = 直连在前、镜像兜底（2026-12-01 之前的老行为）。
+ *
+ * 为什么住 config.json 而不是外部件账本：这是"这台机器怎么连 GitHub"，
+ * 不是某个外部件的属性 —— 开关得管得住"下安装包"这种跟外部件无关的动作。
+ * 白天那版存在账本 `_settings.mirrorFirst` 里，旧值由 externals-book.bookMirrorFirst()
+ * 一次性继承过来（读的时候发现 config 里没设过就搬），老用户不用重开。
+ *
+ * `mirrorFirstPref()` 返回 null 表示"从来没设过"，与"明确关掉"是两件事 ——
+ * 迁移要靠这个区别，别用 `mirrorFirst()` 去判。
+ */
+export function mirrorFirstPref() {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(dataDir, 'config.json'), 'utf8'));
+    return typeof j.mirrorFirst === 'boolean' ? j.mirrorFirst : null;
+  } catch {
+    return null;
+  }
+}
+
+export function mirrorFirst() {
+  return mirrorFirstPref() === true;
+}
+
+export function writeMirrorFirst(on) {
+  const cfgPath = path.join(dataDir, 'config.json');
+  let cur = {};
+  try { cur = JSON.parse(fs.readFileSync(cfgPath, 'utf8')); } catch { /* 还没有这个文件 */ }
+  if (!cur || typeof cur !== 'object' || Array.isArray(cur)) cur = {};
+  cur.mirrorFirst = on === true;
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(cfgPath, JSON.stringify(cur, null, 2), 'utf8');
+  return cur.mirrorFirst;
+}
+
 /**
  * 监听地址：三层取值（2026-11-04 重做 —— **做进系统**，不再靠部署时传环境变量）。
  *

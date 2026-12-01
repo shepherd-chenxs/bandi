@@ -215,9 +215,14 @@ export async function renderPlugins() {
     catalog: marketPanels.length + (S.extSoftware?.catalog ?? []).length,
   };
 
-  const mirrorOn = S.extSoftware?.mirrorFirst === true;
+  /*
+   * 「国内镜像」开关**不在这里**（2026-12-01 晚撤走）：它 2026-12-01 白天先落在这个页头，
+   * 后来提升成全局偏好 —— 真源 config.json 的 mirrorFirst，管住所有出网下载（外部件安装、
+   * 更新、查版本、班底自身更新）。开关本体在「设置 › 偏好设置 › 网络」。
+   * ⚠️ 别再在这页加回来：两处状态会打架，而且用户想开镜像时不会翻到插件页。
+   */
   $('settingsView').innerHTML = `
-    ${headRow('<b>插件</b>', `<label class="plg-mirror" title="安装或更新时优先从国内镜像下载"><span>国内镜像</span><span class="switch sm"><input type="checkbox" id="plgMirror"${mirrorOn ? ' checked' : ''} /><span></span></span></label><button class="btn-sm" id="plgImport">导入本地包</button>`)}
+    ${headRow('<b>插件</b>', `<button class="btn-sm" id="plgImport">导入本地包</button>`)}
     <div class="detail-body">
       <div class="seg plg-tabs">
         ${PLG_TABS.map(
@@ -230,22 +235,6 @@ export async function renderPlugins() {
       <div id="plgBody"></div>
     </div>`;
   $('plgImport').onclick = importLocalPackage;
-  /* 国内镜像开关（2026-12-01）：写服务端一条偏好，装/更新时按它排下载顺序 */
-  const msw = $('plgMirror');
-  if (msw) {
-    msw.onchange = async () => {
-      const on = msw.checked;
-      try {
-        const r = await putJson('/api/local/externals/mirror', { enabled: on });
-        S.extSoftware = S.extSoftware ?? {};
-        S.extSoftware.mirrorFirst = r?.mirrorFirst === true;
-        toast(on ? '已开启：安装和更新时优先使用国内镜像。' : '已关闭：安装和更新时优先直连 GitHub。');
-      } catch (err) {
-        msw.checked = !on;   // 没存上就拨回去
-        toast(err.message, 'error');
-      }
-    };
-  }
 
   $('plgBody').innerHTML =
     S.pluginTab === 'catalog' ? plgCatalogHTML()

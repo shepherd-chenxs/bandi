@@ -1075,34 +1075,80 @@ export function openSettings(section) {
           </div>
         </div>
       </section>
+      <div id="netSecHost"></div>
       <div id="styleSecHost"></div>
     </div>`;
 
   $('themeSeg').querySelectorAll('[data-theme-opt]').forEach((el) => {
     el.onclick = () => setTheme(el.dataset.themeOpt);
   });
-  loadReplyStyle().catch(() => {}); // 偏好里唯一要问服务端的一项（存在 config.json，跟设备走）
+  loadPrefsExtras().catch(() => {}); // 偏好里要问服务端的两项（都存在 config.json，跟设备走）
 }
 
 /*
- * 回复风格（2026-10-24 用户设计）：**雇主的沟通偏好**，一处设置、全体数字员工生效 ——
- * 跟上面那个「仅本设备」的主题是两码事，所以单独一节、标清"全体数字员工"。
- * 「言简意赅」= 派活时全员注入 my-adhd-caveman 技能（每轮都带，切换立即生效）。
+ * 服务端那两项偏好一起画（2026-12-01 晚；原来是只管回复风格的 loadReplyStyle）：
+ *
+ *   · 网络 › 国内镜像 —— 与「外观」同属"这台机器怎么用"，所以紧跟其后、tag 标「仅本机」。
+ *     真源在 config.json 的 mirrorFirst，管住**所有出网下载**（外部件安装/更新/查版本、
+ *     班底自身更新）。插件页头部那颗旧开关 2026-12-01 晚撤掉了：要进"设置 › 插件"
+ *     才看得见，还管不到下安装包，且两处状态会打架。
+ *   · 对话 › 回复风格（2026-10-24）—— **雇主的沟通偏好**，一处设置、全体数字员工生效。
+ *     「言简意赅」= 派活时全员注入 my-adhd-caveman 技能（每轮都带，切换立即生效）。
+ *
+ * 一次 GET /api/prefs 拿完两项，两个 host 各画各的 —— 省一次往返，失败也一起显示。
  */
-async function loadReplyStyle() {
-  const host = $('styleSecHost');
-  if (!host) return;
+async function loadPrefsExtras() {
+  const netHost = $('netSecHost');
+  const styleHost = $('styleSecHost');
+  if (!netHost && !styleHost) return;
   let data = null;
   try {
     data = await api('/api/prefs');
   } catch (e) {
-    host.innerHTML = `<section class="set-sec"><div class="set-head"><b>对话</b><span class="set-tag">全体数字员工</span></div>
-      <div class="set-box"><div class="empty">${failHtml(e)}</div></div></section>`;
+    const html = `<section class="set-sec"><div class="set-box"><div class="empty">${failHtml(e)}</div></div></section>`;
+    if (netHost) netHost.innerHTML = html;
+    if (styleHost) styleHost.innerHTML = html;
     return;
   }
+
+  if (netHost) {
+    const on = data?.mirrorFirst === true;
+    netHost.innerHTML = `
+    <section class="set-sec">
+      <div class="set-head"><b>网络</b><span class="set-tag">仅本机</span></div>
+      <div class="set-box">
+        <div class="set-row">
+          <span class="set-label">国内镜像</span>
+          <label class="switch" title="开启后下载优先走国内镜像"><input type="checkbox" id="mirrorSw"${on ? ' checked' : ''} /><span></span></label>
+        </div>
+        <div class="set-row"><p class="hint">开启后，插件软件包与班底自身更新都优先走国内镜像（gh-proxy），失败自动回退直连；关掉则先直连、卡住才换镜像。</p></div>
+      </div>
+    </section>`;
+    const sw = $('mirrorSw');
+    if (sw) {
+      sw.onchange = async () => {
+        const want = sw.checked;
+        try {
+          const r = await api('/api/prefs', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mirrorFirst: want }),
+          });
+          const real = r?.mirrorFirst === true;
+          if (sw.checked !== real) sw.checked = real;   // 以服务端存下的为准
+          toast(real ? '已开启：下载优先走国内镜像。' : '已关闭：下载优先直连 GitHub。');
+        } catch (err) {
+          sw.checked = !want;   // 没存上就拨回去
+          toast(err.message, 'error');
+        }
+      };
+    }
+  }
+
+  if (!styleHost) return;
   const styles = Array.isArray(data?.styles) && data.styles.length ? data.styles : [{ id: 'default', label: '默认' }];
   const cur = data?.replyStyle ?? 'default';
-  host.innerHTML = `
+  styleHost.innerHTML = `
     <section class="set-sec">
       <div class="set-head"><b>对话</b><span class="set-tag">全体数字员工</span></div>
       <div class="set-box">

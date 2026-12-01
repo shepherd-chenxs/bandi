@@ -13,7 +13,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { dataDir } from './config.mjs';
+import { dataDir, mirrorFirstPref, writeMirrorFirst } from './config.mjs';
 
 /** 账本路径。测试用 `BANDI_EXTERNALS` 指到临时文件，绝不碰真实账本（同 connectors 的做法） */
 export const bookFile = () => process.env.BANDI_EXTERNALS ?? path.join(dataDir, 'externals.json');
@@ -39,19 +39,29 @@ export function bookEnabled(id) {
 }
 
 /**
- * 「优先国内镜像」开关（2026-12-01 用户："加一个国内镜像的开关，打开开关优先使用国内镜像"）。
+ * 「优先国内镜像」开关 —— **单一真源在 config.json**（2026-12-01 晚提升为全局偏好）。
  *
- * 存账本里单独一栏（`_settings`），**不占外部件 id**：读的人只按键取（book[id]），
- * 不会把它当成某个外部件的开关。装/更新时的下载顺序由它决定：
- * 开 = 镜像在前、直连兜底；关 = 直连在前、镜像兜底（沿用原行为）。
+ * 白天那版把开关存在账本 `_settings.mirrorFirst` 里，只够管外部件；但同一条偏好
+ * 还要管"下安装包"（update.mjs），而那条路跟账本无关。所以真源搬到平台的
+ * `config.json`（config.mjs 的 mirrorFirst / writeMirrorFirst），这里只剩两个兼容壳：
+ *
+ *   · 读：config 里设过就以它为准；**没设过**才去看账本里的旧值，有就顺手搬过去
+ *     （一次性迁移，老用户升级后开关不会莫名其妙变成关着的）。
+ *   · 写：直接写 config；账本里那份留着不动（不删用户数据，也不再有人读它）。
+ *
+ * 装 / 更新时的下载顺序由它决定：
+ * 开 = 镜像在前、直连兜底；关 = 直连在前、镜像兜底（沿用老行为）。
  */
 export function bookMirrorFirst() {
-  return readBook()._settings?.mirrorFirst === true;
+  const pref = mirrorFirstPref();
+  if (pref !== null) return pref;
+  if (readBook()._settings?.mirrorFirst === true) {
+    writeMirrorFirst(true);
+    return true;
+  }
+  return false;
 }
 
 export function setBookMirrorFirst(on) {
-  const book = readBook();
-  book._settings = { ...(book._settings ?? {}), mirrorFirst: on === true };
-  writeBook(book);
-  return book._settings.mirrorFirst;
+  return writeMirrorFirst(on === true);
 }

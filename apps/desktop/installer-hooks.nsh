@@ -14,8 +14,9 @@
 ;    makensis 3 只认「带 BOM 的 UTF-8」或 ANSI —— 存成不带 BOM 的 UTF-8 会直接编译失败
 ;    （Bad text encoding）。改这个文件时别把 BOM 弄丢。
 ;
-; ⚠️ 相对路径都要靠 $INSTDIR：这里只能引用**安装目录里**的东西。所以"删自启项"走安装目录里
-;    那份 node.exe 去调 autostart.mjs（它知道自启文件落在哪），不自己拼路径。
+; ⚠️ 相对路径都要靠 $INSTDIR：这里只能引用**安装目录里**的东西。
+;    2026-12-01 之后自启是单纯的注册表值（HKCU\...\Run 的 BANDI），删它不需要动 node，
+;    所以这条限制只影响下面"注册 bandi 命令"那一步。
 
 ; ─────────────────────────────────────────────────────────────────────────────
 ; 装之前：确认**旧目录**里没有还在跑的桌面程序。
@@ -73,9 +74,17 @@
   Pop $0
   Sleep 1500
 
-  ; ── 2. 撤掉开机自启（文件在 Startup；bandi-node 是已删除节点子系统的历史残留） ──
-  nsExec::ExecToLog '"$INSTDIR\node.exe" "$INSTDIR\apps\server\src\autostart.mjs" remove'
-  Pop $0
+  ; ── 2. 撤掉开机自启 ──────────────────────────────────────────────────────
+  ; 2026-12-01 起自启是**注册表 Run 键**（installer.nsi 的 WriteAutoStart 写的），
+  ; 删一个值就完事 —— 不再为了"删一条启动项"去执行一遍 node 脚本。
+  ; 静默卸载、更新卸载也照样执行（这一段在"要不要删数据"的分支之前，无条件）。
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "BANDI"
+  ; 老版本（v1.8.0 及以前）留在 Startup 里的 vbs 一并清掉：
+  ; 那个 vbs 自己不退，光删文件是不够的 —— 上面第 1 步的进程清理会连 wscript 一起收。
+  ; ⚠️ 是 $SMSTARTUP 不是 $STARTUP（NSIS 没有后者），SetShellVarContext current 之后
+  ;    它指当前用户的启动文件夹。
+  Delete "$SMSTARTUP\bandi-control-plane.vbs"
+  Delete "$SMSTARTUP\bandi-node.vbs"
 
   ; ── 3. 数据与登记表 ──────────────────────────────────────────────────────
   RMDir /r "$APPDATA\bandi"         ; 控制面数据：库、访问令牌、端口、插件与连接器、日志、备份
@@ -84,11 +93,7 @@
   ; WebView2 的用户数据目录（EBWebView 缓存/会话/IndexedDB，2026-11-29 补）：
   ; 完全卸载时一并清掉，装回来等于全新一次浏览器内核。
   RMDir /r "$LOCALAPPDATA\app.local.desktop-shell"
-  ; 自启项（autostart.mjs 已经删过，这里兜底）。
-  ; ⚠️ 是 $SMSTARTUP 不是 $STARTUP —— NSIS 没有后者。上面那句 SetShellVarContext current
-  ;    之后它指**当前用户**的启动文件夹（%APPDATA%\...\Start Menu\Programs\Startup）。
-  Delete "$SMSTARTUP\bandi-control-plane.vbs"
-  Delete "$SMSTARTUP\bandi-node.vbs"
+  ; 自启文件上面第 2 步已经清过（注册表键 + 老版本 vbs），这里不再重复。
 
   bandi_keep_data:
 !macroend

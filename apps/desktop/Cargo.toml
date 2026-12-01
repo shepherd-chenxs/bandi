@@ -24,9 +24,17 @@ serde_json = { version = "1", features = ["preserve_order"] }
 # chrono 全都不需要了 —— russh 尤其大（连带几百个 crate），卸掉后构建快一个量级。
 # `webview-data-url`：服务起不来时错误页走 data: URL（src/lib.rs），没这个 feature
 # debug 构建会直接 panic 闪退，连报错都看不到（2026-11-19 修）。
-tauri = { version = "2", features = ["webview-data-url"] }
+# `tray-icon`：把窗口收到托盘（2026-12-01 用户要"常规软件那种做法"——关闭不退、
+#   托盘里还能找回来）。不开这个 feature，TrayIconBuilder 在编译期就不存在。
+# `image-png`：托盘图标用 icons/icon.png（512×512）经 Image::from_bytes 解出来；
+#   只给 ico 的话得再开 image-ico，而 png 已经够系统缩放出 16/32 各档。
+tauri = { version = "2", features = ["webview-data-url", "tray-icon", "image-png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# 单实例：开机自启已经拉起一个班底时，用户再点桌面图标不该开出第二个窗口
+# （两个窗口连同一个 18787 端口，看着就是"数据重复了一份"的错觉）。
+# 插件必须注册在 Builder 的**第一位**，否则窗口会先建出来再被拦。
+tauri-plugin-single-instance = "2"
 
 # Windows 专用 Win32 调用（见 src/lib.rs，启动防闪 + 原生目录选择框）：
 #   · `pre_stage_geometry` —— 隐藏期用 SetWindowPos 把窗口撑到工作区，让 WebView2 提前按最终尺寸画完；

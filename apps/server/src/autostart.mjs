@@ -13,12 +13,22 @@
  *   · `control-plane`   —— 这台机器作为**控制面**。托管的那台装它。
  *     （曾经的 `node` 执行节点守护随多机节点子系统整体删除，2026-11-09。）
  *
+ * ⚠️ **Windows 桌面安装已经不走这里了**（2026-12-01）。
+ *    安装器的「开机自动启动」改成直接写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+ *    指向桌面程序本身（见 apps/desktop/installer.nsi 的 WriteAutoStart）：窗口正常打开、
+ *    点 × 收进托盘。原因有两条 ——
+ *      ① 产品形态就是"有窗口的桌面软件"，不需要为了藏窗口而投放 VBScript；
+ *      ② 老流程是"安装期执行 node.exe 跑脚本 + 往启动目录扔 vbs/cmd 循环"，
+ *         这套组合被国产杀软判成脚本驻留（v1.8.0 报 Win32.Trojan.Gencirc.Zflow 的主因）。
+ *    下面 Windows 那条分支保留给 CLI / 无头服务器场景（`bandi autostart install`），
+ *    桌面安装链路不再调用；改它之前先确认这两条路径的语义差别。
+ *
  * 各平台走什么（**优先正规做法，退化才用土办法**）：
  *
  * | 平台 | 首选 | 退化 |
  * | --- | --- | --- |
  * | Linux | `systemd --user` 单元（崩了自动重启、日志进 journalctl）＋ `loginctl enable-linger`（开机不必先登录） | `crontab @reboot` ＋ 自带重连循环的启动脚本 |
- * | Windows | Startup 文件夹里的 `.vbs`（隐藏窗口）＋ 带循环的 `.cmd` | — |
+ * | Windows | Startup 文件夹里的 `.vbs`（隐藏窗口）＋ 带循环的 `.cmd`（**仅 CLI/服务器**，桌面安装已改用注册表） | — |
  * | macOS | `~/Library/LaunchAgents/*.plist`（`KeepAlive`） | — |
  *
  * ⚠️ **生成的 .cmd / .vbs 必须纯 ASCII**（只有 Windows 那条）：wscript / cmd 按**系统 ANSI 页**

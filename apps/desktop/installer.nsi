@@ -7,7 +7,7 @@
 ; 占位符集合与 tauri-cli 2.12.x 官方模板逐一核对过（完全一致），CLI 升级时以
 ; `crates/tauri-bundler/src/bundle/windows/nsis/installer.nsi` 为准重新对一遍。
 ; 产品的差异点都集中在这几处：INSTALLDIRNAME / CLR_* 颜色 / 标语与许可链接 /
-; WriteAutoStart（走 autostart.mjs）/ 卸载确认页勾选框（拆掉，由 installer-hooks.nsh 负责）。
+; WriteAutoStart（写 HKCU Run 键，拉起桌面程序）/ 卸载确认页勾选框（拆掉，由 installer-hooks.nsh 负责）。
 Unicode true
 ManifestDPIAware true
 ; Add in `dpiAwareness` `PerMonitorV2` to manifest for Windows 10 1607+ (note this should not affect lower versions since they should be able to ignore this and pick up `dpiAware` `true` set by `ManifestDPIAware true`)
@@ -104,6 +104,13 @@ InstallDir "${PLACEHOLDER_INSTALL_DIR}"
 VIProductVersion "${VERSIONWITHBUILD}"
 VIAddVersionKey "ProductName" "${PRODUCTNAME}"
 VIAddVersionKey "FileDescription" "${PRODUCTNAME}"
+; 2026-12-01 补："公司"字段不能空。
+; 实测 v1.8.0 的安装包（未签名）属性里"公司"是空白的，而 Windows 的信誉评分
+; （SmartScreen / 国产杀软的"未知发行商"启发）会看这一项 —— 空着等于自己交代"来路不明"。
+; ${MANUFACTURER} 来自 tauri.conf 的 bundle.publisher（牧羊人），安装器写注册表
+; Publisher 用的就是它，两边同源。
+; 注意：本地没有 makensis，这条只能靠 CI 出包后验：右键 exe → 属性 → 详细信息。
+VIAddVersionKey "CompanyName" "${MANUFACTURER}"
 VIAddVersionKey "LegalCopyright" "${COPYRIGHT}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
@@ -1276,18 +1283,31 @@ Function FinishBtnClick
 FunctionEnd
 
 Function WriteAutoStart
-  ; 开机自启走班底自己的 autostart.mjs（往 Startup 里写带守护循环的 .vbs，控制面那套），
-  ; 不写 HKCU Run 键 —— 卸载钩子里 `autostart.mjs remove` 收的就是同一份登记，
-  ; 两条路径必须指向同一个实现，别在 NSIS 里再抄一遍自启逻辑。
-  ; 调用走安装目录里那份 node.exe（资源随包分发，此时已复制到位）。
+  ; 开机自启 = 注册表 Run 键拉起**桌面程序本身**（2026-12-01 改）。
+  ;
+  ; 之前是往 Startup 文件夹投放 .vbs（隐藏窗口）+ 带循环的 .cmd，都由 autostart.mjs 生成。
+  ; 那套是为"开机只跑控制面、一个窗口都不弹"设计的；现在窗口会正常打开、按 × 收进托盘
+  ; （见 src/lib.rs 的托盘那段），Windows 最标准的 Run 键就够了。
+  ;
+  ; 顺带消掉一个致命的误报来源：旧流程会在**安装期**执行
+  ; `node.exe apps/server/src/autostart.mjs install`，等于"释放二进制后立刻拿它跑脚本"，
+  ; 再往启动目录扔 VBScript —— 国产杀软对这套组合的启发式命中率极高
+  ; （v1.8.0 安装包被报 Win32.Trojan.Gencirc.Zflow 就是这么来的）。
+  ; 写注册表是纯数据操作，不执行任何东西。
+  ;
+  ; 值整体带引号：%LOCALAPPDATA% 下面可能出现中文用户名和空格。
+  ; 键名固定 BANDI —— 卸载器（installer-hooks.nsh）删的是同一个名字。
+  SetShellVarContext current
   ${If} $AutoState = ${BST_CHECKED}
-    nsExec::ExecToLog '"$INSTDIR\node.exe" "$INSTDIR\apps\server\src\autostart.mjs" install'
-    Pop $0
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "BANDI" '"$INSTDIR\${MAINBINARYNAME}.exe"'
   ${Else}
-    ; 用户没勾也要执行 remove：清掉旧版本可能留下的自启项，保证状态与勾选一致
-    nsExec::ExecToLog '"$INSTDIR\node.exe" "$INSTDIR\apps\server\src\autostart.mjs" remove'
-    Pop $0
+    DeleteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "BANDI"
   ${EndIf}
+
+  ; 老版本在 Startup 里留的 vbs/cmd 一并清掉：勾了也不该有两套（vbs 会再拉起一份控制面），
+  ; 不勾则状态要真的是"没有自启"。bandi-node 是已下线的节点子系统残留。
+  Delete "$SMSTARTUP\bandi-control-plane.vbs"
+  Delete "$SMSTARTUP\bandi-node.vbs"
 FunctionEnd
 
 Function RunMainBinary
