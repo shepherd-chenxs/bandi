@@ -1297,17 +1297,23 @@ Function WriteAutoStart
   ;
   ; 值整体带引号：%LOCALAPPDATA% 下面可能出现中文用户名和空格。
   ; 键名固定 BANDI —— 卸载器（installer-hooks.nsh）删的是同一个名字。
-  SetShellVarContext current
+  ;
+  ; ⚠️ 这里**不能**用 `SetShellVarContext current`：它是全局状态，会把本函数之后
+  ;    所有 $SMPROGRAMS / $DESKTOP 的解释一起改掉（默认是 all），后面建快捷方式的
+  ;    位置就悄悄变了。清理旧 vbs 用 $APPDATA 拼绝对路径即可，不必动上下文。
   ${If} $AutoState = ${BST_CHECKED}
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "BANDI" '"$INSTDIR\${MAINBINARYNAME}.exe"'
   ${Else}
-    DeleteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "BANDI"
+    ; ⚠️ 是 DeleteRegValue（删一个值），不是 DeleteRegStr —— NSIS 没有后者，
+    ;    写成它 makensis 直接 `Invalid command` 中止整个打包（v1.8.1 首次发版就栽在这）。
+    ;    DeleteRegKey 会连整个 Run 键一起删掉，那是把别人的自启项也带走，绝不能用。
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "BANDI"
   ${EndIf}
 
   ; 老版本在 Startup 里留的 vbs/cmd 一并清掉：勾了也不该有两套（vbs 会再拉起一份控制面），
   ; 不勾则状态要真的是"没有自启"。bandi-node 是已下线的节点子系统残留。
-  Delete "$SMSTARTUP\bandi-control-plane.vbs"
-  Delete "$SMSTARTUP\bandi-node.vbs"
+  Delete "$APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\bandi-control-plane.vbs"
+  Delete "$APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\bandi-node.vbs"
 FunctionEnd
 
 Function RunMainBinary
