@@ -15,6 +15,8 @@ import { sendJson, fail, readBody } from '../http.mjs';
 import * as store from '../store.mjs';
 import * as runtimes from '../runtimes.mjs';
 import * as externals from '../externals.mjs';
+import * as externalsRun from '../externals-run.mjs';
+import { bookMirrorFirst } from '../externals-book.mjs';
 import { installDist } from '../externals-install.mjs';
 
 /**
@@ -52,10 +54,34 @@ async function runLocalExternal(taskId) {
    */
   if (spec.dist) {
     const log = (s) => store.appendNodeTaskOutput(task.id, s);
+    const label = externals.EXTERNALS[task.family]?.label ?? task.family;
+    /* 更新（2026-12-01）：装的动作是**整目录替换**，Windows 上正在跑的那份会把文件占住。
+       所以先停（只停班底自己起的），装完再把原来在跑的那份拉回来 ——
+       用户点一下「更新」，不用自己去停一次、再开一次。 */
+    const before = (await externalsRun.states()).find((s) => s.id === task.family);
+    const wasRunning = !!before?.running;
+    if (wasRunning) {
+      log(`先停掉正在运行的${label}…\n`);
+      const stopped = await externalsRun.stop(task.family);
+      if (stopped?.error) {
+        log(`${stopped.error}\n`);
+        return store.finishNodeTask(task.id, 'failed');
+      }
+      log('已停。\n');
+    }
     try {
-      const r = await installDist(task.family, spec.dist, { log });
+      /* 国内镜像开关（2026-12-01）：装/更新都按用户当刻的选择排下载顺序 */
+      const r = await installDist(task.family, spec.dist, { log, preferMirror: bookMirrorFirst() });
       log(`\n装好了：${r.dir}\n（${r.files} 个文件，来自 ${r.url}）\n`);
-      log('还没开开关 —— 要它随班底启动，在卡片上打开「随班底启动」。\n');
+      if (wasRunning) {
+        log(`重新拉起${label}…\n`);
+        const started = await externalsRun.start(task.family);
+        log(started.running
+          ? `已经在跑${started.pid ? `（pid ${started.pid}）` : ''}\n`
+          : `没拉起来：${started.error ?? '原因不明'}（到插件页打开开关再试一次）\n`);
+      } else {
+        log('还没启用 —— 要它现在就跑起来，把卡片上那颗开关打开（启用）。\n');
+      }
       console.log(`[本机] 外部件 ${task.family} 装好了：${r.dir}`);
       return store.finishNodeTask(task.id, 'done');
     } catch (err) {

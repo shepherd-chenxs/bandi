@@ -359,6 +359,14 @@ button.gr-pr-check:hover { background: var(--side); }
 .switch.sm { width: 32px; height: 18px; }
 .switch.sm > span::after { width: 12px; height: 12px; top: 3px; left: 3px; }
 .switch.sm input:checked + span::after { transform: translateX(14px); }
+/* 插件页页头的「国内镜像」开关（2026-12-01 用户："加一个国内镜像的开关，打开开关优先使用国内镜像"）：
+   字 + 小开关一组，放在「导入本地包」左边。
+   ⚠️ `margin: 0 12px 0 0` 不能省：全局 `label` 带了 `margin: 12px 0 4px`（style-ide.css 的
+   表单规则），flex 居中时上下边距不等会把整组往下推 4px —— 用户两次说"有点低、没有竖直居中"
+   就是它。这里必须显式清掉。 */
+.plg-mirror { display: flex; align-items: center; gap: 7px; margin: 0 12px 0 0;
+  font-size: 12.5px; color: var(--dim); cursor: pointer; user-select: none; }
+.plg-mirror:hover { color: var(--text); }
 
 /* 定时任务卡片（2026-10-20 用户要求"做成卡片"）：原来整页就一条横幅，
    任务一多各贴各的、右边的按钮离名字十万八千里。改成自适配卡网格，
@@ -1412,15 +1420,17 @@ body:not(.mb-narrow) #groupView .mgrid { grid-template-columns: repeat(6, 1fr); 
 /*
  * 卡上「安装」图标钮（2026-10-25 用户："安装这个按钮太大了，改成图标按钮"）：
  * 文字胶囊换 26×26 幽灵小方钮，口径跟定时任务卡的 .sch-ic 一致 ——
- * 常态只有图标（--dim 字色），悬停浮出 --hover 底。图标 15px 与 .sch-ic 同规格。
+ * 图标 15px 与 .sch-ic 同规格。
+ * 2026-12-01 用户："加号图标显示背景" —— 常态给一层淡淡的强调色底（不是悬停才出现），
+ * 让这枚「加进来」的小钮在卡上看得出来是个按钮。
  * ⚠️ 必须 .plg-grid 前缀：3400+ 行的插件面板卡墙同名 .plg-card，别让它沾上。
  */
 .plg-grid .plg-card .plg-ibtn { flex: 0 0 auto; width: 26px; height: 26px; padding: 0;
              display: grid; place-items: center; border: 0; border-radius: 7px;
-             background: transparent; color: var(--dim);
+             background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent);
              transition: background .12s, color .12s, opacity .15s; }
 .plg-grid .plg-card .plg-ibtn svg { width: 15px; height: 15px; display: block; }
-.plg-grid .plg-card .plg-ibtn:hover { background: var(--hover); color: var(--accent); }
+.plg-grid .plg-card .plg-ibtn:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
 .plg-grid .plg-card .plg-ibtn:disabled { opacity: .45; }
 /* 软件卡（magpie 这类）：上下布局（2026-11-22 用户）—— 头行 = 图标+标题+安装钮，
    标签、说明各自一行铺满。与上面同名 .plg-card 的横排同权重（0,2,0），靠后赢；
@@ -1433,6 +1443,14 @@ body:not(.mb-narrow) #groupView .mgrid { grid-template-columns: repeat(6, 1fr); 
 .plg-grid .sw-card { flex-direction: column; align-items: stretch; height: auto; padding-right: 16px; }
 .sw-card .sw-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .sw-card .sw-head .plg-title { flex: 1; min-width: 0; }
+/* 软件卡的「更新」钮（2026-12-01）：与右边开关同高，别把标题行撑起来、也别太抢眼。
+   同日用户："更新按钮加个背景色" → 再改"改成绿色" —— 用「成了」那枚绿（--ok），
+   淡绿底 + 绿字，跟状态标签的绿色语义一致。 */
+.sw-card .ext-upd { flex: none; padding: 2px 10px; height: 22px; font-size: 12px; line-height: 1; border-radius: 6px;
+  border-color: transparent; color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 12%, transparent); }
+.sw-card .ext-upd:hover { border-color: transparent; background: color-mix(in srgb, var(--ok) 20%, transparent); }
+.sw-card .ext-upd:disabled { opacity: .5; }
 .plg-card-main { flex: 1; min-width: 0; }
 .plg-ico { flex: 0 0 auto; width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center;
            font-size: 14px; font-weight: 600;
@@ -1447,8 +1465,18 @@ body:not(.mb-narrow) #groupView .mgrid { grid-template-columns: repeat(6, 1fr); 
 /* 头像图形（2026-10-25 起 .plg-ico 里放的是描边 SVG，不再是首字）：
    17px 在 32px 方块里留白合适，描边粗细跟左侧导航一个观感 */
 .plg-ico svg { width: 17px; height: 17px; }
+/* 品牌图标（2026-11-30 用户："词元驿站是有自己的品牌图标的，换成品牌图标"）：
+   有品牌图的条目整个方块换成它自己的 SVG —— 底/边框那层染色全退掉（品牌图自带底色，
+   叠在染色方块上会打架），图标铺满方块、圆角跟方块走。 */
+.plg-ico.plg-ico-img { background: none; border-color: transparent; color: inherit; }
+.plg-ico.plg-ico-img img { width: 100%; height: 100%; display: block; border-radius: inherit; }
 .plg-title { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 .plg-title b { font-size: var(--t-sec); font-weight: var(--w-title); }
+/* 名称旁的小版本号（2026-11-30 用户："在这里显示词元驿站的版本"，后改
+   "版本号放在产品名称下面"）：灰色小字、不抢名称 —— 没有版本数据（老服务端 / 没装）就不画。 */
+.plg-ver { font-size: 11px; color: var(--dim); font-weight: 400; letter-spacing: .2px; }
+/* 软件卡的标题列：名称在上、版本号在下（swCardHTML 专用，其他卡仍是横排） */
+.plg-title-col { flex-direction: column; align-items: flex-start; gap: 1px; }
 /* 界面插件卡的标签行（2026-10-25 用户定稿）：标签在**名称下面**单独一行（仍在图标右侧），
    不再跟名称挤同一行 —— 名称长短不影响标签起点，一列卡看下来更齐 */
 .plg-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
@@ -1457,6 +1485,40 @@ body:not(.mb-narrow) #groupView .mgrid { grid-template-columns: repeat(6, 1fr); 
    溢出卡外被裁掉（2026-11-22 实报）。anywhere 只在放不下时才断，正常词不会被打碎。 */
 .plg-desc { margin-top: 3px; font-size: 12.5px; color: var(--dim); line-height: 1.5; overflow-wrap: anywhere; }
 .plg-meta { margin-top: 3px; font-size: 11.5px; color: var(--dim); word-break: break-all; }
+/* 软件详情里的网关状态（2026-12-01 UI 美化）：运行指示灯 + 端口 + 状态，做成小胶囊 ——
+   原来一行"网关（127.0.0.1:18900）：在应答 ✓"和说明文字糊在一起，扫一眼看不出通没通。 */
+.sw-gw { display: inline-flex; align-items: center; gap: 8px; margin-top: 10px; padding: 5px 10px;
+         border: 1px solid var(--line); border-radius: 8px; background: var(--chip); word-break: normal; }
+.sw-gw code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+              font-size: 11.5px; color: var(--text); }
+.sw-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--dim); }
+.sw-dot.on { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent); }
+.sw-gw-state { font-size: 11.5px; color: var(--ok); font-weight: 500; }
+.sw-gw-state.off { color: var(--dim); font-weight: 400; }
+/* 软件详情里的「更新」横幅（2026-12-01 重设计）：检查结果原来是一行小灰字 +
+   动作条上凭空多出的第二颗蓝按钮 —— 主次全乱（用户截图反馈"明显是没有设计的"）。
+   现在结果是一条自成一体的横幅：左徽标、中文案、右动作，与上面的网关胶囊同一种
+   卡片语言（同圆角、同内距、同字号阶梯）；「检查更新」只负责发问，横幅负责回答。 */
+.sw-upd { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 8px 10px;
+          border: 1px solid var(--line); border-radius: 8px; background: var(--chip); }
+.sw-upd-badge { flex: none; min-width: 22px; text-align: center; font-size: 11px; font-weight: 500;
+                color: var(--dim); border: 1px solid var(--line); border-radius: 5px;
+                padding: 1px 6px; letter-spacing: .5px; }
+.sw-upd-txt { flex: 1; min-width: 0; font-size: 12.5px; color: var(--dim); overflow-wrap: anywhere; }
+.sw-upd-txt b { color: var(--text); font-weight: var(--w-title); }
+.sw-upd-cur { color: var(--dim); font-size: 11.5px; }
+/* 查到新版：强调色描边 + 徽标染色，右侧那颗是横幅内唯一的动作（primary） */
+.sw-upd-new { border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+              background: color-mix(in srgb, var(--accent) 7%, var(--chip)); }
+.sw-upd-new .sw-upd-badge { color: var(--accent);
+                            border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+                            background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.sw-upd-new .sw-upd-txt { color: var(--text); }
+.sw-upd-new button { flex: none; }
+/* 已是最新：不抢戏 —— 徽标绿色 ✓，正文仍是灰字，横幅在这只是"答一句" */
+.sw-upd-ok .sw-upd-badge { color: var(--ok);
+                           border-color: color-mix(in srgb, var(--ok) 40%, transparent);
+                           background: color-mix(in srgb, var(--ok) 12%, transparent); }
 .plg-req, .plg-warn { margin-top: 4px; font-size: 11.5px; color: var(--warn); }
 .plg-row { align-items: flex-start; }
 .plg-main { flex: 1; min-width: 0; }

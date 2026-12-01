@@ -5,9 +5,8 @@
  * 只是装出来的东西跑不了（或者悄悄装到别处去了）。拿一个本地 HTTP 服务 + 自造的 zip
  * 把几条硬口径钉住：
  *
- *   ① 装成了：入口在、账本记着目录；
- *   ② `declared()` 认账本里那个目录（班底自己装的**不在**常见位置里，
- *      只查常见位置会把已装的当成没装，界面上又冒一颗安装钮）；
+ *   ① 装成了：入口在、落在固定的安装位置（`<数据目录>/externals/tokenstation`）；
+ *   ② `declared()` 认得这个位置（它不在 PATH/常见安装位置里，只查那些会把已装的当成没装）；
  *   ③ 包里缺 `requires` 的东西 → **拒装**（它的 service 会 import 那些，缺了跑起来就报错）；
  *   ④ `../` 越界路径 → 拒，且一个字节都不写出去；
  *   ⑤ 直连不通时走镜像前缀（gh-proxy 那种形状）；
@@ -26,7 +25,6 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bandi-ext-inst-'));
 /* 必须在 import 之前设：config.mjs 的 dataDir 是**加载时**算的（同 smoke-data-dir 的教训） */
 process.env.BANDI_DATA = tmp;
 process.env.BANDI_EXTERNALS = path.join(tmp, 'externals.json');
-process.env.BANDI_TOKENSTATION_DIR = '';
 
 const { declared } = await import('./externals.mjs');
 const { installDist } = await import('./externals-install.mjs');
@@ -113,28 +111,36 @@ const server = http.createServer((q, s) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
-const bookOf = () => JSON.parse(fs.readFileSync(process.env.BANDI_EXTERNALS, 'utf8'));
+/* 装这件事现在**不写账本**（开关才写）—— 所以这里读不到文件是正常的，返回空对象 */
+const bookOf = () => {
+  try {
+    return JSON.parse(fs.readFileSync(process.env.BANDI_EXTERNALS, 'utf8'));
+  } catch {
+    return {};
+  }
+};
 const target = path.join(tmp, 'externals', 'tokenstation');
 
 try {
   /* ------------------------------------------------------ ① 装成了 */
-  console.log('\n① 下载 → 解压 → 记账');
+  console.log('\n① 下载 → 解压 → 就位');
   const logs = [];
   const r1 = await installDist('tokenstation', { url: `${base}/good.zip`, requires: ['src/core/runtime.js'] }, {
     log: (s) => logs.push(s),
   });
   check('入口在', fs.existsSync(path.join(r1.dir, 'packages', 'standalone', 'cli.mjs')));
   check('requires 里那个文件也在', fs.existsSync(path.join(r1.dir, 'src', 'core', 'runtime.js')));
-  check('装到了数据目录下（不是候选位置）', r1.dir === target, r1.dir);
-  check('账本记下了目录', bookOf().tokenstation?.dir === target, JSON.stringify(bookOf().tokenstation));
+  check('装到了数据目录下（固定位置，不是候选位置）', r1.dir === target, r1.dir);
+  check('账本只留开关，不再记目录（2026-11-29）', bookOf().tokenstation?.dir === undefined,
+    JSON.stringify(bookOf().tokenstation ?? null));
   check('暂存的 zip / 目录都清干净了', !fs.readdirSync(path.join(tmp, 'externals')).some((n) => n.startsWith('.staging')));
   check('日志里说了下载和解压', logs.join('').includes('解压') && logs.join('').includes('个文件'));
 
-  /* ------------------------------------------ ② declared 认账本里那个目录 */
+  /* ------------------------------------------ ② declared 认得装的那份 */
   console.log('\n② 已装的要能认出来');
   const d = (await declared()).find((x) => x.id === 'tokenstation');
   check('installed 为真', d?.installed === true);
-  check('where 指的是装的那份（账本优先于常见位置）', d?.where === target, d?.where);
+  check('where 指的是装的那份', d?.where === target, d?.where);
 
   /* ----------------------------------- ③ 缺 requires → 拒装，旧的不动 */
   console.log('\n③ 包里缺东西就不装');

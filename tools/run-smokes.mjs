@@ -144,6 +144,7 @@ const RUN = [
   // 不碰真实的词元驿站（它可能正开着 18900）。
   'apps/server/src/smoke-externals-run.mjs',
   'apps/server/src/smoke-externals-install.mjs',
+  'apps/server/src/smoke-externals-import.mjs',
   'apps/server/src/smoke-pr-create.mjs',
   'apps/server/src/smoke-pr-link.mjs',
   'apps/server/src/smoke-pr-review.mjs',

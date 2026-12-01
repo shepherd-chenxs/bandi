@@ -60,6 +60,7 @@ export async function handleConnector(req, res, url) {
         cwd: c.cwd,
         url: c.url,
         env: c.env,
+        check: c.check ?? null,
         note: c.note,
         enabled: true,
       });

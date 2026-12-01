@@ -6,7 +6,7 @@ import { load, setNav } from './state.mjs';
 import { confirmDo } from './machine.mjs';
 import { renderList, showView } from './contacts.mjs';
 import { setListTitle } from './flowpages.mjs';
-import { openConversation, setComposer } from './chat.mjs';
+import { chatEmptyHTML, openConversation, setChatHeadEmpty, setComposer } from './chat.mjs';
 import { gidOf } from './groups.mjs';
 import { closeDrawer } from './experts.mjs';
 import { $, S } from './core.mjs';
@@ -107,8 +107,8 @@ export function enterArchiveView() {
   setNav('messages', { keepArchiveView: true }); // 先置位再 setNav：它内部就 renderList
   // 右边还是上一次的会话也无所谓（归档视图只是"换了份左栏"）；没有任何会话时给句提示
   if (!S.conversation) {
-    $('chat').innerHTML = '<div class="empty">左边选一段已归档的会话</div>';
-    $('chatHead').innerHTML = '<span class="dim" style="padding:6px 0">已归档</span>';
+    $('chat').innerHTML = chatEmptyHTML('左边选一段已归档的会话');
+    setChatHeadEmpty();
     setComposer(false);
   }
 }
@@ -370,7 +370,7 @@ export async function openConversationSafe(id) {
 export function resetChatPane() {
   S.conversation = null;
   S.convEmpty = false;
-  $('chat').innerHTML = '<div class="empty">还没有对话</div>';
-  $('chatHead').innerHTML = '<span class="dim" style="padding:6px 0">左边选一个人，开始说话</span>';
+  $('chat').innerHTML = chatEmptyHTML();
+  setChatHeadEmpty();
   setComposer(false);
 }

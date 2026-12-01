@@ -85,14 +85,28 @@
   会给 BUTTON 类元素放行 click、拦下 drag。字标（span）不是可点元素，点着也能拖。
 -->
 <header id="titlebar" data-tauri-drag-region="deep">
-  <!-- 字标：图形标 + 横排「班底」+ BANDI（2026-11-29 用户："左上角产品标题前面加图标"）。
-       图形标直接用 favicon-32.png —— 那就是 exe/浏览器标签页在用的同一枚「分玉」标，
-       16px 逻辑尺寸在 2x 屏上是 1:1 像素，最锐；assets 不另起一份。
+  <!-- 字标（2026-11-30 用户红框圈标题栏左上角："在这里显示图标和班底"）：
+       从左列顶端挪进标题栏左端 —— 图形标 + 「班底」横排，宽对齐左列（--rail-w），
+       横线之上正好压在图标栏正上方。样式在 style.css 的 .tb-brand：
+       浏览器 / PWA 里没有 tb-shell，标题栏和字标都不显示。
        alt 留空：整块已有 aria-label，图标是装饰性的。 -->
-  <div class="tb-brand" aria-label="班底 BANDI">
+  <div class="tb-brand" aria-label="班底">
     <img class="tb-brand-ico" src="/icons/favicon-32.png" alt="" width="16" height="16" />
     <span class="tb-brand-zh">班底</span>
-    <span class="tb-brand-en">BANDI</span>
+  </div>
+  <!-- 新版本提示（2026-12-01 用户红框圈标题栏右上角："这里有新版本时显示更新按钮，
+       点击弹确认框，确认就更新"）：只在**查到 GitHub 上有比本机新的正式版**时出现，
+       位置在三颗窗口按钮左边（通高、贴右，不参与拖拽）。点击 → 确认框 → 下载并静默安装。
+       接线在 js/titlebar.mjs 的 initUpdateBadge()；浏览器 / PWA 里没有 tb-shell，
+       整块不显示（那边本来也没有"装新版"这回事）。 -->
+  <div class="tb-update" id="tbUpdateWrap" hidden>
+    <button type="button" class="tb-update-btn" id="tbUpdate" aria-label="有新版本" data-tip="有新版本，点击更新">
+      <svg viewBox="0 0 12 12" aria-hidden="true">
+        <path d="M6 1.6v5.6M3.6 4.9 6 7.4l2.4-2.5" />
+        <path d="M1.9 8.2v1.4a.8.8 0 0 0 .8.8h6.6a.8.8 0 0 0 .8-.8V8.2" />
+      </svg>
+      <span id="tbUpdateTxt">有新版本</span>
+    </button>
   </div>
   <!-- 窗口控制三颗：宽 46px 通高、直角贴边（Windows 习惯）；最大化按钮在最大化态
        换「还原」图标，由 js/titlebar.mjs 盯 resize 换。close 悬停红是系统惯例。 -->
@@ -205,11 +219,25 @@
 
 <!-- 三级：内容 -->
 <main>
-  <div id="chatView">
+  <!-- chat-empty：首帧就是空态，页头那条「左边选一个人」不画（跟 JS 里的
+       setChatHeadEmpty() 同一个类，见 style.css）。打开会话时由渲染路径摘掉。 -->
+  <div id="chatView" class="chat-empty">
     <div class="chat-head" id="chatHead">
       <span class="dim" style="padding:6px 0">左边选一个人，开始说话</span>
     </div>
-    <div class="chat" id="chat"><div class="empty">还没有对话</div></div>
+    <div class="chat" id="chat">
+      <!-- 首帧空态（2026-11-29）：JS 还没跑时也得有东西看，所以在这里硬写一份；
+           样式是 .blank（跟通讯录 / 信箱同一套），改文案或图标记得同步 js/chat.mjs 的 CHAT_EMPTY_HTML。 -->
+      <div class="blank">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20.5 11.8c0 3.9-3.8 7-8.5 7-1 0-2-.14-2.9-.4L4 20.8l1.4-3.7c-1.2-1.3-1.9-2.9-1.9-4.7 0-3.9 3.8-7 8.5-7s8.5 3.1 8.5 7Z"/>
+          <circle cx="7.8" cy="11.8" r=".55" fill="currentColor" stroke="none"/>
+          <circle cx="12" cy="11.8" r=".55" fill="currentColor" stroke="none"/>
+          <circle cx="16.2" cy="11.8" r=".55" fill="currentColor" stroke="none"/>
+        </svg>
+        <div class="blank-title">还没有对话</div>
+      </div>
+    </div>
     <div class="composer is-hidden">
       <!-- 群里的「续 @」胶囊（2026-11-05）：@ 过谁，这条群后续的话默认还找他。
            chat.mjs 的 renderStickyMention 画，点 ✕ 摘掉。 -->

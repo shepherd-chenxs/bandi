@@ -1,16 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { dataDir } from './config.mjs';
-import { EXTERNALS, entryIn, portOpen, resolveManageDir } from './externals.mjs';
+import { EXTERNALS, entryIn, installedDir, portOpen, resolveManageDir } from './externals.mjs';
 import { readBook, writeBook } from './externals-book.mjs';
+
 
 /**
  * 「可托管」外部件的起停（2026-11-29）。
  *
  * ── 口径（用户 2026-11-29 定，别自作主张加戏）───────────────────────
- *   · **开** = 班底启动时把它拉起来（就这一件事，没有"守护"）
- *   · **关** = 不拉，界面显示"已关闭"
+ *   · **启用** = 现在就起，并且班底每次启动都把它拉起来（一颗开关，Edge 扩展那种手感）
+ *   · **禁用** = 不拉，界面显示"未启用"；正在跑若是班底起的，顺手收掉
  *   · **崩了** = 班底不管 —— 不重启、不换备用源。用户原话："不希望做成这种强绑定关系，
  *     我只是想做成一个开关。"
  *   · 所以这里**没有**看门狗、没有指数退避、没有健康检查循环。谁要加，先回来看这三行。
@@ -22,19 +23,50 @@ import { readBook, writeBook } from './externals-book.mjs';
  * 只有**我们自己 spawn 出来的**才在 shutdown 时收掉（`procs` 里记着）。
  *
  * ── 账本 ────────────────────────────────────────────────────────
- * `data/externals.json`：`{ "<id>": { "enabled": true, "dir": "D:\\…\\token-station" } }`
- * 只存**用户的选择**（开关、目录）。pid 只活在内存里 —— 落盘的话，进程重启后那个 pid
- * 可能是别人的，一杀就是误杀。
+ * `data/externals.json`：`{ "<id>": { "enabled": true } }`
+ * 只存**用户的选择**（开关）。pid 只活在内存里 —— 落盘的话，进程重启后那个 pid
+ * 可能是别人的，一杀就是误杀。**目录不记**：装的落点固定（`installedDir`），
+ * 源码目录探测那套 2026-11-29 已按用户要求删掉。
  */
 
 /** 日志目录：每个外部件一份，落在数据目录下（与 server.log 同一个地方，排查时不用满机找） */
 const logsDir = () => path.join(dataDir, 'logs');
+
+/**
+ * 它的**运行时数据**目录（账号池、通道、用量），与程序目录**分开**（2026-11-29）。
+ *
+ * 为什么必须分开：安装/导入是**整目录替换**（旧目录改名成 .old- 再换新的）。数据要是躺在
+ * 程序目录里，用户换一个新版本的包 = 配好的账号和通道跟着一起没了；它还在跑的时候
+ * `service.lock` 占着文件，替换更会直接失败。程序在 `externals/<id>`，数据在 `externals/<id>-data`。
+ */
+export const dataDirOf = (id) => path.join(dataDir, 'externals', `${id}-data`);
 
 /** 我们自己 spawn 出来的那些：id → { child, pid, since }。**只在内存**，见文件头 */
 const procs = new Map();
 
 /** 最近一次失败原因，只活在内存里 —— 界面上"为什么没起来"要有个可读的答案 */
 const errors = new Map();
+
+/**
+ * 收掉一个**我们自己起的**子进程 —— 连它的子树一起。
+ *
+ * ⚠️ `child.kill()` 在 Windows 上只对那一个 pid 发 TerminateProcess，孙进程**不会**跟着死。
+ * 词元驿站的 channel 进程是它自己 spawn 的（子进程 cwd 用 `process.cwd()` 继承），
+ * 父进程被收掉后这些孙进程会成孤儿继续跑 —— 它们身上带着**安装目录**这个 cwd，
+ * 而 Windows 上"是某个进程的 cwd"就等于这个目录被独占：不打开任何文件、看不出谁占着，
+ * 但改不了名。于是下一次升级（整目录替换）必然 EBUSY（2026-12-01 用户遇到的那次）。
+ * 所以 Windows 上走 taskkill /T /F；**必须在父进程还活着时杀**，它一退就找不到整棵树了。
+ * POSIX 上没有这个坑，照旧单杀。
+ */
+function killTree(child) {
+  if (!child) return;
+  if (process.platform === 'win32' && child.pid) {
+    const r = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    if (r?.status === 0) return; // 整棵树都收干净了
+    // 返 128 之类 = 进程已经没了 / 权限不够 —— 退回单杀，至少别漏掉它自己
+  }
+  try { child.kill(); } catch { /* 已经没了 */ }
+}
 
 /* ------------------------------------------------------------------ 账本 */
 /* 读写搬到 `externals-book.mjs`（2026-11-29）：`externals.mjs` 的 declared() 也要读它，
@@ -94,26 +126,29 @@ export async function states() {
 
 /* ------------------------------------------------------------------ 开关 */
 
-/** 开 / 关（只写账本）。返回 `{id, enabled}` 或 `{error}` —— 不抛，路由照样子说话 */
-export function setEnabled(id, enabled) {
-  if (!EXTERNALS[id]?.manage) return { error: `这个外部件不支持开关：${id}` };
-  const book = readBook();
-  book[id] = { ...(book[id] ?? {}), enabled: !!enabled };
-  writeBook(book);
-  return { id, enabled: !!enabled };
-}
+/**
+ * 启用 / 禁用。**拨开就现在生效**（2026-11-29 用户："跟 edge 里的拓展插件那样"）：
+ *
+ *   · 打开 → 写账本 + **立刻拉起来**（下次班底启动自然也拉它）
+ *   · 关掉 → 写账本 + **收掉班底起的那个**（用户自己开的不动，理由见 stop）
+ *
+ * 与旧口径的区别：原来这里只写账本、"拨了要等下次重启才生效"，所以旁边还得挂一颗
+ * 「立即启动」。用户要的是 Edge 那种手感 —— 一颗开关说了算。那颗按钮随之撤掉。
+ *
+ * **起不来不算拨失败**：开关状态照旧生效（账本已写），返回里带 `error` 让界面照实说。
+ * 若把失败也当"没拨动"，开关会弹回去，用户以为坏了，却说不清是"没启用"还是"启用了但起不来"。
+ */
 
-/** 记下用户选的目录（账单里存着，下次不用再猜） */
-export function setDir(id, dir) {
-  if (!EXTERNALS[id]?.manage) return { error: `这个外部件不支持托管：${id}` };
-  const abs = String(dir ?? '').trim() ? path.resolve(String(dir).trim()) : '';
-  if (abs && !entryIn(id, abs)) {
-    return { error: `这个目录里没有 ${EXTERNALS[id].manage.entry.join('/')}` };
-  }
+export async function setEnabled(id, enabled) {
+  if (!EXTERNALS[id]?.manage) return { error: `这个外部件不支持开关：${id}` };
+  const on = !!enabled;
   const book = readBook();
-  book[id] = { ...(book[id] ?? {}), ...(abs ? { dir: abs } : { dir: '' }) };
+  book[id] = { ...(book[id] ?? {}), enabled: on };
   writeBook(book);
-  return { id, dir: abs };
+
+  const r = on ? await start(id) : await stop(id);
+
+  return { id, enabled: on, running: r.running === true, ...(r.error ? { error: r.error } : {}) };
 }
 
 /* ------------------------------------------------------------------ 起停 */
@@ -140,10 +175,11 @@ export async function start(id) {
     return { running: true, reused: true, pid: procs.get(id)?.pid ?? null };
   }
 
-  // ② 运行体在哪
+  // ② 运行体在哪：只有一个可能 —— 装的那份（`<数据目录>/externals/<id>`）
   const dir = resolveDir(id);
   if (!dir) {
-    const error = `找不到 ${e.label} 的运行体：请指定它的源码目录（要含 ${e.manage.entry.join('/')}）`;
+    const error = `${e.label}还没装 —— 先在插件页点「安装」（从 GitHub 下载），或者用页头的「导入本地包」装一个 zip。`
+      + `装好会落在 ${installedDir(id)}，入口是 ${e.manage.entry.join('/')}`;
     errors.set(id, error);
     return { running: false, error };
   }
@@ -157,7 +193,7 @@ export async function start(id) {
 
   // ④ 拉起来。日志进数据目录 —— 起不来时第一现场就在那儿，不用去翻终端
   const entry = entryIn(id, dir);
-  const argv = e.manage.argv(e.gatewayPort, path.join(dataDir, 'externals', id));
+  const argv = e.manage.argv(e.gatewayPort, dataDirOf(id));
   let logFd = null;
   try {
     fs.mkdirSync(logsDir(), { recursive: true });
@@ -167,10 +203,22 @@ export async function start(id) {
     /* 日志开不了也要能起（写不了日志不是拒绝启动的理由） */
   }
 
+  /* 工作目录**不放在安装目录里**（2026-12-01 事故的根）。
+     原来这里是 `cwd: dir`：子进程、以及它自己 spawn 的那些 channel 子进程，全都把
+     `externals/<id>` 当成 cwd。Windows 上这等于把程序目录独占住 —— 不打开任何文件，
+     但整目录改不了名，升级时的整目录替换就 EBUSY。
+     它的入口只用相对**自身文件**的路径找 `src/core`（`import '../../src/core/...'`），
+     不读 cwd 下的资源，所以挪到数据目录是安全的；语义上也更对 —— 程序目录是随时会被
+     整个换掉的，工作目录不该是它。 */
+  const workDir = dataDirOf(id);
+  try {
+    fs.mkdirSync(workDir, { recursive: true }); // spawn 的 cwd 必须已存在，否则 ENOENT
+  } catch { /* 建不了就让 spawn 自己报，别在这儿提前失败 */ }
+
   let child;
   try {
     child = spawn(process.execPath, [entry, ...argv], {
-      cwd: dir,
+      cwd: workDir,
       stdio: ['ignore', logFd ?? 'ignore', logFd ?? 'ignore'],
       // Windows 上别弹黑框：它是无界面服务，不是用户要看的程序
       windowsHide: true,
@@ -210,7 +258,7 @@ export async function start(id) {
     await new Promise((r) => setTimeout(r, 250));
   }
 
-  try { child.kill(); } catch { /* 已经没了 */ }
+  killTree(child); // 端口一直不应答 —— 连它拉起的子树一起收，别留孤儿占着目录
   const error = exited
     ? `${e.label} 起来就退了（退出码 ${exited.code ?? '?'}${exited.signal ? ` / ${exited.signal}` : ''}）—— 看 ${path.join(logsDir(), `external-${id}.log`)}`
     : `${e.label} 15 秒内没在 ${e.gatewayPort} 端口应答 —— 看 ${path.join(logsDir(), `external-${id}.log`)}`;
@@ -231,7 +279,8 @@ export async function stop(id) {
     }
     return { running: false };
   }
-  try { mine.child.kill(); } catch { /* 已经没了 */ }
+  // 连子树一起收（它的 channel 子进程是它自己 spawn 的，只杀父进程会留下孤儿 —— 见 killTree）
+  killTree(mine.child);
   procs.delete(id);
   // 等端口真的松开（最多 3 秒）。不等的话紧接着 start 会看到"端口还通"而误判成已在跑
   const e = EXTERNALS[id];
@@ -258,6 +307,7 @@ export async function startEnabled() {
     try {
       const r = await start(id);
       results.push({ id, ...r });
+
       if (!r.running) console.log(`外部件 ${id} 没起来（不影响启动）：${r.error}`);
     } catch (err) {
       const error = String(err?.message ?? err);
@@ -272,7 +322,7 @@ export async function startEnabled() {
 /** 班底退出时收掉自己起的那些。同步、尽力而为 —— 收不掉的（崩溃退出）下次启动会按"端口已通"复用 */
 export function shutdownAll() {
   for (const [id, mine] of procs) {
-    try { mine.child.kill(); } catch { /* 已经没了 */ }
+    killTree(mine.child);
     procs.delete(id);
   }
 }

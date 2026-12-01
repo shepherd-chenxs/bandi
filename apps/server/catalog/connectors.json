@@ -64,6 +64,18 @@
     "args": ["-y", "chrome-devtools-mcp"]
   },
   {
+    "id": "baoluo",
+    "label": "宝螺",
+    "category": "生产力",
+    "description": "做短视频的全链路：抓素材、转录、配音、分镜、生图，最后合成对话成片。要先装宝螺桌面版。",
+    "source": { "kind": "local", "ref": "apps/server/mcp/bandi-baoluo.mjs" },
+    "transport": "stdio",
+    "command": "node",
+    "args": ["${repo}/apps/server/mcp/bandi-baoluo.mjs"],
+    "check": { "command": "node", "args": ["${repo}/apps/server/mcp/bandi-baoluo.mjs", "--check"] },
+    "note": "装在非默认位置时，给这条连接器加环境变量 BAOLUO_MCP_ELECTRON，指到 Baoluo.exe。"
+  },
+  {
     "id": "echo-local",
     "label": "回声（本机示例）",
     "category": "个人",

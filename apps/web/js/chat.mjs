@@ -145,6 +145,41 @@ export function setComposer(on) {
   }
 }
 
+/**
+ * 右区空态（2026-11-29 用户："这个空状态也去掉右侧导航栏"）：
+ * 没选中会话时 #chatHead 那条整行不画 —— 里面只有一句「左边选一个人」，
+ * 而左栏顶上已经写着「消息」，那条横线纯属多出来的一层。
+ * 实现是 #chatView 挂 `chat-empty`，CSS 收掉 .chat-head（见 style.css）。
+ * 真正打开会话的三条渲染路径会把这个类摘掉：群里/单聊（本文件）与「已归档」（listmenu.mjs）。
+ */
+export function setChatHeadEmpty() {
+  $('chatHead').innerHTML = '';
+  $('chatView').classList.add('chat-empty');
+}
+
+/**
+ * 消息区空态（2026-11-29 用户："消息模块也这么改"）：跟通讯录 / 信箱共用 `.blank`
+ * 那一套 —— 110px 细线图标 / 45% 透明 / 14px 灰字 / 整块垂直居中（样式在 style.css）。
+ * 图标：圆润的说话气泡 + 三个点（2026-11-29 换掉了原先那个方正圆角矩形气泡 —— 它看着像票据，
+ * 跟"对话"没什么关系）；尺寸、线宽（1.2）、透明度仍照抄通讯录 / 信箱，别再单开一档。
+ *
+ * 四处空态都走这一个函数：本文件删员工、experts 解聘、listmenu 的 resetChatPane
+ * （默认「还没有对话」）与 enterArchiveView（「左边选一段已归档的会话」）。
+ * index.html 首帧还有一份同样的静态 HTML（那时 JS 还没跑），改这里记得同步过去。
+ */
+export function chatEmptyHTML(title = '还没有对话') {
+  return `
+    <div class="blank">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M20.5 11.8c0 3.9-3.8 7-8.5 7-1 0-2-.14-2.9-.4L4 20.8l1.4-3.7c-1.2-1.3-1.9-2.9-1.9-4.7 0-3.9 3.8-7 8.5-7s8.5 3.1 8.5 7Z"/>
+        <circle cx="7.8" cy="11.8" r=".55" fill="currentColor" stroke="none"/>
+        <circle cx="12" cy="11.8" r=".55" fill="currentColor" stroke="none"/>
+        <circle cx="16.2" cy="11.8" r=".55" fill="currentColor" stroke="none"/>
+      </svg>
+      <div class="blank-title">${esc(title)}</div>
+    </div>`;
+}
+
 
 
 /**
@@ -285,6 +320,7 @@ export async function openConversation(id) {
     const metaSub = dissolved ? '已解散' : `${d.conversation.members.length} 人`;
     // 关联项目不再上群头（2026-11-15 用户实报）：一行里有群名/人数/徽章/动作钮，
     // 名牌是第四样东西挤群名；要看/换项目走群设置的「关联项目」行，入口不变。
+    $('chatView').classList.remove('chat-empty');
     $('chatHead').innerHTML = `
       ${mbBackBtn}
       <div class="meta">
@@ -335,6 +371,7 @@ export async function openConversation(id) {
      * 「查看TA的资料」的入口在**名字**上（data-detail 委托），头像只是重复的一颗装饰。
      */
     const name = convDisplayName(d.conversation);
+    $('chatView').classList.remove('chat-empty');
     $('chatHead').innerHTML = `
       ${mbBackBtn}
       <div class="meta">
@@ -3399,8 +3436,8 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
       S.persona = null;
       S.conversation = null;
       await load();
-      $('chat').innerHTML = '<div class="empty">还没有对话</div>';
-      $('chatHead').innerHTML = '<span class="dim" style="padding:6px 0">左边选一个人，开始说话</span>';
+      $('chat').innerHTML = chatEmptyHTML();
+      setChatHeadEmpty();
       setComposer(false);
       setNav('contacts');
     } catch (err) { toast(err.message, 'error'); }

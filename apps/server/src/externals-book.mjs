@@ -1,14 +1,13 @@
 /**
- * 外部件账本：`data/externals.json`
- * `{ "<id>": { "enabled": true, "dir": "D:\\…\\token-station" } }`
+ * 外部件开关账本：`data/externals.json`
+ * `{ "<id>": { "enabled": true } }`
  *
- * 为什么单独一个文件（2026-11-29）：**两边都要读它** ——
- *   · `externals-run.mjs`：起停前要知道开关开没开、运行体在哪个目录；
- *   · `externals.mjs` 的 `declared()`：判"装没装"—— 班底自己装到数据目录下的那份
- *     不在 `sourceCandidates()` 里，只看候选位置会把它当成"没装"，界面上又给一颗安装钮。
+ * 2026-11-29 收窄：这里**只记用户的开关**（"班底启动时拉不拉它"）。
+ * 目录不记了 —— 装的落点是推导出来的固定位置（`externals.mjs` 的 `installedDir`），
+ * 源码目录探测那套已按用户要求整个删掉，账本里再存一份 `dir` 只会和实际装的地方对不上。
  *
- * 抽在这儿的另一个原因：`externals.mjs` 是 `externals-run.mjs` 的下游，账本若写在
- * run 里、又被 externals 反过来 import，就成环了。这个文件只依赖 `config.mjs`，不碰别的。
+ * 为什么代码放这个单独文件：`externals-run.mjs`（起停）要用它；而 `externals.mjs` 那边
+ * 判"装没装"只看文件系统、不读账本，所以这个文件只依赖 `config.mjs`，不会绕回去成环。
  *
  * 只存**用户的选择**。pid 绝不落盘 —— 进程重启后那个 pid 可能是别人的，一杀就是误杀。
  */
@@ -34,12 +33,25 @@ export function writeBook(obj) {
   fs.writeFileSync(file, `${JSON.stringify(obj, null, 2)}\n`, 'utf8');
 }
 
-/** 账本里记着的那个目录（不管它现在还有没有效 —— 校验是调用方的事） */
-export function bookDir(id) {
-  return String(readBook()[id]?.dir ?? '').trim();
-}
-
 /** 开关状态 */
 export function bookEnabled(id) {
   return readBook()[id]?.enabled === true;
+}
+
+/**
+ * 「优先国内镜像」开关（2026-12-01 用户："加一个国内镜像的开关，打开开关优先使用国内镜像"）。
+ *
+ * 存账本里单独一栏（`_settings`），**不占外部件 id**：读的人只按键取（book[id]），
+ * 不会把它当成某个外部件的开关。装/更新时的下载顺序由它决定：
+ * 开 = 镜像在前、直连兜底；关 = 直连在前、镜像兜底（沿用原行为）。
+ */
+export function bookMirrorFirst() {
+  return readBook()._settings?.mirrorFirst === true;
+}
+
+export function setBookMirrorFirst(on) {
+  const book = readBook();
+  book._settings = { ...(book._settings ?? {}), mirrorFirst: on === true };
+  writeBook(book);
+  return book._settings.mirrorFirst;
 }

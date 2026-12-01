@@ -48,6 +48,7 @@ import { handleGit } from './git.mjs';
 import { handleSchedules } from './schedules.mjs';
 import { handlePrefs } from './prefs.mjs';
 import { handleFeishu } from './feishu.mjs';
+import { handleUpdate } from './update.mjs';
 
 /**
  * 顺序表。**改顺序前先想清楚谁会抢谁的路径** —— 越宽的通配越要往后放。
@@ -89,6 +90,9 @@ export const CHAIN = [
   { id: 'schedules', handle: handleSchedules, note: '定时任务' },
   { id: 'prefs', handle: handlePrefs, note: '回复风格偏好' },
   { id: 'feishu', handle: handleFeishu, note: '飞书通道（挂在 /api/personas/:id/feishu）' },
+  // 班底自身的检查更新 / 一键升级（2026-12-01）：三条**字面量路径**，跟谁都不抢，
+  // 排最后不影响任何既有路由（放前面也行，这里按"新增的往后放"处理，改动面最小）。
+  { id: 'update', handle: handleUpdate, note: '检查更新 / 升级状态 / 一键升级（/api/update/*）' },
 ];
 
 /*

@@ -173,6 +173,90 @@ button.expert-fire:hover { color: var(--bad); border-color: var(--bad);
    一片大白看着像没加载完。改成内容自适应：短的贴内容、长的被 max-height 兜住（正文自己滚）。
    min-height 保住「别缩成一个窄条」的下限。 */
 #plgDlg[open] { width: 560px; height: fit-content; min-height: 230px; max-height: 86vh; }
+/* 软件详情（.is-ext）内容更厚：眉题 + 产品头、说明、网关、动作条 —— 230 的盒子显得扁，
+   单独抬到 356（2026-12-01 用户先要"这个窗口高度增加"→300，同日改成 356："窗口高度增加一些"
+   —— 300 那版头尾贴得太紧，正文只剩一行说明+一颗网关胶囊，盒子像被压扁）。其他两种详情维持原下限。
+   ⚠️ 最小高度必须挂在 **form** 上，不能挂 dialog：dialog 是 `fit-content`，给它 min-height
+   只把盒子撑高、form 仍是内容高，多出来的空白落在 form 下方 —— 正是"按钮离底边一大截"。
+   挂到 form 上，body（flex:1）才会吃掉多余空间，动作条被 margin-top:auto 钉到底。
+
+   ---- 2026-12-01 二次美化（用户："你自己觉得好看吗？我很不满意"）----
+   上一版把「网关胶囊」和「更新横幅」都做成描边小方框：两个同重的框上下贴着，
+   横幅那圈亮蓝描边比底下的分隔线还抢眼；底栏三颗按钮排成等宽一排，两颗实心蓝
+   又分别落在横幅和底栏两个区域 —— 视线被劈成两半，主次全摊平。
+   这一版：① 信息块一律不带描边、只靠底色分层（--chip）；
+   ② 一个弹窗只留一颗实心蓝（底栏主操作）；
+   ③ 弹窗标题压成小字眉题 —— 产品名才是主角（原来的 15px「软件详情」跟名称一样重）。
+   同日又按用户口径重排（"检查更新放标题后面右对齐；发现新版本显示在左下角；
+   检查更新旁边放一个更新按钮"）：维护动作全部上移头部，更新结果落到底栏左侧 ——
+   正文只剩"这是什么软件 + 它现在通不通"，一行都不多余。 */
+
+#plgDlg.is-ext > form { min-height: 356px; }
+/* 眉题：小一号、灰一档，只负责说明"这是个什么弹窗"，不再跟产品名同级 */
+#plgDlg.is-ext > form > .dlg-head { padding: 15px 20px 2px; }
+#plgDlg.is-ext > form > .dlg-head b { font-size: 12.5px; font-weight: 500; color: var(--dim); letter-spacing: .4px; }
+/* 产品头：图标 46 / 名称 16 —— 卡片唯一的"重"处；版本号收成浅底小胶囊，别跟名称抢 */
+#plgDlg.is-ext .plg-d-head { align-items: center; gap: 14px; margin: 6px 0 0; }
+#plgDlg.is-ext .plg-d-head .plg-ico { width: 46px; height: 46px; border-radius: 12px; }
+#plgDlg.is-ext .plg-d-head .plg-ico svg { width: 22px; height: 22px; }
+#plgDlg.is-ext .plg-title { gap: 9px; }
+#plgDlg.is-ext .plg-title b { font-size: 16px; letter-spacing: .2px; }
+#plgDlg.is-ext .plg-ver { padding: 1px 7px; border-radius: 99px; background: var(--chip);
+                          color: var(--dim); font-size: 11px; letter-spacing: .3px; }
+#plgDlg.is-ext .plg-tags { margin-top: 6px; gap: 6px; }
+/* 标签也去描边：白底弹窗里一圈细框只会让头部更碎 */
+#plgDlg.is-ext .set-tag { border-color: transparent; background: var(--chip);
+                          border-radius: 99px; padding: 0 7px; }
+#plgDlg.is-ext .plg-desc { margin-top: 14px; line-height: 1.65; font-size: 13px; color: var(--label); }
+/* 网关胶囊：浅底、无描边。另一个信息块（更新结果）2026-12-01 已搬到底栏左下角，
+   这里不再跟任何人"成对出现"，单独一颗也干净。 */
+#plgDlg.is-ext .sw-gw { margin-top: 16px; border: 0; border-radius: 10px;
+                        background: var(--chip); padding: 9px 12px; }
+/* 更新结果（2026-12-01 用户："发现新版本文案显示在左下角"）：从正文那条大横幅
+   降级成底栏左侧的一行小字 —— 徽标 + 版本对比，跟右边那排动作同一条基线。
+   margin-right:auto 把它顶到最左；太长就省略号收尾，绝不挤走右边按钮。 */
+#plgDlg.is-ext .dlg-actions .sw-upd { margin: 0 auto 0 0; padding: 0; border: 0; background: none;
+  border-radius: 0; display: flex; align-items: center; gap: 6px; min-height: 20px; min-width: 0; }
+/* ⚠️ 必须显式关掉 display：[hidden] 是 UA 的 display:none，压不过 .sw-upd 的 display:flex
+   （同特异性、作者样式在后），不写这条空槽会一直占着一行 */
+#plgDlg.is-ext .dlg-actions .sw-upd[hidden] { display: none; }
+#plgDlg.is-ext .dlg-actions .sw-upd .sw-upd-badge { min-width: 0; padding: 0 5px;
+                                                     line-height: 15px; font-size: 10.5px; }
+#plgDlg.is-ext .dlg-actions .sw-upd .sw-upd-txt { flex: 0 1 auto; font-size: 12px; line-height: 1.4;
+                                                  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#plgDlg.is-ext .dlg-actions .sw-upd .sw-upd-cur { margin-left: 6px; font-size: 11.5px; }
+/* 徽标：新版本=蓝、已最新=绿；圆角胶囊，无描边 */
+#plgDlg.is-ext .sw-upd-new .sw-upd-badge { border: 0; border-radius: 99px;
+                                           background: color-mix(in srgb, var(--accent) 18%, transparent); }
+#plgDlg.is-ext .sw-upd-ok .sw-upd-badge { border: 0; border-radius: 99px;
+                                          background: color-mix(in srgb, var(--ok) 14%, transparent); }
+/* 底栏：右边两颗按主次排（官网次、管理页主）。「检查更新」2026-12-01 挪去头部右上角
+   （用户："检查更新按钮放右上角"）—— 它是"管这个软件"的维护动作，不进「用这个软件」的动作条 */
+#plgDlg.is-ext .dlg-actions { align-items: center; gap: 8px; padding-top: 13px; padding-bottom: 13px; }
+/* 头部维护按钮组「检查更新 / 更新」：2026-12-01 用户最终定的是**产品标题那一行的最右**
+   （"放这里，放插件标题后面不是放上面"）—— 不在弹窗标题条里。
+   `.plg-d-who` 本来就是 flex:1，工具组接在它后面自然靠右；纵向跟图标/名称居中。
+   `.dlg-head-check` / `.dlg-head-upd` 这两个类名保留（历史命名，位置已不在 dlg-head）。 */
+#plgDlg.is-ext .plg-d-tools { flex: none; display: inline-flex; align-items: center; gap: 8px;
+                              margin-left: 12px; margin-top: -2px; }
+/* 「检查更新」：安静的幽灵按钮 —— 无底、灰字、hover 才显形；带个轻量的刷新记号，
+   扫一眼知道能点。检查中（disabled）压暗别让人再点。 */
+#plgDlg .dlg-head-check { display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 10px; font-size: 12px; color: var(--dim); border: 1px solid var(--line);
+  border-radius: 8px; background: none; }
+#plgDlg .dlg-head-check::before { content: '↻'; font-size: 12.5px; opacity: .8; }
+#plgDlg .dlg-head-check:hover { color: var(--text); background: var(--chip); }
+#plgDlg .dlg-head-check:disabled { opacity: .6; cursor: default; background: none; }
+/* 紧跟「检查更新」的「更新」（2026-12-01 用户："在检测更新按钮旁边放一个更新按钮"）：
+   皮肤跟卡片上那颗一致 —— --ok 淡绿底绿字，一眼认出是"同一个更新"。
+   没查到新版时灰字透明底 + 禁用（它是"备着"的，不冒充可执行）。 */
+#plgDlg .dlg-head-upd { display: inline-flex; align-items: center; padding: 4px 12px;
+  font-size: 12px; border-radius: 8px; border-color: transparent; color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 12%, transparent); }
+#plgDlg .dlg-head-upd:hover:not(:disabled) { background: color-mix(in srgb, var(--ok) 20%, transparent);
+                                             border-color: transparent; }
+#plgDlg .dlg-head-upd:disabled { color: var(--dim); background: none; border-color: var(--line);
+                                 opacity: .7; cursor: default; }
 /* 标题条（.dlg-head）自带 padding-bottom 6px，form 顶部不再加 —— 不然 6+16+14 三层叠下来，
    卡标题离弹窗头上 36px，一大块空（2026-10-25 用户："详情卡标题和上面的间隙很大"） */
 #plgDlg > form { padding-top: 0; height: 100%; display: flex; flex-direction: column; }
@@ -189,15 +273,10 @@ button.expert-fire:hover { color: var(--bad); border-color: var(--bad);
 /* 动作条吸底（margin-top:auto）：内容短的也不悬在半空，长的被正文滚动区顶住不越界 */
 #plgDlg .dlg-actions { margin: 12px -20px -20px; margin-top: auto; padding: 13px 20px;
   background: var(--panel); border-top: 1px solid var(--line); justify-content: flex-end; }
-/* 可托管外部件的「随班底启动」开关（2026-11-29）—— 开关本身复用 style-ide.css 的 .switch */
-.plg-sw { display: flex; align-items: flex-start; gap: 10px; margin: 12px 0 2px; }
-.plg-sw .switch { flex: 0 0 auto; margin-top: 1px; }
-.plg-sw-text { flex: 1; min-width: 0; }
-.plg-sw-text > b { font-size: 13px; font-weight: 500; color: var(--text); }
-/* 目录那一行：输入框吃满、按钮不吃满（全局 input 是 width:100%，这里要靠 flex 掰回来） */
-.plg-dirrow { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
-.plg-dirrow > input { flex: 1; min-width: 0; width: auto; }
-.plg-dirrow > button { flex: 0 0 auto; }
+/* 可托管外部件的开关**只在卡片上**（`.switch.sm.ext-sw`，样式来自 style-ide.css）。
+   详情弹窗里那份 `.plg-sw` 2026-11-29 已删 —— 用户："这两个去掉。开关外面的卡上已经有了"。 */
+/* 「填源码目录」那一行（.plg-dirrow）2026-11-29 随"源码目录机制"一起删掉了 ——
+   装只有下载/导入两条路，落点固定，不需要手填。 */
 .exd-role .exd-on { color: var(--ok); }
 /* 简介跟在姓名下面（头像右侧那块），与页签上方留出间距 */
 .exd-intro { margin-top: 6px; font-size: 13px; line-height: 1.7; color: var(--text); }
@@ -428,11 +507,8 @@ dialog.mg-dlg { width: 520px; }
 .inbox-del:hover { color: var(--bad); border-color: var(--bad);
                    background: color-mix(in srgb, var(--bad) 8%, transparent); }
 
-/* 右区空态：清单里没东西 / 有东西但没选，两句话各说各的（这是账本，不摆欢迎页） */
-.inbox-empty { margin: 64px auto 0; max-width: 380px; text-align: center; color: var(--dim); }
-.inbox-empty svg { width: 64px; height: 64px; opacity: .35; }
-.inbox-empty-title { margin-top: 12px; font-size: 14px; color: var(--text); }
-.inbox-empty-sub { margin-top: 4px; font-size: 12px; line-height: 1.7; }
+/* 右区空态 2026-11-29 收进 style.css 的 `.blank`：通讯录和信箱现在共用一套
+   （110px 细线图标 / 45% 透明 / 14px 灰字 / 垂直居中）。旧的 .inbox-empty 不再使用。 */
 
 /* 右区详情：标题 + 灰字元信息 + 正文 + 事实表 */
 .inbox-detail { max-width: 760px; }

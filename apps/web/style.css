@@ -38,9 +38,13 @@
   --ok: #3fb950; --bad: #f85149; --warn: #d29922;
 
   /* 自绘标题栏（2026-11-28）：桌面壳 #titlebar 的定高。原生 Windows 标题栏约 32px，
-     用户点名"高度增加一些" —— 44px（与手机端导航栏 52 的同一思路：给图标留呼吸，
-     又不挤下面内容）。深浅主题共用一个值。 */
-  --tb-h: 44px;
+   用户点名"高度增加一些" —— 曾定 44px，2026-11-29 17:46 收到 36（"这个高度减小"）。
+   2026-11-29 18:10 改回上下布局后，这条只管**横贯整窗的那一条**：
+   右上三颗、那条横线、以及左列顶部让位的高度。 */
+  --tb-h: 36px;
+  /* 图标栏（一级栏）宽度：body 网格第一列、左列字标所在那一格的宽度都用它。
+     2026-11-29 从写死的 68px 抽出来，免得各处差 1px。 */
+  --rail-w: 68px;
 
   /* 下面这些是「散落各处、写死过」的颜色，抽出来就是为了浅色主题能一处覆盖 */
   --input: #0d0e10;          /* 输入框 / 代码块底 */
@@ -281,13 +285,13 @@ html, body { overscroll-behavior: none; }
 body {
   /* 第三列必须 minmax(0, 1fr)：1fr 的自动最小尺寸 = 内容的 min-content，
      主区里任何"不换行的长内容"（长模型名、英文描述、路径）都会把整页顶宽 → 横向滚动条 */
-  margin: 0; display: grid; grid-template-columns: 68px 300px minmax(0, 1fr);
+  margin: 0; display: grid; grid-template-columns: var(--rail-w) 300px minmax(0, 1fr);
   font: 14px/1.65 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
   background: var(--bg); color: var(--text);
 }
 
 /* 有些页面是整页布局（工作台宫格），二级列表栏在那儿纯属占地方 —— 整列收掉，主区铺满 */
-body.no-list { grid-template-columns: 68px minmax(0, 1fr); }
+body.no-list { grid-template-columns: var(--rail-w) minmax(0, 1fr); }
 body.no-list .list-panel { display: none; }
 
 /* ---------- 零级：自绘标题栏（桌面壳 2026-11-28） ---------- */
@@ -307,27 +311,30 @@ body.no-list .list-panel { display: none; }
 #titlebar { display: none; }
 html.tb-shell body { padding-top: var(--tb-h); }
 html.tb-shell #titlebar {
-  /* align-items:center：字标与按钮在同一水平线上（2026-11-29 用户圈过："这个跟右边的
-     按钮要在同一水平线上"）。原本是 stretch——字标盒被拉满 44px 后内部 baseline 对齐
-     贴着上缘，按钮却是 place-items:center 居中，一上一下。改 center 后字标盒取内容高、
-     垂直居中；.tb-controls 有 height:100% 不受影响，按钮热区仍通高。 */
+  /* 2026-11-29 18:10 用户圈着左上角："还是改成上下布局吧" ——
+     标题栏回到**横贯整窗**的一条：上面这条栏、下面才是左列 + 内容，左右布局作废。 */
   display: flex; align-items: center;
   position: fixed; top: 0; left: 0; right: 0; height: var(--tb-h);
-  background: var(--rail); border-bottom: 1px solid var(--line);
+  background: var(--rail);
   z-index: 10; user-select: none;
 }
-/* 字标：图形标 + 横排「班底」+ BANDI。左缘 14px —— 桌面图标栏 68px 里有 6px 边距，
-   字标贴太边会显得从窗框上刮下来。 */
-.tb-brand { display: flex; align-items: baseline; gap: 7px;
-            padding-left: 14px; line-height: 1; cursor: default; }
-/* 图形标（2026-11-29）：baseline 盒里 img 的底边会压在文字基线上、整体偏高，
-   单独改 center —— 在行内与文字组光学居中；align-items:baseline 只留给两段文字。
-   再上提 1.75px：16px 图标盒的中心（21.5）要贴住「班底」字形的墨迹中心（19.75，
-   canvas 实测），改完图标上下各越出字墨 2px，视觉对称。 */
-.tb-brand-ico { width: 16px; height: 16px; align-self: center; display: block;
-                transform: translateY(-1.75px); }
-.tb-brand-zh { font-size: 12.5px; font-weight: 600; letter-spacing: 2px; color: var(--text); }
-.tb-brand-en { font-size: 9px; font-weight: 500; letter-spacing: 3px; color: var(--dim); }
+/* 横线横贯整窗：上下布局里没有"通顶的左列竖线"要避让了。 */
+html.tb-shell #titlebar::after {
+  content: ''; position: absolute; right: 0; bottom: 0; left: 0; height: 1px;
+  background: var(--line);
+}
+/* 字标（2026-11-30 用户红框圈标题栏左上角："在这里显示图标和班底"）：
+   从左列顶端挪进标题栏左端 —— 图形标 + 「班底」横排、左对齐 14px，
+   口径与登录页标题栏的字标一致（那边就是同款横排）。
+   浏览器 / PWA 没有 tb-shell —— 整块不显示，那儿的布局跟以前一样。 */
+.tb-brand { display: none; }
+html.tb-shell .tb-brand {
+  display: flex; align-items: center; gap: 7px;
+  padding-left: 14px; height: 100%; line-height: 1; cursor: default;
+}
+/* 图形标：favicon-32.png 就是 exe/浏览器标签页那枚。16px 在 36px 高的栏里留足呼吸感。 */
+html.tb-shell .tb-brand-ico { width: 16px; height: 16px; display: block; }
+html.tb-shell .tb-brand-zh { font-size: 12.5px; font-weight: 600; letter-spacing: 2px; color: var(--text); }
 /* 右上三颗：46px 通高直角（Windows 标题按钮的惯例），热区越大越好点。 */
 .tb-controls { margin-left: auto; display: flex; align-items: stretch; height: 100%; }
 .tb-btn { width: 46px; border: 0; padding: 0; margin: 0; border-radius: 0;
@@ -344,9 +351,40 @@ html.tb-shell #titlebar {
 .tb-btn.tb-close:hover { background: #e81123; color: #fff; }
 .tb-btn.tb-close:active { background: #a90d1b; color: #fff; }
 
+/*
+ * 「有新版本」按钮（2026-12-01 用户红框圈标题栏右上角）：
+ * 只在查到新版时出现，贴在三颗窗口按钮**左边**，通高不占拖拽区（Tauri 的 drag.js
+ * 对 BUTTON 放行 click、拦下 drag，所以点得动、也不会把窗口拖走）。
+ *
+ * 为什么不是图标按钮：这是一件"要人做决定"的事（点下去会下载、校验、重启班底），
+ * 带文案 + 版本号的胶囊比一枚 46px 的图标清楚得多；宽度随文案变，右边留 10px 呼吸。
+ */
+.tb-update { display: none; }
+html.tb-shell .tb-update { display: flex; align-items: center; padding-right: 10px; }
+html.tb-shell .tb-update[hidden] { display: none; }
+/*
+ * 靠右：三颗窗口按钮本来就是 `margin-left:auto` 顶到最右的，这里再挂一个 auto
+ * 会跟它**平分**剩余空间（按钮跑到中间偏右，试过）。所以让「有新版本」自己吃 auto，
+ * 紧挨着它的 .tb-controls 把 auto 让出来 —— 用相邻兄弟选择器，只在按钮真的出现时改，
+ * 没有新版时布局跟以前一模一样。
+ */
+html.tb-shell .tb-update:not([hidden]) { margin-left: auto; }
+html.tb-shell .tb-update:not([hidden]) + .tb-controls { margin-left: 0; }
+.tb-update-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 22px; padding: 0 10px; border: 1px solid transparent; border-radius: 11px;
+  background: var(--accent); color: #fff;
+  font: inherit; font-size: 12px; line-height: 1; white-space: nowrap; cursor: pointer;
+}
+.tb-update-btn:hover { filter: brightness(1.08); }
+.tb-update-btn:active { filter: brightness(0.9); }
+/* 下载中 / 安装中：按下去别再触发第二次（服务端也幂等，这里只是别让人以为没反应） */
+.tb-update-btn:disabled { cursor: default; filter: none; opacity: 0.9; }
+.tb-update-btn svg { width: 12px; height: 12px; fill: none; stroke: currentColor;
+                     stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+
 /* ---------- 一级：图标栏 ---------- */
-/* 左栏顶部不再放字标（2026-11-28 用户拍板撤掉）：字标已在字标与图形标之间反复过一次，
-   这次直接空出顶部，靠 .rail 自身的 14px 上内边距收住。 */
+/* 左栏顶部：字标已挪进标题栏（2026-11-30），桌面壳与浏览器同款 14px 上内边距收住。 */
 .rail { background: var(--rail); border-right: 1px solid var(--line);
         display: flex; flex-direction: column; align-items: center; padding: 14px 0 12px; gap: 6px; }
 .nav-btn { width: 56px; border: 0; background: transparent; color: var(--dim); cursor: pointer;
@@ -690,6 +728,15 @@ html.tb-shell #titlebar {
 main { min-height: 0; }
 #chatView { display: grid; grid-template-rows: auto 1fr auto auto auto; height: 100%; min-height: 0; }
 #chatView.hidden { display: none; }
+/* 空态（2026-11-29 用户："这个空状态也去掉右侧导航栏"）：没选中会话时
+   那条只有一句「左边选一个人」的页头整行不画 —— 左栏顶上已经写着「消息」，
+   再来一条横线纯属重复。类由 chat.mjs 的 setChatHeadEmpty() 挂，
+   打开会话的三条渲染路径会摘掉它。auto 行跟着塌成 0，下面的 grid 行不受影响。 */
+#chatView.chat-empty .chat-head { display: none; }
+/* ⚠️ 页头一收，.chat 就从第二行（1fr）掉进第一行（auto）—— 空态缩在顶上只剩 234px 高
+   （2026-11-29 实测，`.blank` 的 height:100% 无处可撑）。空态时让它横跨所有行占满右区，
+   跟通讯录 / 信箱的空态落在同一高度（816 - 40 padding = 776）。 */
+#chatView.chat-empty .chat { grid-row: 1 / -1; }
 #detailView { display: none; height: 100%; overflow: auto; padding-bottom: 40px; background: var(--side); }
 #detailView.shown { display: block; }
 /* 员工详情 / 技能页 / 设置页的详情区跟左栏列表**用同一个底色**（--side）。
@@ -944,6 +991,12 @@ body:has(#pluginView.shown .fixed-head)::after {
   pointer-events: none;
   z-index: 60;
 }
+/* 2026-11-29 用户红框："右上角显示有问题" —— 自绘标题栏（--tb-h 36px）把导航条整体
+   压下 36，盖片却还钉在视口 top:0：结果只盖住导航条**上半截**（y36-50），在标题栏底下
+   露出一块白 + 一条悬空的 1px 横线（盖片的 border-bottom），导航条下半截也没盖住，
+   滚动条照样在它右边画竖杠。带 tb-shell 的桌面壳里整片往下挪一个标题栏高度；
+   浏览器（无自绘标题栏）仍从 0 开始。 */
+html.tb-shell body:has(#pluginView.shown .fixed-head)::after { top: var(--tb-h); }
 .fixed-head .dim { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 项目详情（projects.mjs）把目录 copy-pill 收进固定导航条：路径长时要能缩成省略号，
    不许把 50px 的条撑破（pill 本体是 inline 的，得给它块级收缩行为） */
@@ -1318,11 +1371,17 @@ body:has(#pluginView.shown .fixed-head)::after {
 .wip { padding: 150px 20px; text-align: center; color: var(--dim); font-size: 14px; }
 #settingsView .detail-body { max-width: 1400px; }
 
-/* 通讯录主区的空态（2026-10-24 对齐主流通讯录 App）：左栏没选人之前，右侧摆一个安静的占位，
-   不残留上一段聊天 —— 聊天归消息页，通讯录右侧只回答"这个人是谁"。 */
-.contacts-home { height: 100%; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--dim); }
-.contacts-home svg { width: 110px; height: 110px; opacity: .45; }
-.contacts-home .hint { margin-top: 14px; font-size: 14px; padding: 0; background: none; }
+/* 右区空态（2026-11-29 统一，通讯录 / 信箱共用）：左栏还没选东西时，右侧摆一个安静的占位，
+   不残留上一段内容 —— 通讯录右侧只回答"这个人是谁"，信箱右侧只回答"这条通知说了什么"。
+   规格取通讯录 2026-10-24 那套（用户点名的参考）：细线图标 110px / 45% 透明 / 14px 灰字，
+   整块在右区垂直居中；不放按钮、不放插画，这不是欢迎页。
+   全局 `* { box-sizing: border-box }`，height:100% 相对父的 content box，宿主（#inboxView /
+   #placeholderView）那 40px 的 padding-bottom 不会把空态顶出滚动条。 */
+.blank { height: 100%; display: flex; flex-direction: column; align-items: center;
+         justify-content: center; text-align: center; padding: 24px; color: var(--dim); }
+.blank svg { width: 110px; height: 110px; opacity: .45; flex: 0 0 auto; }
+.blank-title { margin-top: 14px; font-size: 14px; line-height: 1.6; }
+.blank-sub { margin-top: 6px; font-size: 12.5px; line-height: 1.7; opacity: .9; }
 
 /* 一级栏底部钉住的入口 */
 .rail-bottom { margin-top: auto; }

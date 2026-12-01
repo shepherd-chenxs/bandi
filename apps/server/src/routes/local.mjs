@@ -10,9 +10,12 @@ import { sendJson, fail, readBody, readRawBody } from '../http.mjs';
 import { dataDir, dbPath } from '../config.mjs';
 import * as store from '../store.mjs';
 import * as externals from '../externals.mjs';
+import { bookMirrorFirst, setBookMirrorFirst } from '../externals-book.mjs';
 // 「可托管」外部件的开关与起停（2026-11-29，词元驿站第一例）。口径见该文件头：
 // 开 = 班底启动时拉起 / 关 = 不拉 / 崩了不管
 import * as externalsRun from '../externals-run.mjs';
+// 「导入本地包」：用户自己选的 zip → 解压 → 记账（与下载那条共用解压/校验，见文件头）
+import { importZipBuffer } from '../externals-install.mjs';
 import * as localMode from '../local-mode.mjs';
 // 本机接口的**接口级授权**（2026-10-31 IAM §8.5 / 姊妹文档 v5）：声明式、默认拒绝
 import { authorizeLocal } from '../security/local-policy.mjs';
@@ -177,53 +180,113 @@ export async function handleLocal(req, res, url) {
         if (t.kind !== 'external-install' && t.kind !== 'external-serve' && t.kind !== 'external-open') continue;
         if (!tasks[t.family]) tasks[t.family] = store.publicNodeTask(t); // listNodeTasks 新的在前
       }
+      /* 先算一次可托管外部件的运行态，再交给 declared 复用 —— 同一个响应里
+         「externals[].gateway」与「managed[].running」必须来自同一次端口探测，
+         否则启动窗口期内会出现"卡片运行中、详情网关没起"的自相矛盾
+         （2026-11-30 用户截图实测）。 */
+      const managed = await externalsRun.states();
       return sendJson(res, 200, {
         /* `withPanelUrls`：面板起着时把那串**带密钥**的链接补上（问 `magpie daemon web` 要，
            缓存 10 分钟）。2026-11-04 thinkpad 实测：本机这条路原来拿的是"按局域网地址猜的"
            那条，点开 401 —— 节点那边一直是对的，只有本机忘了走同一套。 */
-        externals: await externals.withPanelUrls(await externals.declared()),
+        externals: await externals.withPanelUrls(await externals.declared(managed)),
         catalog: externals.publicExternals(`${process.platform} ${process.arch}`),
+        /* 国内镜像开关（2026-12-01）：装/更新时优先镜像还是优先直连 —— 界面页头那颗开关 */
+        mirrorFirst: bookMirrorFirst(),
         /* 可托管的那几个此刻的样子（2026-11-29）：开关、目录、端口在不在、是不是班底起的。
            单独一栏而不是塞进 externals 每一条里 —— 上面那份是**探测**（每次都要等端口，
            300ms 一条），这份要读账本，两件事别搅在一起。 */
-        managed: await externalsRun.states(),
+        managed,
         tasks,
       }), true;
     }
 
+    /* ------------------------------------------- 外部件最新版本（2026-12-01）
+     * 插件页渲染完之后**单独来问**一次：卡片上要不要出「更新」按钮。
+     * 独立于上面那条，是为了 GitHub 不通时最多拖慢这个后台小请求 3 秒，
+     * 不挡卡墙出现。结果服务端缓存 10 分钟（见 externals.latestVersions）。 */
+    if (req.method === 'GET' && url.pathname === '/api/local/externals/updates') {
+      /* 跟随「国内镜像」开关（2026-12-01 用户："也改成可走镜像"）：开 = 先问镜像，直连兜底。
+         `?force=1`（2026-12-01 用户："做一个检查更新按钮，用来手动检查更新"）：软件详情弹窗
+         那颗「检查更新」带来的 —— 绕过 10 分钟缓存现在查；页面自动加载不带 force，照旧走缓存。 */
+      const force = url.searchParams.get('force') === '1';
+      return sendJson(res, 200, { updates: await externals.latestVersions({ preferMirror: bookMirrorFirst(), force }) }), true;
+    }
+
+    /* ------------------------------------------- 国内镜像开关（2026-12-01）
+     * 开 = 装/更新时镜像排在直连前面；关 = 沿用原来的"先直连、镜像兜底"。
+     * 只写账本里的一行偏好，不影响已在跑的外部件。 */
+    if (req.method === 'PUT' && url.pathname === '/api/local/externals/mirror') {
+      const body = await readBody(req);
+      return sendJson(res, 200, { mirrorFirst: setBookMirrorFirst(body?.enabled === true) }), true;
+    }
+
     /* ------------------------------------------- 可托管外部件：开关与起停（2026-11-29）
      * 四条动作，全部只对声明了 `manage` 的外部件有效（现在只有词元驿站）。
-     *   PUT  enabled  {id, enabled}  开 / 关。**只写账本** —— 语义是"下次班底启动时拉不拉"；
-     *                                要立刻看到效果走下面那条 start（两件事混在一起，点一下
-     *                                开关得等 15 秒，用户会以为卡死）
-     *   POST start / stop  {id}      立刻起 / 停。start 幂等（端口通就 reused，不拉第二份）；
+     *   PUT  enabled  {id, enabled}  **启用 / 禁用**（2026-11-29 改成 Edge 扩展那种手感）：
+     *                                拨开 = 写账本 + 现在拉起；拨关 = 写账本 + 收掉班底起的那个。
+     *                                起不来也回 200（开关已生效），`error` 带原因。
+     *   POST start / stop  {id}      单独起 / 停，开关之外的细粒度入口（脚本、排障用）。
+     *                                start 幂等（端口通就 reused，不拉第二份）；
      *                                stop 只关**班底起的那个**，用户自己开的一律不动（他可能
      *                                正拿它调别的客户端）
-     *   PUT  dir      {id, dir}      指定源码目录（没猜中的机器上手填一次，写进账本）
+     *   POST import                  导入一个本地绿色包（请求体是 zip 字节，见下）
+     *
+     * 没有"指定目录"那条：装的落点是推导出来的固定位置（`installedDir`），源码目录探测
+     * 与手填目录 2026-11-29 按用户要求整个删掉 —— 装只有下载/导入两条路。
      *
      * ⚠️ **id 走 body 不走路径**：本机授权表（security/local-policy.mjs 的 rowFor）是**精确
      * 路径**匹配，不认 `/externals/:id/start` 这种带参路径。要带参就得改匹配器 ——
      * 那是给一条接口动地基，不划算；`/api/local/hosts/add` 这些老接口也是这么处理的。
      *
-     * 起不来回 409 而不是 5xx：那是"目录没配 / node 太旧 / 端口被占"这类**环境没就绪**，
+     * 起不来回 409 而不是 5xx：那是"还没装 / node 太旧 / 端口被占"这类**环境没就绪**，
      * 话要照实说给用户看，不是服务端出 bug。
      */
-    const extAct = { '/api/local/externals/enabled': 'enabled', '/api/local/externals/dir': 'dir', '/api/local/externals/start': 'start', '/api/local/externals/stop': 'stop' }[url.pathname];
+    const extAct = {
+      '/api/local/externals/enabled': 'enabled',
+      '/api/local/externals/start': 'start',
+      '/api/local/externals/stop': 'stop',
+      '/api/local/externals/import': 'import',
+    }[url.pathname];
     if (extAct) {
+      /*
+       * 导入一个本地包（2026-11-29）：**请求体就是 zip 的字节**，不能走 readBody
+       * （它 1MB 就掐、而且只认 JSON）。所以 id 只能从 query 拿 —— 这里没有 JSON 放它。
+       * **id 可以不给**：插件页页头那颗「导入」按钮不知道用户导的是哪个，交给
+       * `detectOwner` 从包里的入口认（认不出才报错）。`name` 只进日志与回执文案，
+       * **不参与拼路径**（上传方能控制它）。
+       *
+       * 失败回 409 不是 5xx：包不对、缺文件、目录被占用，都是"这台机器现在的状态装不了"，
+       * 话要照实说给用户（与 start 那条同一个口径）。
+       */
+      if (extAct === 'import') {
+        if (req.method !== 'POST') return fail(res, 405, 'E1129', `这个接口不支持 ${req.method}`), true;
+        const importId = String(url.searchParams.get('id') ?? '').trim(); // 空 = 自己认
+        const buf = await readRawBody(req, 200 * 1048576, '包太大（上限 200MB）');
+        const name = String(url.searchParams.get('name') ?? '').slice(0, 120);
+        try {
+          const r = await importZipBuffer(importId || 'auto', buf, { fileName: name });
+          console.log(`[本机] 导入外部件 ${r.id}：${r.dir}（${r.files} 个文件，来自 ${r.url}）`);
+          return sendJson(res, 200, { ok: true, ...r, managed: await externalsRun.states() }), true;
+        } catch (err) {
+          const msg = String(err?.message ?? err);
+          console.log(`[本机] 导入外部件 ${importId || '(自动识别)'} 失败：${msg}`);
+          return fail(res, 409, 'E1129', `导入没成功：${msg}`), true;
+        }
+      }
+
       const body =
         req.method === 'PUT' || req.method === 'POST' ? await readBody(req) : null;
       const extId = String(body?.id ?? '').trim();
       if (!extId) return fail(res, 400, 'E1129', '要指定外部件 id'), true;
 
       if (extAct === 'enabled' && req.method === 'PUT') {
-        const r = externalsRun.setEnabled(extId, body?.enabled === true);
-        if (r.error) return fail(res, 400, 'E1129', r.error), true;
-        return sendJson(res, 200, { managed: await externalsRun.states() }), true;
-      }
-      if (extAct === 'dir' && req.method === 'PUT') {
-        const r = externalsRun.setDir(extId, body?.dir);
-        if (r.error) return fail(res, 400, 'E1129', r.error), true;
-        return sendJson(res, 200, { managed: await externalsRun.states() }), true;
+        /* 开关=启用/禁用，拨开就现在起、拨关就收掉班底起的那个（2026-11-29 用户要 Edge 手感）。
+           起不来仍回 200：开关本身已经生效了，`error` 交给界面照实说 —— 回 409 会让
+           前端把开关弹回去，用户就看不出"启用了但没起来"这个中间态。 */
+        const r = await externalsRun.setEnabled(extId, body?.enabled === true);
+        if (!('enabled' in r)) return fail(res, 400, 'E1129', r.error), true;
+        return sendJson(res, 200, { ...r, managed: await externalsRun.states() }), true;
       }
       if (extAct === 'start' && req.method === 'POST') {
         const r = await externalsRun.start(extId);

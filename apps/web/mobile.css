@@ -5793,7 +5793,9 @@ body.tc-sheet-open .tc-page.tc-m .tc-main-scroll { overflow: hidden; }
   body.mb-narrow .inbox-d-text { margin-top: 16px; font-size: 16px; line-height: 1.75; }
   body.mb-narrow .inbox-fact { grid-template-columns: 76px minmax(0, 1fr);
                                padding: 12px 0; font-size: 14px; }
-  body.mb-narrow .inbox-empty { margin-top: 72px; }
+  /* 右区空态（2026-11-29 统一到 style.css 的 .blank）：手机上同样整页居中，
+     只把左右留白换成内容页那条边（--mb-pad），别用桌面 24px。 */
+  body.mb-narrow .blank { padding: 0 var(--mb-pad, 16px); }
 }
 
 

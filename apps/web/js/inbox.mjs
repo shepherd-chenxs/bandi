@@ -327,20 +327,23 @@ async function markAllRead() {
   }
 }
 
-/** 右区空态：清单里没东西 vs 有东西但没选，各说各的 */
+/** 右区空态：清单里没东西 vs 有东西但没选，各说各的
+ *  2026-11-29 用户："参考通讯录空状态" —— 换成和通讯录同一个 `.blank`
+ *  （110px 细线图标 / 14px 灰字 / 垂直居中，样式在 style.css），图标也换回 1.2 线宽。 */
 function emptyHTML() {
   const hasRows = inbox.loaded && inbox.list.length > 0;
-  return `${headRow('<b>信箱</b>')}
-    <div class="detail-body">
-      <div class="inbox-empty">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="3" y="5.5" width="18" height="13" rx="2" />
-          <path d="M3.6 6.6 12 13l8.4-6.4" />
-          <path d="M3 16.5l5.4-4.2M21 16.5l-5.4-4.2" />
-        </svg>
-        <div class="inbox-empty-title">${hasRows ? '在左侧选一条通知，查看详情' : '信箱是空的'}</div>
-        ${hasRows ? '<div class="inbox-empty-sub">左侧是平台记下的事实清单，点一条只看这条的全文和上下文。</div>' : ''}
-      </div>
+  /* 2026-11-29 用户指着右区顶上那条："信息是空的时候，右边不要显示这个导航栏。因为标题会重复"
+     —— 左栏顶上已经写着「信箱」，右区空着时再来一遍纯属重复，整条 headRow 不画。
+     （只有详情页才画：那时右区有内容，需要一条页头收住它。） */
+  return `
+    <div class="blank">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="5.5" width="18" height="13" rx="2" />
+        <path d="M3.6 6.6 12 13l8.4-6.4" />
+        <path d="M3 16.5l5.4-4.2M21 16.5l-5.4-4.2" />
+      </svg>
+      <div class="blank-title">${hasRows ? '在左侧选一条通知，查看详情' : '信箱是空的'}</div>
+      ${hasRows ? '<div class="blank-sub">左侧是平台记下的事实清单，点一条只看这条的全文和上下文。</div>' : ''}
     </div>`;
 }
 
