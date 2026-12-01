@@ -140,9 +140,11 @@
 .tc-topic-foot .tc-rerun { margin-left: auto; font-size: 11.5px; padding: 2px 8px; border-radius: 99px;
                            border: 1px solid transparent; background: none; color: var(--bad); cursor: pointer; }
 .tc-topic-foot .tc-rerun:hover { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 8%, transparent); }
-/* 评论头像：比 .avatar.sm 再小一号（讨论区一行里塞得下，不抢正文的视觉重量） */
+/* 评论头像：比 .avatar.sm 再小一号（讨论区一行里塞得下，不抢正文的视觉重量）。
+   2026-11-30 用户："就只评论区的这里的头像改成圆形，其他地方不要变" ——
+   圆角只在这一处覆盖成 50%，全站 .avatar 仍是 6px 圆角方块。 */
 .tc-topic > .avatar, .tc-cmt > .avatar { width: 26px; height: 26px; flex-basis: 26px;
-                                        font-size: 11px; margin-top: 1px; }
+                                        font-size: 11px; margin-top: 1px; border-radius: 50%; }
 /* 回复区：只靠缩进区分层级，不画竖线（2026-10-19 用户要去掉左边那条线，照着 B 站评论的排法） */
 .tc-replies { margin-top: 8px; padding-left: 14px; }
 /* 无回复的空容器（接 live 气泡）：竖排 */

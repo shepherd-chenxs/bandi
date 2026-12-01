@@ -139,6 +139,12 @@ const RUN = [
   // 纯静态 + 纯函数，不开服务。
   'apps/server/src/smoke-persona-contract.mjs',
   'apps/server/src/smoke-plugin-blocks.mjs',
+  // 可托管外部件的起停（2026-11-29，词元驿站第一例）：开关只写账本 / 端口已通就复用不拉第二份 /
+  // stop 只杀班底起的 / 起不来给原因 / 关着时启动不拉。假运行体 + 临时数据目录 + 18999 端口，
+  // 不碰真实的词元驿站（它可能正开着 18900）。
+  'apps/server/src/smoke-externals-run.mjs',
+  'apps/server/src/smoke-externals-install.mjs',
+  'apps/server/src/smoke-externals-import.mjs',
   'apps/server/src/smoke-pr-create.mjs',
   'apps/server/src/smoke-pr-link.mjs',
   'apps/server/src/smoke-pr-review.mjs',

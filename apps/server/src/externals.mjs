@@ -11,6 +11,14 @@
  *   ① 命令在不在；② 网关端口通不通；③ 怎么装、怎么让它常驻。
  * 这样它**怎么更新都不用动我们一行代码** —— 这正是不把它做成"插件"的意义。
  *
+ * ── 2026-11-30 起，这张表里只剩**可托管的**外部件 ──────────────────────────
+ * （`manage` 字段，目前是词元驿站 tokenstation）：用户在自己的项目里，
+ * 愿意被班底按开关拉起 —— 因为"它没开，员工就用不上模型"这不是它自己的运维问题，
+ * 是班底的用户体验问题。托管口径见 `externals-run.mjs`：
+ * **开 = 启动时拉起，关 = 不拉，崩了不管**（不做崩溃重启、不做自动降级 —— 弱绑定，用户定的）。
+ * （magpie 那条"只探测的"整条删掉了 —— 2026-11-30 用户："我不需要了"；当年那套
+ * PATH/固定位置探测、面板端口、官方安装口的机制随它一起退场。）
+ *
  * ⚠️ 安装/常驻命令都写在**这张表里**，跟运行时那份命令表同理：
  * 控制面只能发**外部件 id + 哪一步**，命令由**那台机器**自己查表 —— 递不出任意命令。
  */
@@ -20,153 +28,114 @@ import path from 'node:path';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { pathDirs } from './path-env.mjs';
+import { dataDir } from './config.mjs';
 
 export const EXTERNALS = {
-  magpie: {
-    id: 'magpie',
-    label: 'magpie',
-    note: '本机模型网关：把各 agent 的请求转给你配的供应商（协议转换、账号轮换、用量统计）。装上并配好之后，各 agent 自己的配置文件由它去写。',
-    home: 'https://usemagpie.ai/zh/',
-    /** 网关端口（它默认跑在 127.0.0.1:3425）。网关不通时，被它接管的 agent 会全线 502。 */
-    gatewayPort: 3425,
+  /**
+   * 词元驿站（token-station，2026-11-29）—— 自己的项目，所以**可托管**。
+   *
+   * 2026-11-30 用户拍板：magpie 整条从表里删掉（"去掉magpie这个插件，我不需要了"）——
+   * 表里只剩词元驿站一个。那张表当年的分层（"只探测的 / 可托管的"）也只剩一半，
+   * 现在全是可托管的。分层口径见 `externals-run.mjs`：
+   * **开 = 启动时拉起，关 = 不拉，崩了不管**（不做崩溃重启、不做自动降级 —— 弱绑定，用户定的）。
+   *
+   * ⚠️ **端口必须钉死**：它默认 18900，但**端口冲突时会自动挑一个可用的**（`cli.mjs` 的
+   * usage 写着"冲突时自动选择可用端口"）。托管形态下那个"自动"是毒药 —— 拉起来之后
+   * 班底不知道它落在哪个端口，后面所有调用都打偏。所以 `argv` 里显式给 `--port`。
+   *
+   * ⚠️ **只认 headless 那个入口**（`packages/standalone/cli.mjs`），不认 exe：桌面版是
+   * Tauri 壳，起来会开它自己的窗口，那是"用户自己在用"，不是"班底在托管一个服务"。
+   */
+  tokenstation: {
+    id: 'tokenstation',
+    label: '词元驿站',
+    note: '本机模型网关：免费池与账号渠道统一成一个 OpenAI 兼容入口，员工直接用它跑活。数据都在本机。',
+    home: 'https://github.com/shepherd-chenxs/token-station',
     /**
-     * 它自己那个**面板**的端口（`magpie web` / `daemon install --web`，默认 127.0.0.1:3430）。
-     *
-     * ⚠️ 这条**只属于 POSIX**（2026-11-04 用户纠正：Windows 上装的 magpie 是**桌面软件**，
-     * 它的面板就是它自己的窗口，不是网页 —— 在 Windows 上探 3430 没有意义，见 declared）。
-     * Linux/无桌面的机器上才是网页形态：浏览器里打开它的完整界面，
-     * "no desktop needed: WSL, a server over SSH"。所以这里的定位是**只放入口**：
-     * 界面是它的、我们只显示"面板起没起 + 一条能打开的链接"，不搬界面、不解析输出。
+     * 品牌图标（2026-11-30 用户："词元驿站是有自己的品牌图标的，换成品牌图标"）：
+     * 它桌面版 Tauri 壳的 resources/icon.svg，拷进班底静态目录按 URL 引。
+     * 界面只在有这个字段时画品牌图，没有就回退到「软件」那枚通用描边图标。
      */
-    panelPort: 3430,
+    icon: '/icons/tokenstation.svg',
+    gatewayPort: 18900,
+    /** 可托管（按开关起停）。字段含义见 externals-run.mjs 的文件头 */
+    manage: {
+
+      /** 运行体 = 装好的目录（`installedDir`）里的这个入口 */
+      entry: ['packages', 'standalone', 'cli.mjs'],
+      /** 它的 engines 要求；低于这个版本的 node 起不来，界面要照实说，别让用户对着超时猜 */
+      minNode: 22,
+      /**
+       * 钉端口 + 指定它的数据目录。**第二个参数由调用方给**（`externals-run.mjs` 的
+       * `dataDirOf`）——落在 `externals/<id>-data`，与程序目录分开：安装/导入是整目录替换，
+       * 数据混在程序目录里会被一起换掉（2026-11-29 改）。
+       */
+      argv: (port, dataDir) => ['--port', String(port), '--data-dir', dataDir],
+    },
     /**
-     * 装：
-     * · POSIX 上是它官方那条脚本。
-     * · Windows 上走**官方固定下载口**（2026-11-04 改，用户要的"软件商店"条目：
-     *   "我点一下就可以直接安装了，不要再去找命令或者安装包"）——
-     *   usemagpie.ai/download/<平台> 永远指向当前正式版安装包，版本号变了这条 URL 不变。
-     *   点一下 = 把安装包下到 %TEMP% 并**启动它自己的安装程序**：安装界面是 magpie 的，
-     *   我们不代点、不解析、装到哪儿它自己管 —— "他原来是什么样就什么样"。
-     *   ⚠️ 那行命令里带引号和 &&，是**给 cmd 的一整行**：spec.raw = true，
-     *   spawn 时必须 windowsVerbatimArguments（Node 默认的引号转义是 `\"`，cmd 不认，会拆烂）。
+     * 装：**绿色包**（2026-11-29）。
+     *
+     * 它没有"独立安装程序"那回事 —— 唯一的 exe 是带窗口的桌面版，正是班底不要的形态
+     * （`manage` 要的是那个无界面服务）。所以这里不跑任何外部命令，也不弹任何安装界面：
+     * 班底自己下载一个 zip、解压到 `installedDir` 那个固定位置，之后由 `manage` 那条拉起。
+     * 装法实现在 `externals-install.mjs`。
+     *
+     * ⚠️ 包里**不带 node**：班底的安装包自己就带一份（v22.21.0，满足它的 `^22.19.0`）。
+     * 「不许要求用户自装运行时」是 v1.0.0 定下的硬约束，这里只是照着用。
      */
     install: {
-      /**
-       * POSIX 默认就**走镜像**（2026-11-04 用户："thinkpad 上下载连不上网……改成使用镜像下载"）——
-       * 实测那台机器直连 GitHub 时下载会挂死（脚本停在 "downloading magpie …" 不动，
-       * 四次点安装全卡成僵尸），而 usemagpie.ai 本站和镜像都通。版本清单（SHA-256 来源）
-       * 仍从官网拿，镜像只扛 GitHub 的发布文件，安全性见 mirrors 的注释。
-       * 不想走镜像/想换一家：任务带 `mirror` 参数（过 mirrorOk() 后由 withMirror 拼进去）。
-       */
-      posix: {
-        bin: 'sh',
-        args: ['-c', 'curl -fsSL https://usemagpie.ai/install.sh | sh -s -- --mirror https://gh-proxy.com/'],
-        cmd: 'curl -fsSL https://usemagpie.ai/install.sh | sh -s -- --mirror https://gh-proxy.com/',
+      dist: {
+        /**
+         * 地址。`BANDI_TOKENSTATION_URL` 可以整个换掉 —— 本地包、内网共享盘的绝对路径都行
+         * （发 Release 之前、或者内网分发时不用改代码；见 externals-install 的本地文件分支）。
+         */
+        url: process.env.BANDI_TOKENSTATION_URL
+          || 'https://github.com/shepherd-chenxs/token-station/releases/latest/download/token-station-standalone.zip',
+        /** 直连 GitHub 卡住时的前缀镜像（与 magpie 同款）。只当前缀，文件名不变 */
+        mirrors: ['https://gh-proxy.com/'],
+        /**
+         * 入口之外**还必须有的**文件（相对解压后的目录）。
+         *
+         * 这是**发布包契约**，不是猜它的内部结构：它的 `packages/standalone/service.mjs`
+         * 会 import 仓库根 `src/core` 下那几个运行时文件（不是只靠自己的目录）——
+         * 只打 `packages/standalone` 的包会"入口在、一跑就 MODULE_NOT_FOUND"。
+         * 装完当场校验一次，比让用户对着日志猜好。
+         */
+        requires: ['src/core/runtime.js'],
       },
-      /** 按 CPU 架构挑下载口（platform 形如 `win32 x64` / `win32 arm64`，调用方传进来） */
-      win32: (platform) => {
-        const url = /arm/i.test(String(platform))
-          ? 'https://usemagpie.ai/download/windows-arm64'
-          : 'https://usemagpie.ai/download/windows-amd64';
-        return {
-          raw: true, // 整行进 cmd，别让 Node 转义里面的引号（见上）
-          bin: 'cmd.exe',
-          args: ['/d', '/s', '/c', `curl.exe -fsSL -o "%TEMP%\\magpie-setup.exe" ${url} && start "" "%TEMP%\\magpie-setup.exe"`],
-          cmd: `下载官方安装包（${url}）并启动安装程序`,
-        };
-      },
-      /**
-       * 走镜像装（家里拉 GitHub 容易卡）。
-       *
-       * ⚠️ 这一段是**拼进 shell 的**（`| sh -s -- --mirror X`）—— 所以 `X` 必须**先过 mirrorOk()**
-       * 才允许出现在这里。它是个**参数**，不是命令：节点永远只跑这张表里的固定命令，
-       * 控制面能影响的只有这个被严格校验过的前缀。
-       * 官方文档也说了：**文件哈希仍然来自 usemagpie.ai**，镜像改过的会被拒。
-       */
-      withMirror: (prefix) => ({
-        bin: 'sh',
-        args: ['-c', `curl -fsSL https://usemagpie.ai/install.sh | sh -s -- --mirror "${prefix}"`],
-        cmd: `curl -fsSL https://usemagpie.ai/install.sh | sh -s -- --mirror ${prefix}`,
-      }),
-    },
-    /**
-     * 常驻：它自己就带这个命令（Linux 上是 systemd、macOS 上是 launchd，开机即起、不用窗口）。
-     *
-     * ⚠️ 为什么带 `--web --lan`（2026-10-16 定的）：装上**面板**（不只是网关），
-     * 而且让面板在局域网上可达 —— 否则它只绑 127.0.0.1，用户在自己电脑的浏览器里打不开。
-     * 面板本身有访问密钥（magpie 生成、跨重启保留），不是裸奔。
-     */
-    serve: {
-      posix: {
-        bin: 'magpie',
-        args: ['daemon', 'install', '--web', '--lan'],
-        cmd: 'magpie daemon install --web --lan',
-      },
-    },
-    /**
-     * 打开它自己的面板（2026-11-04 用户纠正后的新步骤）：
-     * · Windows 上 magpie 是**桌面软件**，面板 = 它自己的窗口 —— "打开面板"就是把这个 exe 拉起来。
-     *   装在哪只有**这台机器自己知道**（见 whereIs 的注释），所以规格是**函数**：执行时在那台机器上
-     *   现场解析 exe 路径 —— 命令仍然只出自这张表，控制面递不进任何东西，边界不变。
-     * · POSIX 上不给这一步：面板是网页，daemon 常驻时它自己就在，界面上给链接就行（见 declared）。
-     * `start ""` 立刻返回、不等窗口关闭 —— 任务runner（等进程退出才算完）拿到的就是"秒完"。
-     */
-    open: {
-      win32: () => {
-        const exe = whereIs('magpie');
-        if (!exe) return null;
-        return {
-          raw: true, // 整行进 cmd（路径带空格要靠引号兜住），别让 Node 转义
-          bin: 'cmd.exe',
-          args: ['/d', '/s', '/c', `start "" "${exe}"`],
-          cmd: `打开它自己的面板（桌面窗口：${exe}）`,
-        };
-      },
-    },
-    /**
-     * 内置的 GitHub 镜像（**普通用户不该去记这些**，所以由我们提供，界面只给一个勾选框）。
-     *
-     * 为什么是一串而不是一个：这类公共镜像**会挂**，写死一个等于把"装不上"钉死在一个第三方的
-     * 可用性上。所以按顺序试，谁先通用谁。
-     *
-     * 为什么用它们**不会装上假货**：`install.sh` 最终校验的 SHA-256 **仍然来自 usemagpie.ai**
-     * （它官方文档明说"文件的 SHA-256 始终来自 usemagpie.ai，而不是镜像，镜像改过的文件会被拒绝安装"）。
-     * 所以镜像最坏只能"拉不到"，不能"换成别的二进制"。
-     *
-     * 要换掉/加一条，改这里就行 —— 界面会自动跟着变，不用动 UI。
-     */
-    mirrors: ['https://gh-proxy.com/', 'https://ghfast.top/', 'https://ghproxy.net/'],
-    /**
-     * 官方固定下载口（2026-11-04）：一键装不了时的兜底 —— 界面给一颗"打开下载页/直链"，
-     * 浏览器点开也能拿到安装包，不用去网站里翻。键 = `<平台> <架构>`（与节点自报的 platform 同形）。
-     */
-    download: {
-      'win32 x64': 'https://usemagpie.ai/download/windows-amd64',
-      'win32 arm64': 'https://usemagpie.ai/download/windows-arm64',
-      'linux x64': 'https://usemagpie.ai/download/linux-amd64',
-      'linux arm64': 'https://usemagpie.ai/download/linux-arm64',
     },
   },
+
 };
 
 /** 一层层找"它装哪儿了"——不 spawn，纯看文件（心跳里每秒都可能跑，要便宜） */
-const HOMES = {
-  magpie: () =>
-    [
-      '/usr/local/bin/magpie',
-      '/usr/bin/magpie',
-      path.join(os.homedir(), '.local', 'bin', 'magpie'),
-      '/Applications/magpie.app',
-      path.join(os.homedir(), 'Applications', 'magpie.app'),
-      'C:\\Program Files\\magpie\\magpie.exe',
-      path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'magpie', 'magpie.exe'),
-      path.join(process.env.ProgramFiles ?? '', 'magpie', 'magpie.exe'),
-    ].filter(Boolean),
-  // 配置目录也算"装过"的证据：桌面版可能不在上面这些固定位置
-  config: {
-    magpie: () => [path.join(os.homedir(), '.config', 'magpie'), path.join(os.homedir(), 'AppData', 'Local', 'magpie')],
-  },
-};
+/**
+ * 「可托管」外部件的**运行体装在哪** —— 只有一个地方，由我们定。
+ *
+ * 2026-11-29 用户拍板：**不再去猜源码目录**（原来那张"隔壁仓库 / ~/token-station /
+ * 环境变量"的候选表整个删掉）。装它的路只有两条 —— 从 GitHub 下载绿色包、或用户自己
+ * 导入一个包 —— 两条都落到这里（`externals-install.mjs`），所以位置是**推导出来的**，
+ * 不需要账本记、也不需要探测：
+ *
+ *     <数据目录>/externals/<id>/
+ *
+ * 为什么删掉源码探测（用户原话："我不需要源码探测那种机制"）：猜中的时候省一次点击，
+ * 猜错的时候更糟 —— 机器上恰好有一份别的 checkout，班底就会去跑那一份，用户看到的
+ * "装了/没装"与界面上那颗安装钮对不上。装就装，没装就没装。
+ */
+export const installedDir = (id) => path.join(dataDir, 'externals', id);
+
+/** 目录里有没有这个外部件的入口；有就返回入口绝对路径，否则 null */
+export function entryIn(id, dir) {
+  const e = EXTERNALS[id];
+  if (!e?.manage || !dir) return null;
+  const p = path.join(String(dir), ...e.manage.entry);
+  try {
+    return fs.existsSync(p) ? p : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * 在 PATH 上找 —— 用户态装的那种（Linux 上是 `~/.local/bin/magpie`）通常就这么能看见。
@@ -207,11 +176,6 @@ function programFilesDirs(name) {
 function whereIs(id) {
   const direct = onPath(id);
   if (direct) return direct;
-  for (const p of HOMES[id]?.() ?? []) {
-    try {
-      if (fs.existsSync(p)) return p;
-    } catch { /* 不可读就跳过 */ }
-  }
   for (const p of programFilesDirs(id)) {
     try {
       if (fs.existsSync(path.join(p, process.platform === 'win32' ? `${id}.exe` : id)) || fs.existsSync(p)) return p;
@@ -227,7 +191,7 @@ function whereIs(id) {
 }
 
 /** 端口通不通。超时卡在 300ms —— 端口被防火墙吞掉时别把心跳拖住 */
-function portOpen(port, timeoutMs = 300) {
+export function portOpen(port, timeoutMs = 300) {
   return new Promise((resolve) => {
     let settled = false;
     const done = (ok) => {
@@ -268,13 +232,203 @@ export function lanAddrs() {
   return out.sort((a, b) => rank(a) - rank(b));
 }
 /**
+ * 可托管外部件的运行体目录：**只有一个可能**（`installedDir`），入口在就算装好了。
+ *
+ * 2026-11-29 用户砍掉了"源码目录"那套（探测候选 + 账本里手填的目录）—— 装它的路只剩
+ * 下载/导入两条，落点固定，所以这里不再有"优先级"：要么那儿有一份能跑的，要么就没装。
+ * 调用方拿到 null 时要照实说"还没装"，别报一个含糊的"启动失败"。
+ */
+export function resolveManageDir(id) {
+  const e = EXTERNALS[id];
+  if (!e?.manage) return null;
+  const dir = installedDir(id);
+  return entryIn(id, dir) ? dir : null;
+}
+
+/**
+ * 可托管外部件的**版本号**：读装的那份（`installedDir`）里它自己的 `package.json`。
+ * 词元驿站读 `packages/standalone/package.json` —— 它的 `service.mjs` 启动时打印的
+ * "our-free-model-standalone 1.0.0" 就出自这个文件，两边永远同源同值。
+ * （仓库根上那个 package.json **不在发布包里** —— 2026-11-30 实查 installedDir，
+ * 根上只有 packages/src/vendor/LICENSE。）
+ *
+ * 心跳每次都会路过这里，但磁盘读不能每次都来 —— 按 mtime 缓存：文件没动过就抄上次的。
+ * 读不到（没装 / 布局变了）返回 null，界面那格就不画，别硬编一个假版本。
+ */
+const verCache = new Map();
+function managedVersion(id) {
+  const e = EXTERNALS[id];
+  if (!e?.manage) return null;
+  const dir = installedDir(id);
+  /* 发布包里的 `.bandi-release.json`（2026-12-01 补）：词元驿站的 release tag（v1.2.0）
+     和包里 `packages/standalone/package.json` 的 version（还写着 1.0.0）不是一回事 ——
+     只看后者的话，刚更新完也会永远显示「有新版」。装的时候把 tag 记在包里，优先读它。 */
+  const marker = path.join(dir, '.bandi-release.json');
+  const pkg = path.join(dir, ...e.manage.entry.slice(0, -1), 'package.json');
+  try {
+    const st = fs.statSync(fs.existsSync(marker) ? marker : pkg);
+    const hit = verCache.get(id);
+    if (hit && hit.mtime === st.mtimeMs) return hit.v;
+    let v = null;
+    try {
+      v = String(JSON.parse(fs.readFileSync(marker, 'utf8')).tag ?? '').trim() || null;
+    } catch { /* 没有标记文件就走包里那份 */ }
+    if (!v) v = JSON.parse(fs.readFileSync(pkg, 'utf8')).version ?? null;
+    verCache.set(id, { mtime: st.mtimeMs, v });
+    return v;
+  } catch {
+    verCache.delete(id);
+    return null;
+  }
+}
+
+/**
+ * 最新版本（2026-12-01 用户："词元驿站更新到了 v1.2.0，这里能点击按钮更新吗"）。
+ *
+ * 只做**提示**：卡片上要不要出「更新」按钮，看这里查回来的版本比装的那份新。
+ * 查不到（GitHub 不通 / 限流 / 没发 Release）就是空 —— 不挡安装、不挡运行。
+ *
+ * 频率：结果缓存 10 分钟（`LATEST_TTL`），**不是定时轮询** —— 只有打开插件页、
+ * 前端来问 `<GET /api/local/externals/updates>` 时才查一次。GitHub 匿名接口
+ * 60 次/小时/IP，这个频率留足了余量。
+ */
+const LATEST_TTL = 10 * 60 * 1000;
+const LATEST_FAIL_TTL = 60 * 1000;   // 没查到时短一点，切了镜像开关不用干等 10 分钟
+const latestCache = new Map();   // id → { at, v }（v=null 表示查过但没查到）
+const latestInflight = new Map();
+
+function githubRepo(home) {
+  const m = /github\.com\/([^/]+)\/([^/?#]+)/i.exec(String(home ?? ''));
+  return m ? `${m[1]}/${m[2].replace(/\.git$/i, '')}` : null;
+}
+
+/** 镜像前缀 + 原 URL（跟下载同一个拼法：`https://gh-proxy.com/https://github.com/…`） */
+function joinMirror(prefix, url) {
+  return `${String(prefix).replace(/\/+$/, '')}/${url}`;
+}
+
+function mirrorPrefixes(e) {
+  return (e.install?.dist?.mirrors ?? []).map((m) => String(m ?? '').trim()).filter(Boolean);
+}
+
+/** 问 GitHub API 要 tag。镜像也能转发这条（前端只是换个前缀）。 */
+async function tagFromApi(url) {
+  try {
+    const res = await fetch(url, {
+      headers: { accept: 'application/vnd.github+json', 'user-agent': 'bandi' },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return null;
+    const j = await res.json();
+    return String(j?.tag_name ?? '').trim().replace(/^v/i, '') || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 兜底：`/releases/latest` 会 302 到 `/releases/tag/<tag>`（或下载地址里的 tag）。
+ * API 被挡时多数镜像仍然转发这条跳转 —— 不用把整包下下来就知道最新版。
+ */
+async function tagFromRedirect(url) {
+  try {
+    const res = await fetch(url, {
+      redirect: 'manual',
+      headers: { 'user-agent': 'bandi' },
+      signal: AbortSignal.timeout(3000),
+    });
+    const loc = res.headers.get('location') ?? '';
+    const m = /\/releases\/(?:tag|download)\/([^/?#]+)/i.exec(loc)
+      || /\/releases\/tag\/([^/?#]+)/i.exec(res.url ?? '');
+    return m ? decodeURIComponent(m[1]).replace(/^v/i, '') || null : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 查最新版本：**跟随「国内镜像」开关**（2026-12-01 用户："也改成可走镜像"）。
+ *
+ * order 由调用方给的 preferMirror 决定：
+ *   开 → 镜像在前（API 与跳转两条都先试镜像），直连兜底；
+ *   关 → 直连在前，镜像兜底（不再"镜像完全用不上"）。
+ */
+async function fetchLatestVersion(e, preferMirror) {
+  const repo = githubRepo(e.home);
+  if (!repo) return null;
+  const api = `https://api.github.com/repos/${repo}/releases/latest`;
+  const page = `https://github.com/${repo}/releases/latest`;
+  const mirrors = mirrorPrefixes(e);
+  const order = (direct) => (preferMirror
+    ? [...mirrors.map((m) => joinMirror(m, direct)), direct]
+    : [direct, ...mirrors.map((m) => joinMirror(m, direct))]);
+
+  for (const u of order(api)) {
+    const v = await tagFromApi(u);
+    if (v) return v;
+  }
+  for (const u of order(page)) {
+    const v = await tagFromRedirect(u);
+    if (v) return v;
+  }
+  return null;
+}
+
+/**
+ * 每个可托管外部件的最新版本（`{ id: '1.2.0' }`；查不到的 id 不出现在结果里）。
+ *
+ * 并发请求去重（同一个 id、同一种镜像偏好同时来两次只发一次），避免进页面时重复打 GitHub。
+ *
+ * `force`（2026-12-01 用户："做一个检查更新按钮，用来手动检查更新"）：绕过缓存**现在查**。
+ * 自动加载（进页面那次）仍走缓存；手动检查是用户点名要"最新"，10 分钟内的旧结果对他没用。
+ */
+export async function latestVersions({ preferMirror = false, force = false } = {}) {
+  const out = {};
+  const jobs = Object.values(EXTERNALS)
+    .filter((e) => e.manage && e.home)
+    .map(async (e) => {
+      const hit = force ? null : latestCache.get(e.id);
+      if (hit) {
+        const ttl = hit.v ? LATEST_TTL : LATEST_FAIL_TTL;
+        if (Date.now() - hit.at < ttl) {
+          if (hit.v) out[e.id] = hit.v;
+          return;
+        }
+      }
+      const key = `${e.id}:${preferMirror ? 'm' : 'd'}`;
+      let job = latestInflight.get(key);
+      if (!job) {
+        job = fetchLatestVersion(e, preferMirror)
+          .then((v) => {
+            latestCache.set(e.id, { at: Date.now(), v });
+            return v;
+          })
+          .finally(() => latestInflight.delete(key));
+        latestInflight.set(key, job);
+      }
+      const v = await job;
+      if (v) out[e.id] = v;
+    });
+  await Promise.all(jobs);
+  return out;
+}
+
+/**
  * 这台机器上的外部件现状。**节点每次心跳都会报一份**（跟 runtimes 同一套机制），
  * 控制面自己那台也用它 —— 于是"网关没起"这种事在界面上是看得见的，
  * 而不是等 agent 报 502 才知道。
  */
-export async function declared() {
+export async function declared(managedStates = null) {
   const out = [];
   const lan = lanAddrs();
+  /*
+   * 可托管外部件：网关状态**复用 states() 那次探测**（调用方把 managed 传进来）。
+   * 同一个响应里两处各探一次的话，启动/关闭窗口期内会出现"卡片运行中、详情网关没起"——
+   * 2026-11-30 用户截图实测到了。没传（心跳/节点）就还是自己探。
+   */
+  const runningById = new Map(
+    (Array.isArray(managedStates) ? managedStates : []).map((m) => [m.id, m.running]),
+  );
   /*
    * 面板分**两种形态**（2026-11-04 用户纠正）：Windows 上 magpie 是桌面软件，
    * 面板 = 它自己的窗口（不是网页）—— 探 3430 没有意义，网页链接也不该给；
@@ -285,7 +439,9 @@ export async function declared() {
   for (const e of Object.values(EXTERNALS)) {
     const where = whereIs(e.id);
     // 网关在不在：装了但网关没起，是最坑的状态（agent 指向它 → 全线 502）
-    const gateway = e.gatewayPort ? await portOpen(e.gatewayPort) : null;
+    const gateway = runningById.has(e.id)
+      ? runningById.get(e.id)
+      : e.gatewayPort ? await portOpen(e.gatewayPort) : null;
     const panel = !win && e.panelPort ? await portOpen(e.panelPort) : null;
     /*
      * 「装没装」用**功能性判据**：命令在 **或** 网关/面板在应答。
@@ -293,13 +449,25 @@ export async function declared() {
      * 而"端口在应答"这件事骗不了人：能应答就说明它确实装着并在跑。
      */
     const installed = !!where || gateway === true || panel === true;
+    /*
+     * 可托管的那种**没有 exe**（词元驿站跑的是目录里的 `packages/standalone/cli.mjs`），
+     * 上面三条判据全落空 → 不跑的时候会被当成"没装"，界面上给一颗装不了的安装钮。
+     * 所以补一条：**装的那份（`installedDir`）里有它的入口**就算装过。
+     */
+    const manageDir = e.manage ? (resolveManageDir(e.id) ?? '') : '';
     out.push({
       id: e.id,
       label: e.label,
-      installed,
-      where: where ?? '',
+      /** 品牌图标 URL（2026-11-30）；没有这个字段时界面回退到通用图标 */
+      icon: e.icon ?? null,
+      installed: installed || !!manageDir,
+      where: where ?? manageDir,
+      /** 版本号（2026-11-30 用户："在这里显示词元驿站的版本"）：读装的那份的 package.json。只有可托管的读得到 */
+      version: e.manage && manageDir ? managedVersion(e.id) : null,
       gateway,
       gatewayPort: e.gatewayPort ?? null,
+      /** 能不能被班底按开关起停（现在只有词元驿站）。界面的开关只画在这个为真的卡上 */
+      manageable: !!e.manage,
       panelKind: win ? 'app' : 'web',
       panel,
       panelPort: win ? null : (e.panelPort ?? null),
@@ -405,14 +573,34 @@ export function publicExternals(platform = process.platform) {
     return {
       id: e.id,
       label: e.label,
+      /** 品牌图标 URL（2026-11-30）；没有这个字段时界面回退到通用图标 */
+      icon: e.icon ?? null,
       note: e.note,
       home: e.home,
       gatewayPort: e.gatewayPort ?? null,
       // 面板形态跟着**那台机器**走（同 platform 的口径）：Windows = 桌面窗口，POSIX = 网页
       panelKind: win ? 'app' : 'web',
       panelPort: win ? null : (e.panelPort ?? null),
-      installCmd: spec?.cmd ?? null,
+      installCmd: e.install?.dist
+        ? `下载绿色包并解压到数据目录（${e.install.dist.url}）`
+        : (spec?.cmd ?? null),
+      /**
+       * 装法是哪种 —— 界面拿它决定**说什么话**（2026-11-29）：
+       *   `dist`    = 班底自己下载解压，没有窗口（词元驿站）→ 别跟用户说"按它的界面点完"；
+       *   `program` = 跑它自己的安装程序（magpie）→ 安装界面是它的，用户自己点。
+       * `null` = 这台机器上装不了。
+       */
+      installKind: e.install?.dist ? 'dist' : spec ? 'program' : null,
       serveCmd: e.serve?.[win ? 'win32' : 'posix']?.cmd ?? null,
+      /** 可托管？给前端画那颗「启用」开关用；`entry` 只是给人看的一句话，别拿去拼路径 */
+      manage: e.manage
+        ? {
+          gatewayPort: e.gatewayPort ?? null,
+          minNode: e.manage.minNode ?? null,
+          entry: e.manage.entry.join('/'),
+
+        }
+        : null,
       // 一键装不了时的兜底：官方固定下载口（浏览器点开就能拿到安装包）
       downloadUrl: e.download?.[plat.toLowerCase()] ?? null,
       /**
@@ -456,6 +644,17 @@ export function mirrorOk(prefix) {
 export function commandFor(step, id, platform = process.platform, opts = {}) {
   const e = EXTERNALS[id];
   if (!e) return null;
+  /*
+   * 绿色包（`dist`）：**没有可以跑的外部命令** —— 装的动作是班底自己下载解压
+   * （见 externals-install.mjs）。所以这里给的是"要什么"，不是"跑什么"。
+   * 跨平台同一份纯 JS 包，因此不走下面 win32/posix 那条分支。
+   */
+  if (e[step]?.dist) {
+    const m = String(opts.mirror ?? '').trim();
+    const base = e[step].dist;
+    const dist = m && mirrorOk(m) ? { ...base, mirrors: [m, ...(base.mirrors ?? [])] } : base;
+    return { dist, cmd: `下载绿色包并解压（${dist.url}）` };
+  }
   const win = /win/i.test(String(platform));
   const raw = e[step]?.[win ? 'win32' : 'posix'];
   const spec = typeof raw === 'function' ? raw(platform) : raw;

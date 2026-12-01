@@ -11,7 +11,7 @@ import { openWorkflows, wbCard } from './workflows.mjs';
 import { openProjectsPage, openTaskBoard, workbenchAutoSection, workbenchProjectSection } from './projects.mjs';
 import { openFlowRun, setListTitle } from './flowpages.mjs';
 import { openCodeRepoPage, openSchedules } from './skills.mjs';
-import { setBusy, setComposer } from './chat.mjs';
+import { chatEmptyHTML, setBusy, setChatHeadEmpty, setComposer } from './chat.mjs';
 import { gidOf, paintDrawer, paintGroupDetail } from './groups.mjs';
 import { $, S } from './core.mjs';
 import { registerUp } from './navstack.mjs';
@@ -291,8 +291,8 @@ export async function fireExpert(key, { stayContacts = false, name = null } = {}
     // 从详情页解聘的：别留一个指向已解聘员工的面板（同 dDelete 的收尾）
     S.persona = null;
     S.conversation = null;
-    $('chat').innerHTML = '<div class="empty">还没有对话</div>';
-    $('chatHead').innerHTML = '<span class="dim" style="padding:6px 0">左边选一个人，开始说话</span>';
+    $('chat').innerHTML = chatEmptyHTML();
+    setChatHeadEmpty();
     setComposer(false);
   }
 }

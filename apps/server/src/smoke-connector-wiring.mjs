@@ -96,6 +96,27 @@ const wc = connectors.resolve('codex');
 check('codex 仍走 -c 参数', wc.args.length > 0 && wc.args[0] === '-c', JSON.stringify(wc.args.slice(0, 3)));
 check('codex 的提示词口径是 tool_search', connectors.promptLines('codex').some((l) => /tool_search/.test(l)), '');
 
+console.log('\n⑤-c 本机前置检查（2026-12-01）：没装就不接线、不注入提示词');
+connectors.saveEntry('nothere', {
+  transport: 'stdio',
+  command: process.execPath,
+  args: ['-e', '0'],
+  check: { command: process.execPath, args: ['-e', 'process.exit(1)'], timeoutMs: 5000 },
+});
+const avBad = connectors.available(connectors.get('nothere'));
+check('前置检查判「没有」', avBad.ok === false, JSON.stringify(avBad));
+check('没装的不进 active', !connectors.resolve('claude').active.includes('nothere'), JSON.stringify(connectors.resolve('claude').active));
+check('没装的也不进提示词', !connectors.promptLines('claude').some((l) => l.includes('nothere')), JSON.stringify(connectors.promptLines('claude')));
+check('notes 照实说这次没接线', connectors.resolve('claude').notes.some((n) => n.includes('nothere')), JSON.stringify(connectors.resolve('claude').notes));
+
+connectors.saveEntry('hasit', {
+  transport: 'stdio',
+  command: process.execPath,
+  args: ['-e', '0'],
+  check: { command: process.execPath, args: ['-e', 'process.exit(0)'], timeoutMs: 5000 },
+});
+check('前置检查通过 → 照旧接线', connectors.resolve('claude').active.includes('hasit'), JSON.stringify(connectors.resolve('claude').active));
+
 console.log('\n⑥ runtimes：claude 的 blocked 带 default/plan，存量旧默认 [] 跟随新口径');
 // claude 默认（没存 blocked）→ 族默认
 // 存了旧默认 []（建运行时那一刻存进去、从没改过）→ 跟随新口径

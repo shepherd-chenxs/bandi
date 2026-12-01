@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { dataDir, repoRoot } from './config.mjs';
 
 /**
@@ -83,6 +83,26 @@ const SECRET_KEY = /(TOKEN|SECRET|KEY|PASSWORD|PASSWD|CREDENTIAL)/i;
 
 /* -------------------------------------------------------------- 规范化 */
 
+/**
+ * 本机前置检查（2026-12-01）：可选的一条命令行，**退出码 0 才算这台机器上有它**。
+ *
+ * 为什么要有：宝螺这种"独立安装的软件"，账本开着不代表本机装了。以前接线和提示词
+ * 只看开关，没装也照样告诉模型"你有宝螺"，模型搜不到工具就下结论"没有这个能力"。
+ * 有了 check，发活前先问一句，没有就这一轮不接线、也不注入提示词。
+ *
+ * 形状：`{ command, args?, timeoutMs? }`。不写就是"永远可用"，老连接器行为不变。
+ */
+function normalizeCheck(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const command = String(raw.command ?? '').trim();
+  if (!command) return null;
+  return {
+    command,
+    args: Array.isArray(raw.args) ? raw.args.map(String) : [],
+    timeoutMs: Number(raw.timeoutMs) > 0 ? Number(raw.timeoutMs) : 5000,
+  };
+}
+
 function normalize(id, raw = {}) {
   const transport = raw.transport === 'streamable-http' ? 'streamable-http' : 'stdio';
   const source = raw.source && typeof raw.source === 'object' ? raw.source : {};
@@ -102,6 +122,8 @@ function normalize(id, raw = {}) {
     bearerTokenEnv: raw.bearerTokenEnv ? String(raw.bearerTokenEnv) : '',
     runtimes: Array.isArray(raw.runtimes) ? raw.runtimes.map(String).filter(Boolean) : [],
     failOnStartup: raw.failOnStartup === true,
+    /* 本机前置（2026-12-01，可选）：发活前跑一次，没通过就这一轮不接线。见 normalizeCheck */
+    check: normalizeCheck(raw.check),
     note: String(raw.note ?? ''),
     /* 实探到的工具名（2026-11-22）：卡片第三行要说明"接过来什么能力"，靠它。
        只由 probe 写回（setTools），用户配置里写不进来 —— 它是事实，不是声明。 */
@@ -154,6 +176,45 @@ export function get(id) {
   return list().find((e) => e.id === id) ?? null;
 }
 
+/* 前置检查的短缓存：界面每次拉列表、每轮发活都会问一遍，60 秒内同一条不重复起进程。
+   只按 check 的配置做指纹 —— 换了检查命令立刻失效，不会拿旧结论骗人。 */
+const AVAIL_TTL = 60_000;
+const availCache = new Map(); // id -> { at, fp, result }
+
+/**
+ * 这台机器上有没有它（2026-12-01）。
+ *
+ * 没有声明 `check` 的连接器永远算可用 —— 老账本一条都不用改。
+ * 有声明就跑那条命令，**退出码 0 才算有**；失败把 stderr 的最后一句话留给界面。
+ */
+export function available(entry) {
+  const c = entry?.check;
+  if (!c) return { ok: true };
+  const fp = JSON.stringify(c);
+  const hit = availCache.get(entry.id);
+  if (hit && hit.fp === fp && Date.now() - hit.at < AVAIL_TTL) return hit.result;
+
+  let result;
+  try {
+    const l = launcher(c);
+    execFileSync(l.command, l.args, {
+      timeout: c.timeoutMs,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: process.env,
+      encoding: 'utf8',
+    });
+    result = { ok: true };
+  } catch (err) {
+    /* 只用检查命令自己说的话（stderr）；它没说就回一句中文。
+       err.message 是英文的 "Command failed: ..."，给用户看没意义。 */
+    const said = String(err?.stderr ?? '').trim();
+    result = { ok: false, reason: said.split('\n').filter(Boolean).pop() || '前置检查没通过' };
+  }
+  availCache.set(entry.id, { at: Date.now(), fp, result });
+  return result;
+}
+
 /** 新增或改一条。返回 { connector } 或 { error, warnings } */
 export function saveEntry(id, patch = {}) {
   if (!isValidId(id)) return { error: '名字只能用字母、数字、下划线、连字符，1–32 位' };
@@ -190,6 +251,7 @@ export function setTools(id, tools) {
   return { ok: true, tools: saved[id].tools };
 }
 
+
 export function removeEntry(id) {
   const saved = readSaved();
   if (!(id in saved)) return { removed: false };
@@ -203,28 +265,34 @@ export function removeEntry(id) {
 
 /** 给界面看的形状：只给 env/headers 的**键**和它是字面量还是引用，不回吐值 */
 export function publicList() {
-  return list().map((e) => ({
-    id: e.id,
-    kind: e.kind,
-    label: e.label,
-    enabled: e.enabled,
-    source: e.source,
-    transport: e.transport,
-    command: e.command,
-    args: e.args,
-    cwd: e.cwd,
-    url: e.url,
-    // 一句话说明（2026-11-22：卡上要显示简述，之前没给，卡片只能退回完整命令路径）
-    note: e.note,
-    env: Object.entries(e.env).map(([k, v]) => ({ key: k, kind: isRef(v) ? 'ref' : 'literal' })),
-    headers: Object.entries(e.headers).map(([k, v]) => ({ key: k, kind: isRef(v) ? 'ref' : 'literal' })),
-    bearerTokenEnv: e.bearerTokenEnv,
-    runtimes: e.runtimes,
-    failOnStartup: e.failOnStartup,
-    tools: e.tools,
-    builtin: !!e.builtin,
-    warnings: warnings(e),
-  }));
+  return list().map((e) => {
+    const av = available(e);
+    return {
+      id: e.id,
+      kind: e.kind,
+      label: e.label,
+      enabled: e.enabled,
+      source: e.source,
+      transport: e.transport,
+      command: e.command,
+      args: e.args,
+      cwd: e.cwd,
+      url: e.url,
+      // 一句话说明（2026-11-22：卡上要显示简述，之前没给，卡片只能退回完整命令路径）
+      note: e.note,
+      env: Object.entries(e.env).map(([k, v]) => ({ key: k, kind: isRef(v) ? 'ref' : 'literal' })),
+      headers: Object.entries(e.headers).map(([k, v]) => ({ key: k, kind: isRef(v) ? 'ref' : 'literal' })),
+      bearerTokenEnv: e.bearerTokenEnv,
+      runtimes: e.runtimes,
+      failOnStartup: e.failOnStartup,
+      tools: e.tools,
+      /* 本机到底有没有它（2026-12-01）：没装时界面要照实说，别让用户对着空卡猜 */
+      available: av.ok,
+      checkError: av.ok ? '' : (av.reason ?? ''),
+      builtin: !!e.builtin,
+      warnings: warnings(e),
+    };
+  });
 }
 
 /* -------------------------------------------------------- 怎么起这个进程 */
@@ -432,6 +500,9 @@ export function probe(id, { timeoutMs = 20000 } = {}) {
   if (e.transport !== 'stdio') {
     return Promise.resolve({ ok: false, error: '只探得了 stdio 类型；http 类型的探测还没做' });
   }
+  /* 本机前置没通过（2026-12-01）：不用起进程，直接把原因给界面 —— 比干等 20 秒强 */
+  const av = available(e);
+  if (!av.ok) return Promise.resolve({ ok: false, error: av.reason || '本机没找到它' });
   // 探针结果短缓存（2026-11-22）：连接器卡片要显示版本号后会反复探 —— 60s 内同一条
   // 直接回缓存，不重复拉起进程。只缓存成功；失败下次照常真探。
   const hit = probeCache.get(id);
@@ -480,6 +551,13 @@ export function probe(id, { timeoutMs = 20000 } = {}) {
     const timer = setTimeout(() => done({ ok: false, error: `${timeoutMs / 1000}s 没握上手`, stderr: err.trim() }), timeoutMs);
 
     child.on('error', (e2) => done({ ok: false, error: `起不来：${e2.message}` }));
+    /* 启动器早退（2026-12-01）：比如宝螺没装，启动器写完一句人话就 exit 1。
+       不接这个事件的话要白等满 20 秒才报"没握上手"，原因还被埋在 stderr 里。 */
+    child.on('exit', (code, signal) => {
+      if (settled) return;
+      const tail = err.trim().split('\n').filter(Boolean).pop();
+      done({ ok: false, error: tail || `进程退出了（${code ?? signal ?? '?'}）`, stderr: err.trim() });
+    });
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (c) => (err += c));
     child.stdout.setEncoding('utf8');
@@ -524,11 +602,6 @@ export function probe(id, { timeoutMs = 20000 } = {}) {
 
 /* ---------------------------------------------------------------- 对外接口 */
 
-/** 这次能给某个协议族用的连接器（只看开关和 runtimes 过滤，不生成参数） */
-export function activeFor(family) {
-  return list().filter((e) => e.enabled && (!e.runtimes.length || e.runtimes.includes(family)));
-}
-
 /**
  * 首轮注入给模型的那几行。
  *
@@ -542,11 +615,13 @@ export function activeFor(family) {
  * 去 mcp__* 里找、ToolSearch 里搜，搜不到就下结论"没有远程通道" —— 提示词在骗它。
  */
 export function promptLines(family) {
-  // 闸门看 resolve（参数真生成了才算接线成功），文案取 activeFor（完整条目对象；
-  // resolve 的 active 是 **id 串**，给运行记录/界面用的，形状不同别拿错）
+  // 闸门看 resolve（参数真生成了才算接线成功）；名单也用 resolve 的 active ——
+  // 2026-12-01 起 resolve 会把"本机没装"的条目剔掉，这里再读 activeFor 就又会把
+  // 没接线的连接器说成"你有"，前功尽弃。
   const wiring = resolve(family);
   if (!wiring.args.length) return [];
-  const active = activeFor(family);
+  const all = list();
+  const active = wiring.active.map((id) => all.find((e) => e.id === id)).filter(Boolean);
   if (!active.length) return [];
   const example = active[0].id;
   const how =
@@ -565,7 +640,20 @@ export function promptLines(family) {
  */
 export function resolve(family) {
   const out = { args: [], files: [], active: [], notes: [] };
-  const entries = list().filter((e) => e.enabled && (!e.runtimes.length || e.runtimes.includes(family)));
+  const enabled = list().filter((e) => e.enabled && (!e.runtimes.length || e.runtimes.includes(family)));
+  if (!enabled.length) return out;
+
+  /* 本机前置（2026-12-01）：没装就不生成参数、也不进 active —— 提示词跟着缩回去。
+     账本和开关原样保留，装好之后下一轮自动恢复接线。 */
+  const entries = [];
+  for (const e of enabled) {
+    const av = available(e);
+    if (!av.ok) {
+      out.notes.push(`${e.id}：本机没找到它（${av.reason || '前置检查没通过'}），这次没接线`);
+      continue;
+    }
+    entries.push(e);
+  }
   if (!entries.length) return out;
 
   out.active = entries.map((e) => e.id);

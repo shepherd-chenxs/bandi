@@ -15,6 +15,9 @@ import { sendJson, fail, readBody } from '../http.mjs';
 import * as store from '../store.mjs';
 import * as runtimes from '../runtimes.mjs';
 import * as externals from '../externals.mjs';
+import * as externalsRun from '../externals-run.mjs';
+import { bookMirrorFirst } from '../externals-book.mjs';
+import { installDist } from '../externals-install.mjs';
 
 /**
  * **本机就地执行**一件外部件任务（2026-11-04）：插件页「软件」商店条目 —— 用户点一下就装。
@@ -42,6 +45,50 @@ async function runLocalExternal(taskId) {
   if (!spec) {
     store.appendNodeTaskOutput(task.id, '这台机器上的班底不认识这个外部件，或者这一步在这里没法一键做\n');
     return store.finishNodeTask(task.id, 'failed');
+  }
+
+  /*
+   * 绿色包（`dist`）：装的动作是**班底自己**下载 zip 再解压，不跑任何外部命令
+   * （见 externals-install.mjs 的文件头 —— 它没有"安装程序"这回事）。
+   * 任务输出照旧 append，前端那条进度条和"装到哪一步"一个字都不用改。
+   */
+  if (spec.dist) {
+    const log = (s) => store.appendNodeTaskOutput(task.id, s);
+    const label = externals.EXTERNALS[task.family]?.label ?? task.family;
+    /* 更新（2026-12-01）：装的动作是**整目录替换**，Windows 上正在跑的那份会把文件占住。
+       所以先停（只停班底自己起的），装完再把原来在跑的那份拉回来 ——
+       用户点一下「更新」，不用自己去停一次、再开一次。 */
+    const before = (await externalsRun.states()).find((s) => s.id === task.family);
+    const wasRunning = !!before?.running;
+    if (wasRunning) {
+      log(`先停掉正在运行的${label}…\n`);
+      const stopped = await externalsRun.stop(task.family);
+      if (stopped?.error) {
+        log(`${stopped.error}\n`);
+        return store.finishNodeTask(task.id, 'failed');
+      }
+      log('已停。\n');
+    }
+    try {
+      /* 国内镜像开关（2026-12-01）：装/更新都按用户当刻的选择排下载顺序 */
+      const r = await installDist(task.family, spec.dist, { log, preferMirror: bookMirrorFirst() });
+      log(`\n装好了：${r.dir}\n（${r.files} 个文件，来自 ${r.url}）\n`);
+      if (wasRunning) {
+        log(`重新拉起${label}…\n`);
+        const started = await externalsRun.start(task.family);
+        log(started.running
+          ? `已经在跑${started.pid ? `（pid ${started.pid}）` : ''}\n`
+          : `没拉起来：${started.error ?? '原因不明'}（到插件页打开开关再试一次）\n`);
+      } else {
+        log('还没启用 —— 要它现在就跑起来，把卡片上那颗开关打开（启用）。\n');
+      }
+      console.log(`[本机] 外部件 ${task.family} 装好了：${r.dir}`);
+      return store.finishNodeTask(task.id, 'done');
+    } catch (err) {
+      log(`\n装失败：${err?.message ?? err}\n`);
+      console.log(`[本机] 外部件 ${task.family} 安装失败：${err?.message ?? err}`);
+      return store.finishNodeTask(task.id, 'failed');
+    }
   }
   const isWin = process.platform === 'win32';
   const file = spec.raw ? spec.bin : isWin ? process.env.ComSpec || 'cmd.exe' : spec.bin;

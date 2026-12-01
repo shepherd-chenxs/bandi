@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="词元驿站">
+  <rect width="128" height="128" rx="28" fill="#FBF8F1"/>
+  <path d="M32 104V70a32 32 0 0 1 64 0v34" fill="none" stroke="#29251F" stroke-width="12" stroke-linecap="round"/>
+  <rect x="52" y="73" width="24" height="24" rx="7" fill="#B45309"/>
+</svg>

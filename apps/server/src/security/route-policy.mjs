@@ -69,6 +69,17 @@ export const ROUTES = [
   { id: 'local.status', m: ['GET'], path: p('/api/local/status'), auth: 'local' },
   // 外部件现状（2026-11-04）：插件页「软件」商店条目 —— 只读
   { id: 'local.externals', m: ['GET'], path: p('/api/local/externals'), auth: 'local' },
+  // 最新版本（2026-12-01）：卡片上的「更新」按钮要不要出现 —— 只读，不碰本机文件
+  { id: 'local.externals.updates', m: ['GET'], path: p('/api/local/externals/updates'), auth: 'local' },
+  // 国内镜像开关（2026-12-01）：装/更新时优先镜像 —— 只写一条下载偏好
+  { id: 'local.externals.mirror', m: ['PUT'], path: p('/api/local/externals/mirror'), auth: 'local' },
+  // 可托管外部件的开关与起停（2026-11-29，词元驿站第一例）——
+  // id 走 body 不走路径：local-policy 的 rowFor 是精确路径匹配，带参路径登记不进去
+  { id: 'local.externals.enabled', m: ['PUT'], path: p('/api/local/externals/enabled'), auth: 'local' },
+  { id: 'local.externals.start', m: ['POST'], path: p('/api/local/externals/start'), auth: 'local' },
+  { id: 'local.externals.stop', m: ['POST'], path: p('/api/local/externals/stop'), auth: 'local' },
+  // 导入本地包（2026-11-29）：body 是 zip 原始字节，id 走 query —— 所以登记路径不带参数
+  { id: 'local.externals.import', m: ['POST'], path: p('/api/local/externals/import'), auth: 'local' },
   { id: 'local.backups', m: ['GET'], path: p('/api/local/backups'), auth: 'local' },
   { id: 'local.export', m: ['POST'], path: p('/api/local/export'), auth: 'local' },
   { id: 'local.import', m: ['POST'], path: p('/api/local/import'), auth: 'local' },
@@ -245,6 +256,14 @@ export const ROUTES = [
   { id: 'plugins.list', m: ['GET'], path: p('/api/plugins'), auth: 'session' },
   { id: 'plugin.action', m: ['POST'], path: p('/api/plugins', id1, '(?:install|enable|disable)'), auth: 'session', note: '插件装卸 = 在总机上落代码' },
   { id: 'plugin.delete', m: ['DELETE'], path: p('/api/plugins', id1), auth: 'session' },
+  /*
+   * 班底自身的检查更新 / 一键升级（2026-12-01）：标题栏那颗「有新版本」按钮的
+   * 三条接口。读的两条只回版本号与下载进度；apply 是**在本机落安装包并跑安装器**，
+   * 跟本机软件商店安装任务同一档（session = 登录用户全权）。
+   */
+  { id: 'update.check', m: ['GET'], path: p('/api/update/check'), auth: 'session', note: '查 GitHub Releases 最新版；只读，不碰本机文件' },
+  { id: 'update.status', m: ['GET'], path: p('/api/update/status'), auth: 'session', note: '升级进度（下载 %/校验/安装）' },
+  { id: 'update.apply', m: ['POST'], path: p('/api/update/apply'), auth: 'session', note: '下载并静默安装新版（安装器会关闭并重启班底）' },
   /*
    * 本机软件商店安装任务（原 nodes.dispatch / nodes.task.one 改名保留，2026-11-09）：
    * 多机节点子系统删除后，nodeId 恒为 'local'，路径从 /api/nodes/local/tasks 改为

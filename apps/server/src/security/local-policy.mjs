@@ -27,6 +27,28 @@ export const LOCAL_POLICY = [
   { method: 'GET', path: '/api/local/status', principals: ['user'], secret: 'never' },
   // 外部件现状（2026-11-04）：插件页「软件」商店条目要画"装没装、网关/面板通不通" —— 只读
   { method: 'GET', path: '/api/local/externals', principals: ['user'], secret: 'never' },
+  // 最新版本（2026-12-01）：只用于卡片上的「更新」按钮；只读、不碰本机文件
+  { method: 'GET', path: '/api/local/externals/updates', principals: ['user'], secret: 'never' },
+  // 国内镜像开关（2026-12-01）：只写一条下载偏好
+  { method: 'PUT', path: '/api/local/externals/mirror', principals: ['user'], secret: 'never' },
+  /*
+   * 可托管外部件的开关与起停（2026-11-29，词元驿站第一例）。
+   *
+   * ⚠️ 全 `never`，与下面 export/import 同一条理由（2026-11-29 实测踩到）：
+   * `classifySource` 在监听 0.0.0.0 时把**桌面壳自己的 127.0.0.1 请求也判成 network**，
+   * 于是 `network` 档在这几条上就是「单向门」—— 界面上点开关永远 E4097，功能等于没做。
+   * 不能靠 remoteAddress 判回环：反代（同机 nginx）转来的请求也是 127.0.0.1，
+   * 那正是当初改用"看监听地址"的原因。
+   *
+   * 放开的风险面（能拿到登录会话的人）：动的是"某个外部件随班底起不起来"，
+   * 而同一批人本来就能改配置、删会话、导出快照 —— 不缺这一下。
+   * 反代部署契约仍然 deny `/api/local/*`（IAM §10.1.2），那一道比秘密更硬。
+   */
+  { method: 'PUT', path: '/api/local/externals/enabled', principals: ['user'], secret: 'never' },
+  { method: 'POST', path: '/api/local/externals/start', principals: ['user'], secret: 'never' },
+  { method: 'POST', path: '/api/local/externals/stop', principals: ['user'], secret: 'never' },
+  // 导入本地包（2026-11-29）：body 是 zip 原始字节，id 走 query（见 routes/local.mjs 那条注释）
+  { method: 'POST', path: '/api/local/externals/import', principals: ['user'], secret: 'never' },
   { method: 'GET', path: '/api/local/backups', principals: ['user'], secret: 'never' },
 
   /*

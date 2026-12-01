@@ -5,7 +5,7 @@ import { api, failHtml, initial, post } from './ui.mjs';
 import { setNav } from './state.mjs';
 import { openSettings } from './settings.mjs';
 import { mountRemoteAccessCard } from './securityadmin.mjs';
-import { confirmDo, paintLocalRuntimes, renderBackupSection, taskTail } from './machine.mjs';
+import { askConfirm, confirmDo, paintLocalRuntimes, renderBackupSection, taskTail } from './machine.mjs';
 import { renderList } from './contacts.mjs';
 import { openProjectsPage, openTaskBoard } from './projects.mjs';
 import { openPlugins } from './experts.mjs';
@@ -24,7 +24,7 @@ import { connJsonText, parseConnJson, toolsBrief } from './connjson.mjs';
  * 三个页签（2026-10-25 收成三个：界面插件不再单独一页，用户口径「在插件卡上加个
  * 标签就行」—— 卡上的「界面」标签（plgPanelCardHTML）负责认，列表负责放）：
  * · 公开 —— 能装什么：界面插件市场（catalog/plugins/&lt;id&gt;/）+ 连接器推荐清单（apps/server/catalog/connectors.json，不是市场，是一份"能装什么"的清单）；
- * · 已安装 —— 装了的：界面插件（启用/停用/卸载）+ 连接器账本（data/connectors.json：启停、实探、改、卸载）；
+ * · 已安装 —— 装了的：界面插件（启用/停用/卸载）+ 连接器账本（data/connectors.json：启停、实探、改、移除）；
  * · 个人 —— 本机来源的（source.kind === 'local'）+ 手工粘一条。
  *
  * 装一条 = 把清单条目落成账本里的一行，班底只**接线**：代码在 codex / claude 自己的进程里跑。
@@ -158,10 +158,11 @@ export const CONN_ICONS = {
 };
 
 /*
- * 卡上「安装」钮的图标形（2026-10-25 三轮：文字钮太大，改成图标小方钮）：
- * 下载-入托盘（箭头落下 + 接物的托），描边语言与上面一致。
+ * 卡上「安装」钮的图标形（2026-10-25 三轮：文字钮太大，改成图标小方钮）。
+ * 2026-12-01 用户："改成 + 号" —— 原来那枚"下载-入托盘"容易被读成"下载文件"，
+ * 而这里做的是"把这条连接器加进来"。一个加号最直白，描边语言与上面一致。
  */
-export const ICO_INSTALL = IC('<path d="M12 4.2v9.4"/><path d="M8.4 10.2l3.6 3.6 3.6-3.6"/><path d="M4.8 15.4v2.4c0 1 .8 1.8 1.8 1.8h10.8c1 0 1.8-.8 1.8-1.8v-2.4"/>');
+export const ICO_INSTALL = IC('<path d="M12 5.5v13"/><path d="M5.5 12h13"/>');
 
 /* 卡上「安装」图标钮（两路卡共用）：只换壳不换语义，data-plg-act / data-install 照旧走原 handler */
 const ibtn = (attrs) =>
@@ -214,8 +215,9 @@ export async function renderPlugins() {
     catalog: marketPanels.length + (S.extSoftware?.catalog ?? []).length,
   };
 
+  const mirrorOn = S.extSoftware?.mirrorFirst === true;
   $('settingsView').innerHTML = `
-    ${headRow('<b>插件</b>')}
+    ${headRow('<b>插件</b>', `<label class="plg-mirror" title="安装或更新时优先从国内镜像下载"><span>国内镜像</span><span class="switch sm"><input type="checkbox" id="plgMirror"${mirrorOn ? ' checked' : ''} /><span></span></span></label><button class="btn-sm" id="plgImport">导入本地包</button>`)}
     <div class="detail-body">
       <div class="seg plg-tabs">
         ${PLG_TABS.map(
@@ -227,12 +229,32 @@ export async function renderPlugins() {
       </div>
       <div id="plgBody"></div>
     </div>`;
+  $('plgImport').onclick = importLocalPackage;
+  /* 国内镜像开关（2026-12-01）：写服务端一条偏好，装/更新时按它排下载顺序 */
+  const msw = $('plgMirror');
+  if (msw) {
+    msw.onchange = async () => {
+      const on = msw.checked;
+      try {
+        const r = await putJson('/api/local/externals/mirror', { enabled: on });
+        S.extSoftware = S.extSoftware ?? {};
+        S.extSoftware.mirrorFirst = r?.mirrorFirst === true;
+        toast(on ? '已开启：安装和更新时优先使用国内镜像。' : '已关闭：安装和更新时优先直连 GitHub。');
+      } catch (err) {
+        msw.checked = !on;   // 没存上就拨回去
+        toast(err.message, 'error');
+      }
+    };
+  }
 
   $('plgBody').innerHTML =
     S.pluginTab === 'catalog' ? plgCatalogHTML()
     : plgInstalledHTML();
   wirePlugins();
   wirePanelMarket();
+  /* 最新版本（2026-12-01）：**等卡墙画完再问** —— GitHub 不通时最多慢这个后台请求
+     3 秒，不挡卡片出现；查到新版才补画一次「更新」按钮（见 loadExtUpdates）。 */
+  loadExtUpdates();
   /* 连接器的版本探针（probeConnVersions）跟着连接器搬去 renderConnectors —— 这页已经没有
      MCP 卡，再探一遍只会白白拉起宝螺那种本机进程。 */
 }
@@ -452,12 +474,27 @@ function toastConnInstalled(cid, r) {
  */
 export function plgConnCardHTML(c) {
   const desc = publicCatalog().find((x) => x.id === c.id)?.description || c.note || toolsBrief(c.tools) || (c.transport === 'streamable-http' ? '连到远端服务的连接器' : '装在这台电脑上的连接器');
+  /* 连接状态（2026-12-01 用户："这个是联通的吗？我看不出来啊"）：
+     开关开着不等于连得上，得把结论直接写在卡上，别让人从版本号去猜。
+     探针结果在 S.connProbe（后台 probeConnVersions 写进来）。 */
+  const probe = S.connProbe?.[c.id];
+  const status = !c.enabled
+    ? '<span class="set-tag">已停用</span>'
+    : c.available === false
+      ? '<span class="set-tag" style="color:var(--bad);border-color:var(--bad)">没装</span>'
+      : c.transport !== 'stdio' || c.builtin
+        ? ''
+        : probe?.ok
+          ? '<span class="set-tag" data-connstatus="ok" style="color:var(--ok);border-color:var(--ok)">已连接</span>'
+          : probe
+            ? `<span class="set-tag" data-connstatus="bad" style="color:var(--bad);border-color:var(--bad)" title="${esc(probe.error ?? '')}">未连接</span>`
+            : '<span class="set-tag" data-connstatus="waiting">检测中…</span>';
   const tags = [
     `<span class="set-tag">${c.transport === 'stdio' ? '本机' : '云端'}</span>`,
+    status,
     // 版本号（2026-11-22 用户："显示宝螺的版本号"）：探针握手拿的 serverInfo.version，
     // renderPlugins/switchPlgTab 之后由 probeConnVersions 后台补进 DOM
     ...(S.connVersion?.[c.id] ? [`<span class="set-tag" data-connver="1">v${esc(String(S.connVersion[c.id]))}</span>`] : []),
-    c.enabled ? '' : '<span class="set-tag">已停用</span>',
   ].filter(Boolean).join('');
   const warn = (c.warnings ?? []).map((w) => `<div class="plg-warn">${esc(w)}</div>`).join('');
   return `<div class="plg-card plg-card-click sw-card" data-plgview="conn:${esc(c.id)}" title="点击看详情">
@@ -512,23 +549,95 @@ export function plgCardHTML(c) {
  * 「软件」= 独立软件的**商店条目**（magpie 是第一个）。用户原话：
  * "他不需要装到bandi里。他原来是什么样就什么样，这里只是为了不浪费时间去找安装包。"
  * 所以这里的全部职责：认得它、点一下帮你装它、看得见它跑没跑 —— 装上之后它自己管自己，
- * 没有"停用/卸载"（那是插件和连接器的语义，独立软件去它自己的安装器里卸）。
+ * 没有"停用/移除"（那是插件和连接器的语义，独立软件去它自己的安装器里卸）。
  */
+
+/**
+ * PUT 一条 JSON（2026-11-29）：`ui.mjs` 的 `post` 只会发 POST，而本机外部件的开关
+ * 是 PUT 语义。不去改那个公共封装（动它要过全仓的调用方），这里就地补一个。
+ */
+const putJson = (p, d) =>
+  api(p, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d ?? {}) });
 
 /** 本机外部件现状（probed）；接口没拉到就空 —— 整段不画，别挡插件/连接器 */
 export const extSoftware = () => S.extSoftware?.externals ?? [];
 
+/**
+ * 「可托管」那几条的**开关状态**（2026-11-29）：`/api/local/externals` 的 `managed` 栏。
+ *
+ * 跟 `externals` 分开是服务端定的（一份是端口探测、一份要读账本）。老服务端没有这一栏
+ * → 返回 null → 界面上**一个开关也不画**（不是画个默认关着，那会误导）。
+ */
+export const extManaged = (id) => (S.extSoftware?.managed ?? []).find((x) => x.id === id) ?? null;
+
+/**
+ * 版本比较（2026-12-01）：只比数字段，`1.2.0` > `1.0.0`。a 比 b 新返回 1，相等 0，旧 -1。
+ * 预发布后缀（`1.2.0-beta`）按主段比较即可 —— 这里只用来决定"要不要给更新按钮"。
+ */
+export function cmpVer(a, b) {
+  const seg = (v) => String(v ?? '').split(/[.+-]/).map((x) => Number.parseInt(x, 10) || 0);
+  const pa = seg(a);
+  const pb = seg(b);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d) return d > 0 ? 1 : -1;
+  }
+  return 0;
+}
+
+/**
+ * 查「装的那份」是不是旧了（2026-12-01 用户："更新到 v1.2.0，这里能点按钮更新吗"）。
+ *
+ * 卡墙先画出来，再单独问 `/api/local/externals/updates`：
+ *   · GitHub 不通时最多慢这个后台请求 3 秒，页面早就出来了；
+ *   · 服务端缓存 10 分钟，刷新页面不会反复打 GitHub；
+ *   · **查到新版才重画一次**（让「更新」按钮出现）；没新版不重画，避免闪。
+ */
+async function loadExtUpdates() {
+  if (!extSoftware().some((x) => x.installed)) return;
+  let r;
+  try {
+    r = await api('/api/local/externals/updates');
+  } catch {
+    return;   // 查不到就当没有更新，不影响装/用
+  }
+  S.extLatest = r?.updates ?? {};
+  const newer = Object.entries(S.extLatest).some(([id, v]) => {
+    const p = extSoftware().find((x) => x.id === id);
+    return p?.installed && cmpVer(v, p?.version) > 0;
+  });
+  /* 查回来时用户可能已经切去别的设置页（#plgBody 不在了）—— 那就不重画，别再报错 */
+  if (newer && $('plgBody')) paintPlgBody();
+}
+
 /** 清单条目 + 现状 + 最近任务 合成一张软件卡（「公开」「已安装」两处共用同一个样子） */
 function swCardHTML(e, probedList) {
   const p = (probedList ?? []).find((x) => x.id === e.id);
+  const m = extManaged(e.id);                       // 可托管的那条（词元驿站）：开关状态
+  /* 可托管的那种没有 exe：服务端把"装的那份里有入口"也算进 installed（见 declared 的注释） */
   const installed = !!p?.installed;
   const t = S.extSoftware?.tasks?.[e.id] ?? null;   // 最近一次装/起任务 —— 服务端存的，刷新照样在
-  const busy = !installed && !!t && !t.done;        // 排队/执行中：按钮收起来，别让人重复点
+  /* 安装/更新任务（2026-12-01 加更新后）：以前只在"没装"时算忙，因为装好的卡没有安装入口。
+     现在装好的卡也能点「更新」，同一份任务状态在这里也要认；只看 install 类任务 ——
+     serve/open 在跑时不该把卡片说成"安装中"。 */
+  const busy = !!t && !t.done && t.kind === 'external-install';
+  const latest = S.extLatest?.[e.id] ?? null;
+  const hasUpdate = installed && !!latest && cmpVer(latest, p?.version) > 0;
   const tags = [
     '<span class="set-tag">独立软件</span>',
     installed ? '<span class="set-tag">已安装</span>' : '',
-    installed && p.gateway ? '<span class="set-tag">网关在跑</span>' : '',
-    busy ? `<span class="set-tag">${t.running ? '安装中…' : '排队中…'}</span>` : '',
+    /* 可托管的报**开关与本机进程**（这三态是用户关心的）；其余（magpie）报网关在不在 ——
+       它归它自己管，班底没有开关可给 */
+    m
+      ? m.running
+        ? '<span class="set-tag">运行中</span>'
+        : m.enabled
+          ? '<span class="set-tag">已启用 · 没在跑</span>'
+          : '<span class="set-tag">未启用</span>'
+      : installed && p.gateway
+        ? '<span class="set-tag">网关在跑</span>'
+        : '',
+    busy ? `<span class="set-tag">${t.running ? (installed ? '更新中…' : '安装中…') : '排队中…'}</span>` : '',
     !installed && t?.status === 'failed' ? '<span class="set-tag">上次没装成</span>' : '',
   ]
     .filter(Boolean)
@@ -537,11 +646,23 @@ function swCardHTML(e, probedList) {
   const desc = busy
     ? `<span data-ext-tail="${esc(e.id)}">${esc(t.running ? `安装中… ${taskTail(t)}` : `排队中… ${taskTail(t) || '（等这台机器空出手）'}`)}</span>`
     : esc(e.note);
+  /* 卡右上角：没装给安装钮；装过的可托管那条给「启用」开关（2026-11-29 用户："卡片上加一个开关"，
+     之后又说"这个按钮改成启用禁用……跟 edge 里的拓展插件那样"）。
+     查到有新版时，开关左边再挂一颗「更新」（2026-12-01）—— 只露按钮，不写"有可用版本"，
+     用户要的是简约。更新中的按钮和开关都收起来，别让人重复点。 */
+  const updateBtn = hasUpdate && !busy
+    ? `<button class="btn-sm ext-upd" data-ext-update="${esc(e.id)}">更新</button>`
+    : '';
+  const tail = !installed && !busy
+    ? ibtn(`data-ext-install="${esc(e.id)}"`)
+    : installed && m
+      ? `${updateBtn}<label class="switch sm ext-sw" title="启用"><input type="checkbox" data-ext-sw="${esc(e.id)}"${m.enabled ? ' checked' : ''} /><span></span></label>`
+      : updateBtn;
   return `<div class="plg-card plg-card-click sw-card" data-plgview="ext:${esc(e.id)}" title="点击看详情">
     <div class="sw-head">
-      <div class="plg-ico" style="--ico-c:${CAT_COLORS.软件}">${PLG_ICONS.软件}</div>
-      <div class="plg-title"><b>${esc(e.label)}</b></div>
-      ${installed || busy ? '' : ibtn(`data-ext-install="${esc(e.id)}"`)}
+      <div class="plg-ico${e.icon ? ' plg-ico-img' : ''}"${e.icon ? '' : ` style="--ico-c:${CAT_COLORS.软件}"`}>${e.icon ? `<img src="${esc(e.icon)}" alt="" />` : PLG_ICONS.软件}</div>
+      <div class="plg-title plg-title-col"><b>${esc(e.label)}</b>${p?.version ? `<span class="plg-ver">v${esc(p.version)}</span>` : ''}</div>
+      ${tail}
     </div>
     <div class="plg-tags">${tags}</div>
     <div class="plg-desc plg-desc-clamp">${desc}</div>
@@ -557,7 +678,11 @@ function swCardHTML(e, probedList) {
  */
 async function installSoftware(id, btn) {
   if (btn) btn.disabled = true;
-  toast('在装了 —— 安装窗口弹出来后，按它的界面点完就行。');
+  /* 两种装法说法不一样（`installKind` 由服务端给）：绿色包没有窗口，说"按它的界面点完"会让人干等 */
+  const kind = (S.extSoftware?.catalog ?? []).find((x) => x.id === id)?.installKind;
+  toast(kind === 'dist'
+    ? '在装了 —— 下完会自己解压，屏幕上不会弹东西。'
+    : '在装了 —— 安装窗口弹出来后，按它的界面点完就行。');
   try {
     const r = await post('/api/install/tasks', { kind: 'external-install', family: id });
     if (!r.task?.id) throw new Error('任务没排上');
@@ -570,6 +695,51 @@ async function installSoftware(id, btn) {
 }
 
 /**
+ * 导入本地包（2026-11-29，插件页**页头**那颗按钮）。
+ *
+ * 为什么不先问"导入哪个"：用户手里就一个 zip，让他先点进某张卡、再进详情、再点导入
+ * 是多三步。服务端从包里的入口认是谁的（`detectOwner`），认不出才照实回一句
+ * "这不是班底认识的包"。
+ *
+ * 跟「安装」是同一条装配路径（服务端 `installFromZip`）—— 校验、替换、失败话术
+ * 全部一致，这里只负责"选文件 + 传字节"。选完直接装，不再弹一层确认 ——
+ * 在系统文件选择器里点"打开"本身就已经是确认了。
+ */
+async function importLocalPackage() {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.zip';
+  input.hidden = true;
+  document.body.appendChild(input);
+  // 取消选择时 onchange 不触发 —— 不在 cancel 里收掉，这个隐藏 input 会一次一次攒下去
+  input.oncancel = () => input.remove();
+  input.onchange = async () => {
+    const f = input.files?.[0] ?? null;
+    input.remove();
+    if (!f) return;
+    if (!/\.zip$/i.test(f.name)) {
+      toast('请选打包出来的 .zip —— exe 是它带窗口的桌面版，班底要的是那个无界面服务', 'error');
+      return;
+    }
+    /* 不再弹确认（2026-11-29 用户："不用确认导入了，没啥意义。直接导入"）——
+       在文件选择器里点了确定就是同意，再问一遍纯属挡路。
+       替换/先停掉那些是失败时才需要知道的事，交给报错那条去说。 */
+    try {
+      const r = await api(`/api/local/externals/import?name=${encodeURIComponent(f.name)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: await f.arrayBuffer(),
+      });
+      toast(`「${r.label ?? '外部件'}」装好了。`, 'ok');
+      await renderPlugins(); // 重拉：卡片与"已安装"的计数都要跟着变
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  };
+  input.click();
+}
+
+/**
  * 插件/连接器详情弹窗（2026-10-25）：卡改小后全文都搬到这里。
  * kind: 'panel' 界面插件 / 'conn' 连接器。动作做完关弹窗、重画列表。
  */
@@ -579,6 +749,13 @@ export function openPlgDetail(kind, id) {
      动作条吸底。动作条因此必须在 form 层（正文外），每次打开先清掉上回搬上去的。 */
   const form = dlg.querySelector('form');
   form.querySelector(':scope > .dlg-actions')?.remove();
+  /* 维护按钮组（检查更新 / 更新）是打开时现挂到产品头那一行的，正文每回重写会带走它们；
+     这里再兜一层：万一上次的残留在标题条里（老版本位置），一并清掉，别攒。 */
+  form.querySelector(':scope > .dlg-head .dlg-head-check')?.remove();
+  form.querySelector(':scope > .dlg-head .dlg-head-upd')?.remove();
+  /* 软件详情比另外两种多一行网关胶囊，内容更高（2026-12-01 用户："这个窗口高度增加"）——
+     给弹窗挂个标记，CSS 里只抬这一类的最小高度，不波及插件/连接器详情。 */
+  dlg.classList.toggle('is-ext', kind === 'ext');
 
   if (kind === 'panel') {
     const p = S.plugins.find((x) => x.id === id);
@@ -646,17 +823,39 @@ export function openPlgDetail(kind, id) {
     if (!e) return;
     const p = extSoftware().find((x) => x.id === id);
     $('plgDlgTitle').textContent = '软件详情';
+    const mv = extManaged(id);
     const tags = [
       '<span class="set-tag">独立软件</span>',
       p?.installed ? '<span class="set-tag">已安装</span>' : '<span class="set-tag">未安装</span>',
     ].join('');
     const bits = [];
-    if (p?.where) bits.push(`<div class="plg-meta">装在：${esc(p.where)}</div>`);
-    if (p?.gatewayPort) bits.push(`<div class="plg-meta">网关（127.0.0.1:${p.gatewayPort}）：${p.gateway ? '在应答 ✓' : '没起'}</div>`);
+    /* 2026-11-29 用户去掉两行文案：「装它这件事，实际做的是：<下载命令/URL>」和「装在：<路径>」。
+       前者把 github 直链糊在脸上、后者用户不需要知道路径。服务端 catalog 里 installCmd 字段
+       仍在（安装流程还要用），只是界面不再展示。 */
+    /* 可托管（词元驿站）的那颗「启用」开关**只画在卡片上**（2026-11-29 用户："这两个去掉。
+       开关外面的卡上已经有了"）。详情里原来那份是复制品：同一个开关出现两次，还容易看成
+       两个不同的东西。这里连带那行状态说明一起去掉 —— 卡片标签（运行中 / 已启用 · 没在跑 /
+       未启用）已经把状态说完了。 */
+    /* 网关状态：可托管的那种（宝螺/词元驿站）以 `mv.running` 为准 —— 跟卡片上的
+       「运行中」标签、开关同一份数据；否则会出现"卡片说运行中、详情说没起"的自相矛盾
+       （2026-11-30 用户截图）。非托管的仍看 declared 的 `p.gateway`。 */
+    const gwPort = p?.gatewayPort ?? mv?.gatewayPort ?? null;
+    const gwUp = mv ? mv.running : p?.gateway;
+    /* 网关状态（2026-12-01 UI 美化）：原来是一行灰字"网关（127.0.0.1:18900）：在应答 ✓"，
+       现在做成"指示灯 + 端口 + 运行中"的小胶囊，一眼看出通没通。 */
+    if (gwPort) {
+      bits.push(
+        `<div class="plg-meta sw-gw"><span class="sw-dot${gwUp ? ' on' : ''}"></span>`
+        + `网关 <code>127.0.0.1:${gwPort}</code>`
+        + `<span class="sw-gw-state${gwUp ? '' : ' off'}">${gwUp ? '运行中' : '未运行'}</span></div>`,
+      );
+    }
     /* 面板分两种形态（2026-11-04 用户纠正）：Windows 上 magpie 是桌面软件，面板是它自己的窗口（不是网页）；
-       Linux 上才是网页（端口 3430）。别在 Windows 上报"端口 3430 没起"——那是拿网页的尺子量窗口。 */
-    if (p?.panelKind === 'app') bits.push('<div class="plg-meta">它的面板：桌面软件自己的窗口（不是网页，点下面的按钮拉起来）</div>');
-    else if (p?.panelPort) {
+       Linux 上才是网页（端口 3430）。别在 Windows 上报"端口 3430 没起"——那是拿网页的尺子量窗口。
+       **可托管的那种没有面板**（词元驿站是无界面服务），整段跳过 —— 否则会白说一句"点下面的按钮
+       拉起来"，而下面压根没有那颗按钮（2026-11-29 实测截图里就是这样）。 */
+    if (!mv && p?.panelKind === 'app') bits.push('<div class="plg-meta">它的面板：桌面软件自己的窗口（不是网页，点下面的按钮拉起来）</div>');
+    else if (!mv && p?.panelPort) {
       /* 网页形态（Linux）没起时不要说半句 —— 下面有「把它的面板起起来」那颗按钮，
          别让人点一个打不开的链接（2026-11-04 thinkpad 实测：面板没起、链接照样给，点了是死页）。 */
       bits.push(
@@ -665,9 +864,11 @@ export function openPlgDetail(kind, id) {
         }</div>`,
       );
     }
-    /* 装了但网关没起是最坑的状态 —— 被它接管的 agent 会全线 502，得喊出来 */
+    /* 装了但网关没起是最坑的状态 —— 被它接管的 agent 会全线 502，得喊出来。
+       可托管的那种不喊：开关那行已经说了"已启用，但没在跑：<原因>"，再喊一遍是重复；
+       而且它没有面板，"去它自己的面板看看"是句空话。 */
     const warn =
-      p?.installed && p.gatewayPort && !p.gateway
+      !mv && p?.installed && p.gatewayPort && !p.gateway
         ? '<div class="plg-warn">装了但网关没起 —— 被它接管的 agent 会全线 502。去它自己的面板看看。</div>'
         : '';
     /* 最近一次安装任务（2026-11-04 用户："点击之后显示安装状态"）—— 状态在服务端，
@@ -685,26 +886,171 @@ export function openPlgDetail(kind, id) {
        给链接（没起就给死页，2026-11-04 thinkpad 实测踩到）；没起但表里有常驻命令 → 给它起起来。
        两条命令都在服务端那张表里，这里只发 id 与步骤（external-open / external-serve），边界不变。 */
     const panelUp = p?.panelKind === 'web' && !!p?.panel;
+    /* 可托管的那种（词元驿站）**没有自己的面板** —— 它是无界面服务，界面上就是开关 + 起停。
+       不加这个判断，Windows 上装好后会冒出一颗「打开它的面板」（那一步它根本没有），点了只报错。 */
+    const hasPanel = !mv;
     let acts = '';
     if (!p?.installed && !busy) acts = `<button class="primary" data-dlg-act="ext-install">安装</button>`;
-    else if (p?.installed && p.panelKind === 'app') acts = `<button class="primary" data-dlg-act="ext-panel">打开它的面板</button>`;
-    else if (p?.installed && panelUp) acts = `<button class="primary" data-dlg-act="ext-panel">打开它的面板</button>`;
-    else if (p?.installed && p.panelKind === 'web' && e.serveCmd) acts = `<button class="primary" data-dlg-act="ext-serve">把它的面板起起来</button>`;
-    if (e.home) acts += `<button data-dlg-act="ext-home">打开官网</button>`;
+    else if (hasPanel && p?.installed && p.panelKind === 'app') acts = `<button class="primary" data-dlg-act="ext-panel">打开它的面板</button>`;
+    else if (hasPanel && p?.installed && panelUp) acts = `<button class="primary" data-dlg-act="ext-panel">打开它的面板</button>`;
+    else if (hasPanel && p?.installed && p.panelKind === 'web' && e.serveCmd) acts = `<button class="primary" data-dlg-act="ext-serve">把它的面板起起来</button>`;
+    /* 检查更新（2026-12-01 用户："检查更新按钮放右上角"）：不进底部动作条 —— 那一排是
+       「用这个软件」的动作（面板 / 管理页 / 官网），检查更新是「管这个软件」的维护动作，
+       蹲到头部 ✕ 左边去。装了的才给：没装的直接「安装」拿到的就是最新。
+       请求带 ?force=1 绕过服务端 10 分钟缓存：点这颗就是"现在查"。 */
+    /* 两颗维护按钮（「检查更新」+「更新」）：2026-12-01 用户先要它们"放到标题后面，右对齐"，
+       紧接着又说"放这里，放插件标题后面不是放上面"—— 最终位置是**产品头那一行的最右**
+       （跟产品名 / 版本胶囊同一条基线），不在弹窗标题条（.dlg-head）里。
+       `.plg-d-who` 是 flex:1，工具组作为 .plg-d-head 的最后一个孩子自然被顶到最右。
+       都是「管这个软件」的维护动作，不进底部那排「用这个软件」（面板 / 管理页 / 官网）。
+       「更新」常驻但默认禁用（还没查过 / 已是最新时灰着），查到新版才变绿并带上版本号 ——
+       皮肤跟卡片上那颗「更新」一致（--ok 淡绿底绿字），不跟蓝色主操作抢。
+       装了的才给：没装的直接「安装」拿到的就是最新。
+       ⚠️ 产品头是 body.innerHTML 里才有的，所以这里只留声明 + 挂载函数，
+       真正 append 在下面 body.innerHTML 之后调用（mountHeadTools）。 */
+    const busyUpd = !!(t && !t.done && t.kind === 'external-install');
+    let headTools = null;
+    const mountHeadTools = () => {
+      if (!p?.installed) return;
+      const row = body.querySelector('.plg-d-head');
+      if (!row) return;
+      const wrap = document.createElement('div');
+      wrap.className = 'plg-d-tools';
+      const check = document.createElement('button');
+      check.type = 'button';
+      check.className = 'dlg-head-check';
+      check.title = '现在就去查最新版本（绕过缓存）';
+      check.textContent = '检查更新';
+      const upd = document.createElement('button');
+      upd.type = 'button';
+      upd.className = 'dlg-head-upd';
+      upd.textContent = '更新';
+      upd.disabled = true;
+      upd.title = '先点「检查更新」看看有没有新版本';
+      wrap.append(check, upd);
+      row.appendChild(wrap);
+      headTools = { check, upd };
+      check.addEventListener('click', () => runCheck(check));
+      upd.addEventListener('click', () => doUpdate(upd));
+    };
+
+    /* 更新这件事本身（确认 → 排更新任务 → 关窗重画）：头部那颗按钮独立接线。
+       确认话术与卡片那颗完全一致。 */
+    const doUpdate = async (btn) => {
+      const ok = await askConfirm({
+        title: `更新${e.label}`,
+        body: `更新前将先关闭正在运行的${e.label}，待新版下载并安装完成后自动重新启动，其数据不受影响。是否继续更新？`,
+        ok: '更新',
+        danger: false,
+      });
+      if (!ok) return;
+      btn.disabled = true;
+      try {
+        await post('/api/install/tasks', { kind: 'external-install', family: id });
+        dlg.close();
+        toast(`正在更新${e.label} —— 先停掉，再下载最新版，装好会自动打开。`);
+        await repaintExtensions();
+        renderList();
+      } catch (err) {
+        btn.disabled = false;
+        toast(err.message, 'error');
+      }
+    };
+
+    /* 查到的结果画两处：底栏左下角一行文案（用户："发现新版本文案显示在左下角"）+
+       头部那颗「更新」。latest 为 null = 还没查过 —— 两处都保持安静，不写"已是最新"。 */
+    const paintLatest = (latest) => {
+      const slot = form.querySelector('[data-ext-upd-result]');
+      const hasNew = !!latest && cmpVer(latest, p?.version) > 0;
+      if (slot) {
+        if (!latest) {
+          slot.hidden = true;
+        } else if (hasNew) {
+          slot.hidden = false;
+          slot.className = 'sw-upd sw-upd-new';
+          slot.innerHTML = `<span class="sw-upd-badge">新</span>`
+            /* 「· 当前 v1.2.0」不要再加回来（2026-12-01 用户：\"这个当前v1.2.0去掉\"）——
+               头部产品名右边已经有版本胶囊，底栏重复一遍只是噪声 */
+            + `<span class="sw-upd-txt">发现新版本 <b>v${esc(String(latest))}</b>`
+            + `${busyUpd ? '<span class="sw-upd-cur">· 正在更新中…</span>' : ''}</span>`;
+        } else {
+          slot.hidden = false;
+          slot.className = 'sw-upd sw-upd-ok';
+          slot.innerHTML = `<span class="sw-upd-badge">✓</span>`
+            + `<span class="sw-upd-txt">已是最新版本${p?.version ? `（v${esc(String(p.version))}）` : ''}</span>`;
+        }
+      }
+      if (!headTools) return;
+      if (hasNew) {
+        headTools.upd.disabled = busyUpd;
+        headTools.upd.textContent = busyUpd ? '更新中…' : `更新到 v${esc(String(latest))}`;
+        headTools.upd.title = busyUpd ? '正在更新，装好后会自动重新启动' : `把它更新到 v${esc(String(latest))}`;
+      } else {
+        headTools.upd.disabled = true;
+        headTools.upd.textContent = '更新';
+        headTools.upd.title = latest ? '已经是最新版本' : '先点「检查更新」看看有没有新版本';
+      }
+    };
+    /* 点击接线统一在 mountHeadTools 里（按钮是后挂上去的，这里不再重复绑） */
+    /* 检查动作（转圈 → 查 → 把结果交给 paintLatest 画）收在这一个函数里，头部按钮单独接线 */
+    const runCheck = async (btn) => {
+      btn.disabled = true;
+      const old = btn.textContent;
+      btn.textContent = '检查中…';
+      const slot = form.querySelector('[data-ext-upd-result]');
+      if (slot) {
+        slot.hidden = false;
+        slot.className = 'sw-upd';
+        slot.innerHTML = '<span class="sw-upd-txt">正在检查更新…</span>';
+      }
+      try {
+        const r = await api('/api/local/externals/updates?force=1');
+        S.extLatest = r?.updates ?? {};
+        const latest = S.extLatest[id] ?? null;
+        paintLatest(latest);
+        /* 卡墙重画：卡片上的「更新」按钮跟着这次结果出现/消失（弹窗开着，重画的是它背后的列表） */
+        if (latest && cmpVer(latest, p?.version) > 0) await repaintExtensions();
+      } catch (err) {
+        if (slot) slot.hidden = true; // 查挂了就收起文案 —— 错误在 toast 里说，底栏不留半句话
+        toast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = old;
+      }
+    };
+    /* 可托管的那种不再有「立即启动 / 停止」按钮 —— 上面那颗「启用」开关就是它
+       （2026-11-29 用户："这个按钮改成启用禁用……跟 edge 里的拓展插件一样"）。
+       没装的时候开关照样能拨，拨了会回一句"还没装"，比灰着不给拨更说得清。
+       「打开管理页」（2026-11-29，2026-12-01 用户追问"管理页面入口怎么没了"后确认恢复）：
+       词元驿站的真界面是个网页（`127.0.0.1:<网关端口>`）—— 账号池、渠道、Key 都在那儿配。
+       **只在端口应答时可点**，没跑时灰着并说明原因。进去要登录（会话 cookie），
+       它自己的登录页上有「从本机终端获取令牌」，这条流程归它管，班底不代填 key。 */
+    if (mv && p?.installed) {
+      const up = !!gwUp;
+      const why = up
+        ? `打开它自己的界面（127.0.0.1:${gwPort}）`
+        : '它现在没在跑 —— 先到卡片上把开关打开';
+      acts += `<button class="primary" data-dlg-act="ext-manage"${up ? '' : ' disabled'} title="${why}">打开管理页</button>`;
+    }
+    if (e.home) acts += `<button data-dlg-act="ext-home" title="在系统浏览器里打开它的项目主页">打开官网</button>`;
     body.innerHTML = `
       <div class="plg-d-head">
-        <div class="plg-ico" style="--ico-c:${CAT_COLORS.软件}">${PLG_ICONS.软件}</div>
+        <div class="plg-ico${e.icon ? ' plg-ico-img' : ''}"${e.icon ? '' : ` style="--ico-c:${CAT_COLORS.软件}"`}>${e.icon ? `<img src="${esc(e.icon)}" alt="" />` : PLG_ICONS.软件}</div>
         <div class="plg-d-who">
-          <div class="plg-title"><b>${esc(e.label)}</b></div>
+          <div class="plg-title"><b>${esc(e.label)}</b>${p?.version ? `<span class="plg-ver">v${esc(String(p.version))}</span>` : ''}</div>
           <div class="plg-tags">${tags}</div>
         </div>
       </div>
       <div class="plg-desc">${esc(e.note || '（没有说明）')}</div>
-      ${e.installCmd ? `<div class="plg-meta">装它这件事，实际做的是：${esc(e.installCmd)}</div>` : ''}
       ${e.downloadUrl ? `<div class="plg-meta">官方下载口：<a href="${esc(e.downloadUrl)}" target="_blank" rel="noopener">${esc(e.downloadUrl)}</a></div>` : ''}
       ${bits.join('')}
       ${warn}
-      <div class="dlg-actions">${acts}</div>
+      <div class="dlg-actions">
+        ${/* 更新结果落到底栏左侧（2026-12-01 用户："发现新版本文案显示在左下角"）——
+             不再占正文一整条横幅；margin-right:auto 顶住右边那排动作 */''}
+        <div class="sw-upd" data-ext-upd-result hidden></div>
+        ${acts}
+      </div>
     `;
     const bar = body.querySelector('.dlg-actions');
     if (bar) form.appendChild(bar);
@@ -745,11 +1091,27 @@ export function openPlgDetail(kind, id) {
             el.disabled = false;
             toast(err.message, 'error');
           }
+        } else if (act === 'ext-manage') {
+          /* 它的管理页：本机回环上的一个网页，用系统浏览器打开（和「打开官网」同一条路）。
+             只在该端口应答时按钮才可点，这里不再判活 —— 用户点之前刚看过状态。 */
+          window.open(`http://127.0.0.1:${gwPort}`, '_blank', 'noopener');
         } else if (act === 'ext-home') {
           window.open(e.home, '_blank', 'noopener');
+        } else if (act === 'ext-admin') {
+          /* 它的管理页：本机回环上的一个网页，用系统浏览器打开（和「打开官网」同一条路）。
+             登录交给它自己的页面 —— 班底不代填 key（那要读它的 settings.json，
+             与「只认命令与端口、不解析配置」那条边界冲突）。 */
+          if (mv?.gatewayPort) window.open(`http://127.0.0.1:${mv.gatewayPort}/`, '_blank', 'noopener');
         }
       };
     });
+    /* 启用 / 禁用那颗开关**只在卡片上**（2026-11-29 用户："这两个去掉。开关外面的卡上已经有了"），
+       详情里不再有第二份 —— 所以这里没有它的接线。卡片的接线在下面 wirePlugins() 的 data-ext-sw 那段。 */
+    /* 产品头已经渲染出来了 —— 这时才把「检查更新 / 更新」挂到标题那一行的最右 */
+    mountHeadTools();
+    /* 打开就把已知的检查结果摆出来：卡片上已经有「更新」的（S.extLatest 有值），
+       这里的左下角文案和头部那颗按钮不该是空的。没查过就都保持安静。 */
+    paintLatest(S.extLatest?.[id] ?? null);
     dlg.showModal();
     return;
   }
@@ -768,9 +1130,11 @@ export function openPlgDetail(kind, id) {
   let acts = '';
   let ledgerBits = '';
   if (led) {
-    /* 装了的：弹窗里只剩卸载。启停已上卡片右上角的开关（2026-11-22 用户：
-       "里面的控制按钮可以去掉了"）—— 同一件事不再摆两处，免得一个入口改了另一个人不知道。 */
-    acts = `<button class="danger" data-dlg-act="uninstall">卸载</button>`;
+    /* 装了的：弹窗里只剩移除。启停已上卡片右上角的开关（2026-11-22 用户：
+       "里面的控制按钮可以去掉了"）—— 同一件事不再摆两处，免得一个入口改了另一个人不知道。
+       文案用「移除」不用「卸载」（2026-12-01 用户："因为是连接器，用卸载这个词容易理解成
+       卸载软件"）—— 移除的只是这条接线记录，不删任何软件。 */
+    acts = `<button class="danger" data-dlg-act="uninstall">移除</button>`;
     /* **详情只说人话**（2026-11-22 用户："不要展示技术性或者路径这些，用户是不懂技术的普通人"）。
        原来这里铺了五行技术内部件，全撤：
          · 完整启动命令（`E:\...\electron.exe E:\...\bridge.cjs`）
@@ -780,7 +1144,20 @@ export function openPlgDetail(kind, id) {
          · source.kind（`local`，纯内部字段）
        能力件数保留 —— 那是用户唯一关心的"它能干什么"。 */
     const nTools = (led.tools ?? []).filter(Boolean).length;
+    /* 连接结论（2026-12-01 用户："这个是联通的吗？我看不出来啊"）：详情里也给一句，
+       和卡上的标签同一份数据（probeConnVersions 写的 S.connProbe）。 */
+    const probe = S.connProbe?.[led.id];
+    const connStatus =
+      !led.enabled || led.available === false
+        ? ''
+        : probe?.ok
+          ? `<div class="plg-meta" style="color:var(--ok)">连接正常${S.connVersion?.[led.id] ? ` · v${esc(String(S.connVersion[led.id]))}` : ''}</div>`
+          : probe
+            ? `<div class="plg-warn">连不上：${esc(probe.error ?? '原因不明')}</div>`
+            : '';
     ledgerBits = `
+      ${led.available === false ? `<div class="plg-warn">${esc(led.checkError || '本机没找到它 —— 先装好再打开开关。')}</div>` : ''}
+      ${connStatus}
       ${nTools ? `<div class="plg-meta">${esc(toolsBrief(led.tools))}</div>` : ''}
       ${(led.warnings ?? []).map((w) => `<div class="plg-warn">${esc(w)}</div>`).join('')}
       ${led.enabled ? '' : '<div class="plg-warn">已停用 —— 只是暂时没接给数字员工用；打开卡片右上角的开关就恢复。</div>'}`;
@@ -809,7 +1186,7 @@ export function openPlgDetail(kind, id) {
     el.onclick = async () => {
       const act = el.dataset.dlgAct;
       if (act === 'uninstall') {
-        if (!(await confirmDo(`卸载「${c.label}」？数字员工下次运行就用不到它了。`))) return;
+        if (!(await confirmDo(`移除「${c.label}」？数字员工下次运行就用不到它了。`))) return;
       }
       el.disabled = true;
       try {
@@ -867,12 +1244,23 @@ export function plgCatalogHTML() {
  * 不再走 renderPlugins 的全量重画（那条路先把整页抹成「加载中…」、再发 5 个
  * 请求重建整页，纯闪）。页签按钮在 #plgBody 外面，不用重建，只翻 on 态。
  */
+/**
+ * 只重画卡墙（页签钮不动）。
+ *
+ * 开关、安装这类**就地变化**走这条：数据已经在内存里（S.extSoftware 刚被接口回写），
+ * 没必要整页重画 —— `renderPlugins` 会先把整页抹成「加载中…」再发几个请求，看着像闪。
+ * 与连接器卡的 `paintConnBody()` 同一个理由。
+ */
+function paintPlgBody() {
+  $('plgBody').innerHTML = S.pluginTab === 'catalog' ? plgCatalogHTML() : plgInstalledHTML();
+  wirePlugins(); // 新 body 里的卡/按钮重新接线；页签钮是 onclick 覆盖式绑定，不会叠
+}
+
 function switchPlgTab(key) {
   S.pluginTab = key;
   const root = $('settingsView');
   root.querySelectorAll('[data-plgtab]').forEach((el) => el.classList.toggle('on', el.dataset.plgtab === key));
-  $('plgBody').innerHTML = S.pluginTab === 'catalog' ? plgCatalogHTML() : plgInstalledHTML();
-  wirePlugins(); // 新 body 里的卡/按钮重新接线；页签钮是 onclick 覆盖式绑定，不会叠
+  paintPlgBody();
 }
 
 /**
@@ -896,17 +1284,34 @@ export async function probeConnVersions() {
     S.connVersionAt[c.id] = Date.now();                       // 先记时间戳，防并发重复探
     post(`/api/connectors/${encodeURIComponent(c.id)}/probe`, {})
       .then((r) => {
+        const ok = !!r?.ok;
         const ver = String(r?.serverInfo?.version ?? '').trim();
-        if (!r?.ok || !ver) return;
-        S.connVersion = S.connVersion ?? {};
-        S.connVersion[c.id] = ver;
+        /* 结论落进 S.connProbe（2026-12-01）：重画卡片/打开详情时要能直接说出
+           「已连接 / 未连接」，不能只看开关。 */
+        S.connProbe = S.connProbe ?? {};
+        S.connProbe[c.id] = ok ? { ok: true } : { ok: false, error: String(r?.error ?? '').trim() || '连不上' };
+        if (ok && ver) {
+          S.connVersion = S.connVersion ?? {};
+          S.connVersion[c.id] = ver;
+        }
+        if (!ok) delete S.connVersionAt[c.id];   // 失败放开，下次进页再试
         const tags = document.querySelector(`[data-plgview="conn:${c.id}"] .plg-tags`);
-        if (tags && !tags.querySelector('[data-connver]')) {
-          tags.insertAdjacentHTML('beforeend', `<span class="set-tag" data-connver="1">v${esc(ver)}</span>`);
+        if (!tags) return;
+        tags.querySelector('[data-connstatus]')?.remove();   // 先摘掉「检测中…」
+        if (ok) {
+          tags.insertAdjacentHTML('beforeend', '<span class="set-tag" data-connstatus="ok" style="color:var(--ok);border-color:var(--ok)">已连接</span>');
+          if (ver && !tags.querySelector('[data-connver]')) {
+            tags.insertAdjacentHTML('beforeend', `<span class="set-tag" data-connver="1">v${esc(ver)}</span>`);
+          }
+        } else {
+          tags.insertAdjacentHTML(
+            'beforeend',
+            `<span class="set-tag" data-connstatus="bad" style="color:var(--bad);border-color:var(--bad)" title="${esc(S.connProbe[c.id].error)}">未连接</span>`,
+          );
         }
       })
       .catch(() => {
-        delete S.connVersionAt[c.id];                         // 失败放开，下次进页再试
+        delete S.connVersionAt[c.id];                         // 请求本身失败，下次进页再试
       });
   }
 }
@@ -947,6 +1352,63 @@ export function wirePlugins() {
         paintConnBody();
       } catch (err) {
         el.checked = !enabled; // 没存上就把开关拨回去，别让人以为真停了
+        toast(err.message, 'error');
+      }
+    };
+  });
+
+  /* 软件卡右上角那颗「启用」开关（2026-11-29 用户："卡片上加一个开关" → 之后改成启用/禁用）。
+     与详情里那颗同一个接口、同一个语义：**拨开就现在起**，拨关就收掉班底起的那个。
+     拨完就地重画卡墙（不平移整页），状态从接口回的 managed 写回内存。
+     卡本身是「点击看详情」，`.switch` 已在上面那条 handler 里排除，不会误触。 */
+  root.querySelectorAll('[data-ext-sw]').forEach((el) => {
+    el.onchange = async () => {
+      const id = el.dataset.extSw;
+      const on = el.checked;
+      el.disabled = true;
+      try {
+        const r = await putJson('/api/local/externals/enabled', { id, enabled: on });
+        if (r?.managed) S.extSoftware.managed = r.managed;
+        const mv = extManaged(id);
+        if (on) {
+          if (mv?.running) toast(mv.pid ? '已启用 —— 起来了。' : '已启用 —— 它本来就在跑。');
+          else toast(r?.error || '已启用，但没起来。', 'error');
+        } else {
+          toast(r?.error ? `已禁用 —— ${r.error}` : '已禁用。');
+        }
+        paintPlgBody();
+      } catch (err) {
+        el.checked = !on; // 没存上就拨回去，别让界面显示一个没生效的状态
+        el.disabled = false;
+        toast(err.message, 'error');
+      }
+    };
+  });
+
+  /* 卡片上的「更新」（2026-12-01 用户："点击更新之后，提示用户会关闭当前插件进行更新。
+     用户确认之后进行更新"）。确认框说清会先关再装再开；确认后走同一条安装任务通道
+     （服务端会先停、装完再拉起，见 routes/localTasks.mjs 的 dist 分支）。 */
+  root.querySelectorAll('[data-ext-update]').forEach((el) => {
+    el.onclick = async (ev) => {
+      ev.stopPropagation();   // 别冒泡成"点卡看详情"
+      const id = el.dataset.extUpdate;
+      const label = (S.extSoftware?.catalog ?? []).find((x) => x.id === id)?.label ?? '它';
+      const ok = await askConfirm({
+        title: `更新${label}`,
+        body: `更新前将先关闭正在运行的${label}，待新版下载并安装完成后自动重新启动，其数据不受影响。是否继续更新？`,
+        ok: '更新',
+        danger: false,
+      });
+      if (!ok) return;
+      el.disabled = true;
+      try {
+        const r = await post('/api/install/tasks', { kind: 'external-install', family: id });
+        if (!r.task?.id) throw new Error('任务没排上');
+        toast(`正在更新${label} —— 先停掉，再下载最新版，装好会自动打开。`);
+        await repaintExtensions();   // 卡片立刻变成「更新中…」，进度由 watchBusySoftware 接着盯
+        renderList();
+      } catch (err) {
+        el.disabled = false;
         toast(err.message, 'error');
       }
     };
@@ -1010,8 +1472,21 @@ function watchBusySoftware() {
       if (!next) continue;
       if (next.done) {
         dirty = true; // 做完/失败 —— 交给整页重画（探针也会跟着更新）
-        if (next.status === 'done') S.pluginTab = 'installed';
-        else toast(`「${family}」没装成：${taskTail(next) || '看服务端日志'}`, 'error');
+        /* 名字用中文标签，别把 id（tokenstation）直接怼给用户；catalog 里没有才退回去 */
+        const hit = (S.extSoftware?.catalog ?? []).find((x) => x.id === family);
+        const name = hit?.label || family;
+        if (next.status === 'done') {
+          S.pluginTab = 'installed';
+          /* 绿色包装完给一句话：装 ≠ 启用 —— 开关还在卡片上，不说他会以为已经生效了 */
+          if (hit?.installKind === 'dist') {
+            toast(`「${name}」装好了 —— 把卡片上那颗开关打开就起来了。`);
+          }
+        } else {
+          /* 任务输出末行带「装失败：」前缀（服务端 localTasks 写的），toast 上再重复一遍
+             就成了"没装成：装失败：…"—— 去掉前缀，让理由直接接在冒号后面 */
+          const why = (taskTail(next) || '看服务端日志').replace(/^装失败：/, '');
+          toast(`「${name}」没装成：${why}`, 'error');
+        }
       } else {
         const line = `${next.running ? '安装中…' : '排队中…'} ${taskTail(next)}`.trim();
         for (const el of document.querySelectorAll(`[data-ext-tail="${CSS.escape(family)}"]`)) el.textContent = line;

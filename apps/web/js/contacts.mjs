@@ -255,7 +255,7 @@ export function renderList() {
     $('listBody').innerHTML =
       (rows.length
         ? rows.map((c) => convRowHTML(c, pById)).join('')
-        : '<div class="empty" style="padding:36px 12px">还没有消息<br />先去<strong>通讯录</strong>发起群聊或找个人聊</div>');
+        : '<div class="empty" style="padding:36px 12px">还没有消息<br />先去通讯录发起群聊或找个人聊</div>');
 
     $('listBody').querySelectorAll('[data-conv]').forEach((el) => {
       // 走 openConversationSafe：这段可能刚被另一个窗口删掉（E2047 → 说人话 + 收拾界面）
@@ -1308,11 +1308,15 @@ export function openAddMenu(items, anchor = null, opts = {}) {
 
 
 
-/** 通讯录的「＋」：发起群聊。
+/** 通讯录的「＋」：发起群聊 / 添加员工。
  *  「添加数字员工」入口 2026-11-11 撤掉（用户拍板：不保留新建员工，岗位固定、只能从专家库雇佣；
- *  自建私有专家的入口以后单独做）。 */
+ *  自建私有专家的入口以后单独做）。
+ *  「添加员工」2026-11-30 用户拍板回归：**不建人，只是路标** —— 跳去专家库挑人雇佣。
+ *  走 `mb-nav` 事件而不是 import setNav：contacts → state 会成环（mobile.mjs 里那句注释），
+ *  桌面端同样监听这个事件（mobile.mjs 的 setNav 转发不分屏宽）。 */
 export const contactAddItems = () => [
   { label: '发起群聊', hint: '拉几个人组个项目群，@ 谁谁接话', icon: ICON_CHAT, run: openGroupDialog },
+  { label: '添加员工', hint: '去专家库挑一位雇佣', icon: ICON_PERSON, run: () => document.dispatchEvent(new CustomEvent('mb-nav', { detail: { nav: 'experts' } })) },
 ];
 
 
@@ -1387,16 +1391,15 @@ export function showPlaceholder(title) {  $('placeholderView').innerHTML = `
 /**
  * 通讯录的主区空态（2026-10-24 对齐主流通讯录 App）：切到通讯录但还没选人时，
  * 右边不残留上一段聊天 —— 摆一个安静的占位。点左栏的群/员工才进详情。
+ * 2026-11-29：与信箱共用 `.blank`（样式在 style.css），两页空态一个模子。
  */
 export function showContactsHome() {
   $('placeholderView').innerHTML = `
-    <div class="contacts-home">
-      <div>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c1.2-3.6 4.1-5.6 7.5-5.6s6.3 2 7.5 5.6"/>
-        </svg>
-        <div class="hint">在左侧选一个群或数字员工，看Ta的资料</div>
-      </div>
+    <div class="blank">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c1.2-3.6 4.1-5.6 7.5-5.6s6.3 2 7.5 5.6"/>
+      </svg>
+      <div class="blank-title">在左侧选一个群或数字员工，看Ta的资料</div>
     </div>`;
   showView('placeholder');
 }

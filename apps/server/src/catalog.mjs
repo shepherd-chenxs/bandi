@@ -60,6 +60,15 @@ export function listCatalog() {
       url: e.url ? substitute(e.url) : '',
       env: e.env && typeof e.env === 'object' ? { ...e.env } : {},
       requires: Array.isArray(e.requires) ? e.requires.map(String) : [],
+      /* 本机前置检查（2026-12-01，可选）：清单条目也能声明，装下去时一并落账本。
+         形状见 `connectors.mjs` 的 normalizeCheck。 */
+      check: e.check && typeof e.check === 'object'
+        ? {
+            command: e.check.command ? substitute(String(e.check.command)) : '',
+            args: Array.isArray(e.check.args) ? e.check.args.map(substitute) : [],
+            timeoutMs: Number(e.check.timeoutMs) > 0 ? Number(e.check.timeoutMs) : undefined,
+          }
+        : null,
       note: String(e.note ?? ''),
     }))
     .sort((a, b) => a.category.localeCompare(b.category) || a.label.localeCompare(b.label));
