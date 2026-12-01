@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { dataDir } from './config.mjs';
-import { EXTERNALS, entryIn, installedDir, portOpen, resolveManageDir } from './externals.mjs';
+import { EXTERNALS, dataDirOf, dropPinnedPort, entryIn, gatewayPortOf, installedDir, portOpen, resolveManageDir } from './externals.mjs';
 import { readBook, writeBook } from './externals-book.mjs';
 
 
@@ -35,11 +35,15 @@ const logsDir = () => path.join(dataDir, 'logs');
 /**
  * 它的**运行时数据**目录（账号池、通道、用量），与程序目录**分开**（2026-11-29）。
  *
+ * 实现搬到了 `externals.mjs` 的 `dataDirOf`（2026-12-01）：`gatewayPortOf()` 也要读它
+ * （端口就记在这个目录的 settings 里），两处各定义一份早晚走岔。这里原样 re-export，
+ * 老调用方（路由 / 冒烟）不用改。
+ *
  * 为什么必须分开：安装/导入是**整目录替换**（旧目录改名成 .old- 再换新的）。数据要是躺在
  * 程序目录里，用户换一个新版本的包 = 配好的账号和通道跟着一起没了；它还在跑的时候
  * `service.lock` 占着文件，替换更会直接失败。程序在 `externals/<id>`，数据在 `externals/<id>-data`。
  */
-export const dataDirOf = (id) => path.join(dataDir, 'externals', `${id}-data`);
+export { dataDirOf };
 
 /** 我们自己 spawn 出来的那些：id → { child, pid, since }。**只在内存**，见文件头 */
 const procs = new Map();
@@ -104,13 +108,15 @@ export async function states() {
     const e = EXTERNALS[id];
     const saved = book[id] ?? {};
     const dir = resolveDir(id);
-    const running = e.gatewayPort ? await portOpen(e.gatewayPort) : null;
+    // 端口**问它自己**（它启动时把实际监听端口写回 settings），不是我们钉的常量
+    const port = gatewayPortOf(id);
+    const running = port ? await portOpen(port) : null;
     const mine = procs.get(id);
     out.push({
       id,
       label: e.label,
       enabled: saved.enabled === true,
-      gatewayPort: e.gatewayPort ?? null,
+      gatewayPort: port,
       dir: dir ?? '',
       entry: dir ? entryIn(id, dir) : null,
       /** 端口在应答。注意：running 为真但 pid 为空 = 不是班底起的（用户自己开的） */
@@ -148,7 +154,15 @@ export async function setEnabled(id, enabled) {
 
   const r = on ? await start(id) : await stop(id);
 
-  return { id, enabled: on, running: r.running === true, ...(r.error ? { error: r.error } : {}) };
+  /* `port` 一并带出去（2026-12-01）：端口现在由它自己决定，调用方（界面/冒烟）不该
+   * 再拿"我以为的端口"去说事。没起来时没有这个字段。 */
+  return {
+    id,
+    enabled: on,
+    running: r.running === true,
+    ...(r.port ? { port: r.port } : {}),
+    ...(r.error ? { error: r.error } : {}),
+  };
 }
 
 /* ------------------------------------------------------------------ 起停 */
@@ -162,17 +176,30 @@ function nodeTooOld(min) {
 /**
  * 起一个。**幂等**：端口已经通就直接返回 `reused: true`，不再拉第二份。
  *
- * 返回 `{ running, reused?, pid?, error? }` —— 不抛异常，让调用方（启动流程 / 路由）
- * 各自决定怎么说话。
+ * 返回 `{ running, reused?, pid?, port?, error? }` —— 不抛异常，让调用方（启动流程 / 路由）
+ * 各自决定怎么说话。`port` 是**它自己落在的那个端口**（从它的 settings 读回来的），
+ * 不是我们给它的；起不来时没有这个字段。
  */
 export async function start(id) {
   const e = EXTERNALS[id];
   if (!e?.manage) return { running: false, error: `这个外部件不支持托管：${id}` };
 
   // ① 已经在应答（用户自己开的，或我们上次起的还没退）—— 一律复用，别再拉
-  if (e.gatewayPort && (await portOpen(e.gatewayPort))) {
+  const before = gatewayPortOf(id, { fresh: true });
+  if (before && (await portOpen(before))) {
     errors.delete(id);
     return { running: true, reused: true, pid: procs.get(id)?.pid ?? null };
+  }
+
+  /*
+   * ①' 它没在跑 —— 顺手清掉班底**以前钉进去**的那个端口（2026-12-01）。
+   *
+   * 只能在这种情况下做：运行中的那份 settings 由它自己持有，改了会被它 flush 回去。
+   * 这一步是为了让"不指定端口"真的回落到它的默认值 —— 光不传 `--port` 不够，
+   * 它还会优先用 settings 里那个被我们写坏的 savedPort。
+   */
+  if (dropPinnedPort(id)) {
+    console.log(`外部件 ${id}：清掉了班底以前钉进去的端口，回到它自己的默认值（${e.manage.defaultPort ?? '它自己定'}）`);
   }
 
   // ② 运行体在哪：只有一个可能 —— 装的那份（`<数据目录>/externals/<id>`）
@@ -191,9 +218,10 @@ export async function start(id) {
     return { running: false, error };
   }
 
-  // ④ 拉起来。日志进数据目录 —— 起不来时第一现场就在那儿，不用去翻终端
+  // ④ 拉起来。**不给 --port**（2026-12-01 用户："不要指定端口"）—— 端口由它自己决定，
+  //    我们会从它写回的 settings 里读（`gatewayPortOf`）。日志进数据目录，起不来时第一现场就在那儿
   const entry = entryIn(id, dir);
-  const argv = e.manage.argv(e.gatewayPort, dataDirOf(id));
+  const argv = e.manage.argv(dataDirOf(id));
   let logFd = null;
   try {
     fs.mkdirSync(logsDir(), { recursive: true });
@@ -246,14 +274,18 @@ export async function start(id) {
     errors.set(id, `启动失败：${err?.message ?? err}`);
   });
 
-  // ⑤ 等端口应答（最多 15 秒）。等不到就把它收掉 —— 留一个半死的进程没用
+  // ⑤ 等端口应答（最多 15 秒）。**每轮重读**端口：它可能因为冲突自己换了一个号，
+  //    换完会写回 settings —— 按 mtime 缓存读不出来，所以 `fresh`。
+  //    等不到就把它收掉 —— 留一个半死的进程没用
   const deadline = Date.now() + 15_000;
+  let port = gatewayPortOf(id, { fresh: true });
   while (Date.now() < deadline) {
     if (exited) break;
-    if (await portOpen(e.gatewayPort, 400)) {
+    port = gatewayPortOf(id, { fresh: true });
+    if (port && (await portOpen(port, 400))) {
       procs.set(id, { child, pid: child.pid ?? null, since: new Date().toISOString() });
       errors.delete(id);
-      return { running: true, pid: child.pid ?? null };
+      return { running: true, pid: child.pid ?? null, port };
     }
     await new Promise((r) => setTimeout(r, 250));
   }
@@ -261,7 +293,7 @@ export async function start(id) {
   killTree(child); // 端口一直不应答 —— 连它拉起的子树一起收，别留孤儿占着目录
   const error = exited
     ? `${e.label} 起来就退了（退出码 ${exited.code ?? '?'}${exited.signal ? ` / ${exited.signal}` : ''}）—— 看 ${path.join(logsDir(), `external-${id}.log`)}`
-    : `${e.label} 15 秒内没在 ${e.gatewayPort} 端口应答 —— 看 ${path.join(logsDir(), `external-${id}.log`)}`;
+    : `${e.label} 15 秒内没在 ${port ?? '它记的端口'} 端口应答 —— 看 ${path.join(logsDir(), `external-${id}.log`)}`;
   errors.set(id, error);
   return { running: false, error };
 }
@@ -274,7 +306,8 @@ export async function stop(id) {
   const mine = procs.get(id);
   if (!mine) {
     const e = EXTERNALS[id];
-    if (e?.gatewayPort && (await portOpen(e.gatewayPort))) {
+    const port = gatewayPortOf(id, { fresh: true });
+    if (port && (await portOpen(port))) {
       return { running: true, error: `${e.label} 正在跑，但不是班底起的 —— 不关它（用你自己的方式停）` };
     }
     return { running: false };
@@ -283,11 +316,11 @@ export async function stop(id) {
   killTree(mine.child);
   procs.delete(id);
   // 等端口真的松开（最多 3 秒）。不等的话紧接着 start 会看到"端口还通"而误判成已在跑
-  const e = EXTERNALS[id];
-  if (e?.gatewayPort) {
+  const port = gatewayPortOf(id, { fresh: true });
+  if (port) {
     const deadline = Date.now() + 3_000;
     while (Date.now() < deadline) {
-      if (!(await portOpen(e.gatewayPort, 200))) break;
+      if (!(await portOpen(port, 200))) break;
       await new Promise((r) => setTimeout(r, 150));
     }
   }

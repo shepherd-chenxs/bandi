@@ -39,9 +39,19 @@ export const EXTERNALS = {
    * 现在全是可托管的。分层口径见 `externals-run.mjs`：
    * **开 = 启动时拉起，关 = 不拉，崩了不管**（不做崩溃重启、不做自动降级 —— 弱绑定，用户定的）。
    *
-   * ⚠️ **端口必须钉死**：它默认 18900，但**端口冲突时会自动挑一个可用的**（`cli.mjs` 的
-   * usage 写着"冲突时自动选择可用端口"）。托管形态下那个"自动"是毒药 —— 拉起来之后
-   * 班底不知道它落在哪个端口，后面所有调用都打偏。所以 `argv` 里显式给 `--port`。
+   * ⚠️ **端口不归我们定**（2026-12-01 用户："不要指定端口"）。
+   *
+   * 2026-11-30 那版反过来：`argv` 里钉 `--port 18900`，理由是"它端口冲突时会自动挑一个，
+   * 我们就不知道它落在哪了"。这个理由**站不住** —— 它自己会把**实际监听端口**写回
+   * 数据目录的 `settings.json`（`service.mjs`：`settings.update({ standalonePort: listener.port })`，
+   * 记的是 `listener.port` 不是请求值），冲突自动选完也照样记。所以班底只要**读**就知道，
+   * 不需要**钉**。
+   *
+   * 而钉的代价是实打实的：`--port` 优先级最高（`port ?? savedPort ?? 18063`），它会盖掉
+   * 用户自己在词元驿站界面里配的端口，并且被持久化进 settings —— 于是它自己的运行时、
+   * 以及按默认端口 18063 配好的客户端全都连不上（用户 2026-12-01 报的那次）。
+   *
+   * 现在的口径：**只跟随，不指定**。不传 `--port`，端口由它自己决定，班底读 `gatewayPortOf()`。
    *
    * ⚠️ **只认 headless 那个入口**（`packages/standalone/cli.mjs`），不认 exe：桌面版是
    * Tauri 壳，起来会开它自己的窗口，那是"用户自己在用"，不是"班底在托管一个服务"。
@@ -57,20 +67,34 @@ export const EXTERNALS = {
      * 界面只在有这个字段时画品牌图，没有就回退到「软件」那枚通用描边图标。
      */
     icon: '/icons/tokenstation.svg',
-    gatewayPort: 18900,
     /** 可托管（按开关起停）。字段含义见 externals-run.mjs 的文件头 */
     manage: {
+      /**
+       * 它的**默认端口** —— 只在"读不到它自己记的值"时兜底（还没起过、settings 被删）。
+       * 这个数出自它 `cli.mjs` 的 usage（`--port <端口> 监听端口，默认 18063`），不是我们挑的。
+       */
+      defaultPort: 18063,
+      /**
+       * 班底**以前钉进它 settings 的那个数**（2026-11-30 → 2026-12-01 之间）。
+       * 只用于一次性清理：见到了就删掉那条记录，让它回落到自己的默认值。
+       * 不复用这个常量做任何"默认端口"的事 —— 它存在的唯一意义是被删掉。
+       */
+      legacyPinnedPort: 18900,
 
       /** 运行体 = 装好的目录（`installedDir`）里的这个入口 */
       entry: ['packages', 'standalone', 'cli.mjs'],
       /** 它的 engines 要求；低于这个版本的 node 起不来，界面要照实说，别让用户对着超时猜 */
       minNode: 22,
       /**
-       * 钉端口 + 指定它的数据目录。**第二个参数由调用方给**（`externals-run.mjs` 的
-       * `dataDirOf`）——落在 `externals/<id>-data`，与程序目录分开：安装/导入是整目录替换，
-       * 数据混在程序目录里会被一起换掉（2026-11-29 改）。
+       * **只给数据目录，不给端口**（2026-12-01 用户："不要指定端口"）。
+       *
+       * `--data-dir` 必须给：落在 `externals/<id>-data`，与程序目录分开 —— 安装/导入是
+       * 整目录替换，数据混在程序目录里会被一起换掉（2026-11-29 改）。
+       *
+       * `--port` 坚决不给：那等于"我们替它决定"，会盖掉用户自己配的端口（它比 savedPort
+       * 和默认值都优先），还会被持久化 —— 事故经过见上面的文件头。
        */
-      argv: (port, dataDir) => ['--port', String(port), '--data-dir', dataDir],
+      argv: (dataDir) => ['--data-dir', dataDir],
     },
     /**
      * 装：**绿色包**（2026-11-29）。
@@ -124,6 +148,89 @@ export const EXTERNALS = {
  * "装了/没装"与界面上那颗安装钮对不上。装就装，没装就没装。
  */
 export const installedDir = (id) => path.join(dataDir, 'externals', id);
+
+/**
+ * 「可托管」外部件的**运行时数据**目录（账号池、通道、用量），与程序目录**分开**。
+ *
+ * 为什么必须分开（2026-11-29）：安装/导入是**整目录替换**（旧目录改名成 `.old-` 再换新的）。
+ * 数据要是躺在程序目录里，用户换一个新版本的包 = 配好的账号和通道跟着一起没了；它还在跑
+ * 的时候 `service.lock` 占着文件，替换更会直接失败。程序在 `externals/<id>`，数据在 `externals/<id>-data`。
+ *
+ * 实现放在这里（原在 `externals-run.mjs`）：`gatewayPortOf()` 也要读它（端口就记在这个目录的
+ * settings 里），留在那边会成环。`externals-run.mjs` 原样 re-export，调用方不用改。
+ */
+export const dataDirOf = (id) => path.join(dataDir, 'externals', `${id}-data`);
+
+/**
+ * 「它现在监听哪个端口」—— **由它自己说，不由我们定**（2026-12-01 用户："不要指定端口"）。
+ *
+ * 词元驿站启动时会把**实际监听端口**写回数据目录的 `settings.json`：
+ *
+ *     service.mjs:  settings.update({ standalonePort: listener.port })
+ *
+ * 记的是 `listener.port`（真的在听的那个），不是请求值 —— 所以"冲突时自动挑一个可用端口"
+ * 这件事它自己记账了，班底只需要**读**。这就是钉端口那个理由没能站住的地方。
+ *
+ * 优先级也一并跟着它走：`--port`（我们不再给）→ settings 里的 savedPort → 它的默认 18063。
+ * 于是用户在词元驿站界面里改了端口、或者机器上端口冲突它自己换了号，班底下次探测就自动
+ * 跟上，不需要重启、不需要配置。
+ *
+ * `fresh`：启动等待期间要**绕过 mtime 缓存** —— 它换端口是在我们眼皮底下发生的，同一毫秒
+ * 内写完的文件按 mtime 判断可能读不出变化。
+ */
+const portCache = new Map();
+export function gatewayPortOf(id, { fresh = false } = {}) {
+  const e = EXTERNALS[id];
+  if (!e) return null;
+  // 固定端口的外部件照旧（目前表里没有，留着这条分支给以后的"只探测"型）
+  if (!e.manage) return e.gatewayPort ?? null;
+
+  const fallback = e.manage.defaultPort ?? null;
+  const file = path.join(dataDirOf(id), 'settings.json');
+  try {
+    const st = fs.statSync(file);
+    if (!fresh) {
+      const hit = portCache.get(id);
+      if (hit && hit.mtime === st.mtimeMs) return hit.port;
+    }
+    const p = Number(JSON.parse(fs.readFileSync(file, 'utf8'))?.standalonePort);
+    const port = Number.isInteger(p) && p > 0 && p <= 65535 ? p : fallback;
+    portCache.set(id, { mtime: st.mtimeMs, port });
+    return port;
+  } catch {
+    portCache.delete(id);   // 还没起过 / settings 还没写出来
+    return fallback;
+  }
+}
+
+/**
+ * 一次性清理：把班底**钉进**它 settings 的那个端口删掉（2026-12-01）。
+ *
+ * 2026-11-30 → 2026-12-01 那一版用 `--port 18900` 拉起，词元驿站会把 18900 写回 settings。
+ * 现在不传 `--port` 了，但它会优先用 settings 里的 savedPort —— 那份污染还在，光"不指定"
+ * 是回不到 18063 的。所以见到**恰好是我们钉过的那个数**就删掉那条记录（用户自己配的
+ * 其他端口一律不动）。删掉后它取默认 18063。
+ *
+ * ⚠️ 只能在**它没在跑**的时候做：运行中的那份 settings 由它自己持有，我们改完会被它 flush 回去。
+ * 调用点（`externals-run.start`）已经保证"端口不通"才走到这儿。
+ */
+export function dropPinnedPort(id) {
+  const e = EXTERNALS[id];
+  const pinned = e?.manage?.legacyPinnedPort;
+  if (!pinned) return false;
+  const file = path.join(dataDirOf(id), 'settings.json');
+  try {
+    const raw = fs.readFileSync(file, 'utf8');
+    const j = JSON.parse(raw);
+    if (Number(j?.standalonePort) !== pinned) return false;
+    delete j.standalonePort;
+    fs.writeFileSync(file, JSON.stringify(j, null, 2) + '\n');
+    portCache.delete(id);
+    return true;
+  } catch {
+    return false;   // 没装 / 没起过 / 文件坏了 —— 都不是错误，交给它自己用默认值
+  }
+}
 
 /** 目录里有没有这个外部件的入口；有就返回入口绝对路径，否则 null */
 export function entryIn(id, dir) {
@@ -439,9 +546,11 @@ export async function declared(managedStates = null) {
   for (const e of Object.values(EXTERNALS)) {
     const where = whereIs(e.id);
     // 网关在不在：装了但网关没起，是最坑的状态（agent 指向它 → 全线 502）
+    // 端口按它自己的记录来（`gatewayPortOf`），不按我们钉过的常量
+    const gwPort = gatewayPortOf(e.id);
     const gateway = runningById.has(e.id)
       ? runningById.get(e.id)
-      : e.gatewayPort ? await portOpen(e.gatewayPort) : null;
+      : gwPort ? await portOpen(gwPort) : null;
     const panel = !win && e.panelPort ? await portOpen(e.panelPort) : null;
     /*
      * 「装没装」用**功能性判据**：命令在 **或** 网关/面板在应答。
@@ -465,7 +574,7 @@ export async function declared(managedStates = null) {
       /** 版本号（2026-11-30 用户："在这里显示词元驿站的版本"）：读装的那份的 package.json。只有可托管的读得到 */
       version: e.manage && manageDir ? managedVersion(e.id) : null,
       gateway,
-      gatewayPort: e.gatewayPort ?? null,
+      gatewayPort: gwPort,
       /** 能不能被班底按开关起停（现在只有词元驿站）。界面的开关只画在这个为真的卡上 */
       manageable: !!e.manage,
       panelKind: win ? 'app' : 'web',
@@ -577,7 +686,7 @@ export function publicExternals(platform = process.platform) {
       icon: e.icon ?? null,
       note: e.note,
       home: e.home,
-      gatewayPort: e.gatewayPort ?? null,
+      gatewayPort: gatewayPortOf(e.id),
       // 面板形态跟着**那台机器**走（同 platform 的口径）：Windows = 桌面窗口，POSIX = 网页
       panelKind: win ? 'app' : 'web',
       panelPort: win ? null : (e.panelPort ?? null),
@@ -595,7 +704,7 @@ export function publicExternals(platform = process.platform) {
       /** 可托管？给前端画那颗「启用」开关用；`entry` 只是给人看的一句话，别拿去拼路径 */
       manage: e.manage
         ? {
-          gatewayPort: e.gatewayPort ?? null,
+          gatewayPort: gatewayPortOf(e.id),
           minNode: e.manage.minNode ?? null,
           entry: e.manage.entry.join('/'),
 

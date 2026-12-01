@@ -831,7 +831,8 @@ export function openPlgDetail(kind, id) {
     const gwPort = p?.gatewayPort ?? mv?.gatewayPort ?? null;
     const gwUp = mv ? mv.running : p?.gateway;
     /* 网关状态（2026-12-01 UI 美化）：原来是一行灰字"网关（127.0.0.1:18900）：在应答 ✓"，
-       现在做成"指示灯 + 端口 + 运行中"的小胶囊，一眼看出通没通。 */
+       现在做成"指示灯 + 端口 + 运行中"的小胶囊，一眼看出通没通。
+       端口由它自己决定（班底不再指定），这里只显示服务端从它 settings 读回来的那个数。 */
     if (gwPort) {
       bits.push(
         `<div class="plg-meta sw-gw"><span class="sw-dot${gwUp ? ' on' : ''}"></span>`
