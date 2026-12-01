@@ -106,7 +106,7 @@ export const ROUTES = [
   { id: 'workflows.list', m: ['GET'], path: p('/api/workflows'), auth: 'session' },
   { id: 'projects.list', m: ['GET'], path: p('/api/projects'), auth: 'session', run: true, call: 'GET /api/projects', note: '运行钥匙可读（PM brief：拿项目 id / 目录；秘书台账）' },
   { id: 'tasks.list', m: ['GET'], path: p('/api/tasks'), auth: 'session', run: true, call: 'GET /api/tasks', note: '运行钥匙可读（秘书台账：全部任务卡）' },
-  { id: 'prefs.read', m: ['GET'], path: p('/api/prefs'), auth: 'session', note: '回复风格读：设备也放行（手机设置页要画）' },
+  { id: 'prefs.read', m: ['GET'], path: p('/api/prefs'), auth: 'session', note: '平台偏好读（回复风格 + 国内镜像）：设备也放行（手机设置页要画）' },
   // 2026-11-04 补登（用户实报 E4090）：v2.8 默认拒绝时漏了 PUT —— 设置 › 偏好的
   // 「言简意赅」开关点的就是它，一点就 404 E4090。语义：改**全体数字员工**的沟通
   // 偏好（存 config.json，下一轮派活生效），登录用户可改、设备不给 —— 与 settings.mjs

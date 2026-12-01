@@ -32,6 +32,8 @@ use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::PageLoadEvent;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -68,6 +70,26 @@ const SHOW_FALLBACK: Duration = Duration::from_secs(6);
 
 /// 窗口只露一次脸。`on_page_load` 可能因为重定向/二次导航来好几次，别重复 show。
 static SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// 是不是**真的要退出**（托盘菜单「退出班底」置位）。
+///
+/// 关闭按钮只把窗口藏进托盘（见 `CloseRequested` 那段），进程和控制面都留着 ——
+/// 手机那头、局域网里别的设备都还连着它。只有这个旗子立起来，关窗才允许真的关。
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
+/// 把主窗口从托盘里找回来：还原 → 显示 → 提到前台。
+///
+/// 三个动作各管一件事，缺一个都有问题：`unminimize` 管"从任务栏最小化里出来"，
+/// `show` 管"从托盘隐藏态回来"，`set_focus` 管"别只闪一下又被人盖住"。
+/// 任何一步失败都吞掉 —— 窗口已经没了（比如正在退出）时不该 panic。
+fn show_main_window(app: &tauri::AppHandle) {
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let _ = win.unminimize();
+    let _ = win.show();
+    let _ = win.set_focus();
+}
 
 /// 小登录窗的尺寸（逻辑像素）。
 ///
@@ -219,6 +241,16 @@ const LOGIN_WINDOW_CHROME: &str = r#"
 
 pub fn run() {
     tauri::Builder::default()
+        /*
+         * 单实例必须注册在**最前面**（插件的硬要求）：第二个实例在这一步就把参数转给
+         * 第一个实例、自己退出，窗口根本不会建出来。
+         *
+         * 回调做的事：把已经活着的那个窗口翻出来。场景是"开机自启已经开着一个，
+         * 用户又双击了桌面图标"—— 看到同一个窗口抬到前台，而不是两个窗口抢同一个服务。
+         */
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            show_main_window(app);
+        }))
         .invoke_handler(tauri::generate_handler![pick_directory, pick_file])
         .setup(|app| {
             // 起控制面（最多等 45 秒）。这段时间还没有窗口 —— 用户看到的是"程序正在启动"。
@@ -472,6 +504,84 @@ pub fn run() {
             align_background_with_theme(&win);
 
             /*
+             * ───────────────── 托盘 · 关闭即收起（2026-12-01）─────────────────
+             *
+             * 用户原话："我需要窗口，退出退到托盘态。就是常规软件的那种做法。"
+             * 也就是微信 / QQ / Discord 那套：× 不等于退出，只是把窗口收起来；
+             * 托盘图标常驻，左键点它把窗口找回来，右键菜单里才有真正的「退出」。
+             *
+             * 为什么这一步非有不可（不只是体验）：窗口一关 → 没有窗口了 →
+             * `RunEvent::ExitRequested` → `shell::stop()` 把控制面一起收掉，
+             * 手机端和局域网里别的设备会立刻断连。收藏到托盘意味着**服务继续在跑**，
+             * 和"关掉软件"是两件不同的事。
+             *
+             * 图标用 icons/icon.png（512×512，靠系统缩放出 16/32 各档）：
+             * 不开 image-png feature 的话 Image::from_bytes 不认 PNG。
+             */
+            let tray_show = MenuItem::with_id(app, "tray-show", "打开班底", true, None::<&str>)?;
+            let tray_quit = MenuItem::with_id(app, "tray-quit", "退出班底", true, None::<&str>)?;
+            let tray_menu = Menu::with_items(app, &[&tray_show, &tray_quit])?;
+            TrayIconBuilder::with_id("bandi-tray")
+                .icon(tauri::image::Image::from_bytes(include_bytes!(
+                    "../icons/icon.png"
+                ))?)
+                .tooltip("班底")
+                .menu(&tray_menu)
+                /*
+                 * 左键直接开窗、右键才弹菜单 —— Windows 上绝大多数托盘程序是这个手感
+                 * （默认行为是左键也弹菜单，那样点一下只会看到两条菜单，开不了窗）。
+                 */
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "tray-show" => show_main_window(app),
+                    "tray-quit" => {
+                        /*
+                         * 先立旗、再收摊、最后退出。
+                         *
+                         * 立旗：`CloseRequested` 的拦截认这个旗，不立的话 `exit` 会在
+                         * "最后一个窗口关闭"那一步被自己挡住，变成点了退出没反应。
+                         * 收摊：`shell::stop()` 幂等（拿不到子进程就直接返回），
+                         * 这里先收一次是为了不依赖事件循环一定走到 `RunEvent::Exit` ——
+                         * 万一没走到，控制面就成了没人管的孤儿进程。
+                         */
+                        QUITTING.store(true, Ordering::SeqCst);
+                        shell::stop();
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_main_window(tray.app_handle());
+                    }
+                })
+                .build(app)?;
+
+            /*
+             * 关闭按钮的拦截。
+             *
+             * 前端三颗窗口按钮走的是 `win.close()`（`titlebar.mjs` 与登录窗注入的
+             * `LOGIN_WINDOW_CHROME`），所以这里拦 `CloseRequested` 就够，前端一行不用改。
+             *
+             * `prevent_close()` 之后必须**显式 hide()**：只拦不藏，窗口会留在原地不动，
+             * 看起来就是"点了没反应"。
+             */
+            let win_for_close = win.clone();
+            win.on_window_event(move |event| {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    if !QUITTING.load(Ordering::SeqCst) {
+                        api.prevent_close();
+                        let _ = win_for_close.hide();
+                    }
+                }
+            });
+
+            /*
              * 隐藏期就把窗口摆成「最大化后的几何」—— 这是 2026-10-22 修「启动闪一下」的关键一步，
              * 原因写在这条函数自己的注释里。只在 Windows 上做（Win32 调用）。
              * 只有自绘标题栏（无边框）这条路才摆：错误页是带原生栏的普通窗口，SetWindowPos
@@ -512,7 +622,14 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("启动桌面薄壳失败")
         .run(|_app, event| {
-            // 关窗 / 退出：让 Node 那半收摊（它按"还有没有别的窗口在用"判断收不收，见 shell.mjs）
+            /*
+             * 真正的退出只有两条路会走到这儿：
+             *   · 托盘菜单「退出班底」→ `app.exit(0)`；
+             *   · 系统关机 / 注销（窗口被系统强关）。
+             *
+             * 点窗口的 × **不会**进来 —— 那条在 setup 里被 `CloseRequested` 拦成 hide 了。
+             * 收摊仍然交给 Node 那半（它按"还有没有别的窗口在用"判断，见 shell.mjs）。
+             */
             if let tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit = event {
                 shell::stop();
             }

@@ -34,7 +34,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { repoRoot } from './config.mjs';
+import { repoRoot, mirrorFirst } from './config.mjs';
 import { platformVersion } from './local-mode.mjs';
 
 /** 只认这一个仓库 —— 版本与安装包必须来自同一处，别给"换个源"留口子 */
@@ -48,8 +48,18 @@ const DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000;
 /**
  * 下载兜底：直连 GitHub 在国内经常几十 KB/s 甚至断流。gh-proxy 的转发前缀
  * 与「外部件」那条下载是同一个用法（externals.mjs 的 mirrors），一条不通换下一条。
+ *
+ * 顺序跟随「设置 › 偏好设置 › 网络 › 国内镜像」（config.mirrorFirst，2026-12-01 晚
+ * 从插件页提升为全局偏好）：开 = 镜像先试，关 = 直连先试。**另一个永远在队列里兜底** ——
+ * 开关只是排序，不是"能不能用"。
  */
 const DOWNLOAD_MIRRORS = ['https://gh-proxy.com/'];
+
+/** 直连 / 镜像两种拼法，按开关排序 */
+function orderedUrls(url) {
+  const mirrored = DOWNLOAD_MIRRORS.map((p) => `${p.replace(/\/+$/, '')}/${url}`);
+  return mirrorFirst() ? [...mirrored, url] : [url, ...mirrored];
+}
 
 let checkCache = null; // { at, data }
 
@@ -104,20 +114,46 @@ function pickAssets(assets) {
 }
 
 /**
+ * 问 GitHub 要"最新正式 release"的 JSON。
+ *
+ * 也跟随「国内镜像」开关（2026-12-01）：`api.github.com` 在国内常常直接超时，
+ * 开镜像时先让 gh-proxy 转发这条 —— 跟 externals.mjs 查版本是同一个拼法。
+ * 镜像可能返回 HTML 或 403（中转站限流），所以**每一条都要验是不是真 JSON**，
+ * 验不过就换下一条，全失败才抛 —— 抛的时候带上两边各自的错，别只说"失败了"。
+ */
+async function fetchRelease() {
+  const fails = [];
+  for (const url of orderedUrls(API_RELEASE)) {
+    const tag = url === API_RELEASE ? '直连' : '镜像';
+    try {
+      const res = await fetch(url, {
+        headers: { accept: 'application/vnd.github+json', 'user-agent': UA },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const rel = await res.json();
+      if (!rel || typeof rel !== 'object' || !rel.tag_name) throw new Error('返回的不是 Release JSON');
+      return rel;
+    } catch (e) {
+      fails.push(`${tag}：${e.message}`);
+    }
+  }
+  throw new Error(`GitHub 返回不了最新版（${fails.join('；')}）`);
+}
+
+/**
  * 查最新版（带 10 分钟缓存；`force` 是"现在就去查"用）。
  *
  * 失败一律照实抛：调用方（前端）静默忽略就好 —— 检查更新失败不该在界面上吵闹，
  * 更不能让"没查到"被当成"已是最新"（那是两件事）。
+ *
+ * 缓存不用跟着镜像开关失效：缓存的是**版本数据**（跟从哪条路查到无关），
+ * 开关只决定下次真去查的时候走哪条先。
  */
 export async function checkLatest({ force = false } = {}) {
   if (!force && checkCache && Date.now() - checkCache.at < CHECK_TTL_MS) return checkCache.data;
 
-  const res = await fetch(API_RELEASE, {
-    headers: { accept: 'application/vnd.github+json', 'user-agent': UA },
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!res.ok) throw new Error(`GitHub 返回 HTTP ${res.status}`);
-  const rel = await res.json();
+  const rel = await fetchRelease();
   const latest = String(rel?.tag_name ?? '').replace(/^v/i, '');
   if (!latest) throw new Error('Release 里没有版本号');
   const { exe, sums } = pickAssets(rel.assets);
@@ -167,11 +203,9 @@ function setJob(patch) {
 
 /* ------------------------------------------------------------------ 下载 */
 
-/** 一条一条试：直连 → 镜像前缀（跟 externals-install.mjs 一个拼法） */
+/** 一条一条试：按「国内镜像」开关排序（镜像先 / 直连先），另一条兜底 */
 function downloadUrls(url) {
-  const out = [url];
-  for (const prefix of DOWNLOAD_MIRRORS) out.push(`${prefix.replace(/\/+$/, '')}/${url}`);
-  return out;
+  return orderedUrls(url);
 }
 
 async function downloadOne(url, dest, onBytes) {
@@ -229,16 +263,28 @@ async function sha256Of(file) {
 /**
  * 校验安装包（Release 里 `SHA256SUMS-v<ver>.txt` 是 `sha256sum` 的输出格式：
  * `<hash>  <文件名>`，两空格）。拿不到清单就返回 null —— **不冒充校验过**。
+ *
+ * 清单也按镜像开关排序：几十字节的小文件，被墙时同样会卡 20 秒；
+ * 但**拿不到不该让升级失败**（返回 null 就是"未校验"），所以这里默默换下一条。
  */
 async function verifyPackage(file, sumsUrl, assetName) {
   if (!sumsUrl) return null;
-  const res = await fetch(sumsUrl, {
-    headers: { 'user-agent': UA },
-    redirect: 'follow',
-    signal: AbortSignal.timeout(20000),
-  });
-  if (!res.ok) return null;
-  const text = await res.text();
+  let text = null;
+  for (const url of orderedUrls(sumsUrl)) {
+    try {
+      const res = await fetch(url, {
+        headers: { 'user-agent': UA },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(20000),
+      });
+      if (!res.ok) continue;
+      const t = await res.text();
+      if (t.includes(assetName)) { text = t; break; }
+    } catch {
+      /* 换下一条：校验清单取不到不是升级失败的理由 */
+    }
+  }
+  if (!text) return null;
   const line = text.split(/\r?\n/).find((l) => l.includes(assetName));
   if (!line) return null;
   const want = line.trim().split(/\s+/)[0]?.toLowerCase();

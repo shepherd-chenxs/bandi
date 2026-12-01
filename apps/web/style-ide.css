@@ -359,14 +359,8 @@ button.gr-pr-check:hover { background: var(--side); }
 .switch.sm { width: 32px; height: 18px; }
 .switch.sm > span::after { width: 12px; height: 12px; top: 3px; left: 3px; }
 .switch.sm input:checked + span::after { transform: translateX(14px); }
-/* 插件页页头的「国内镜像」开关（2026-12-01 用户："加一个国内镜像的开关，打开开关优先使用国内镜像"）：
-   字 + 小开关一组，放在「导入本地包」左边。
-   ⚠️ `margin: 0 12px 0 0` 不能省：全局 `label` 带了 `margin: 12px 0 4px`（style-ide.css 的
-   表单规则），flex 居中时上下边距不等会把整组往下推 4px —— 用户两次说"有点低、没有竖直居中"
-   就是它。这里必须显式清掉。 */
-.plg-mirror { display: flex; align-items: center; gap: 7px; margin: 0 12px 0 0;
-  font-size: 12.5px; color: var(--dim); cursor: pointer; user-select: none; }
-.plg-mirror:hover { color: var(--text); }
+/* 插件页页头那颗「国内镜像」开关 2026-12-01 晚撤掉了（提升成「设置 › 偏好设置 › 网络」
+   的全局偏好，管外部件 + 班底自身更新）。`.plg-mirror` 的死样式一并删掉，别再照着它加回来。 */
 
 /* 定时任务卡片（2026-10-20 用户要求"做成卡片"）：原来整页就一条横幅，
    任务一多各贴各的、右边的按钮离名字十万八千里。改成自适配卡网格，
