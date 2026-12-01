@@ -40,7 +40,14 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          # 钉死补丁版本，别用 '22'（2026-12-01 v1.8.0 首次发版踩的）：
+          # '22' 会拿到 runner 当刻最新的 22.x（那天是 22.23.5）。better-sqlite3 的
+          # prebuilt 按 ABI 找（node 22 = 127），那版没踩上、回退到 node-gyp，而
+          # runner 的 VS 18 不在 node-gyp 的版本表里
+          # （unknown version "undefined" found at ...\Visual Studio\18\Enterprise）→ 编译失败。
+          # 22.21.0 与 fetch-node.mjs 的 DEFAULT_VERSION 同一个号：构建用的 node
+          # 与装进包里的 node 是同一条 ABI 线。
+          node-version: '22.21.0'
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -66,9 +73,47 @@ jobs:
             throw "tag 是 ${{ github.ref_name }}，但 version.json 是 $want —— 版本真源唯一，先改 version.json 再打 tag。"
           }
 
-      - name: 装依赖（better-sqlite3 的原生模块随包分发）
-        # Node 版本必须与下面 fetch-node 取的 22.x 同一 ABI 线，否则原生模块装不进包
-        run: npm ci
+      - name: 装依赖（不跑原生编译）
+        # 为什么拆成两步（2026-12-01 发 v1.8.0 时踩的）：
+        # `npm ci` 会在 install 阶段跑 better-sqlite3 的 `prebuild-install || node-gyp rebuild`。
+        # prebuilt 一旦没取到，就直接掉进 node-gyp；而 runner 上是 VS 18，node-gyp 11.5 的
+        # find-visualstudio 还不认识它（unknown version "undefined"）—— 两条路同时断，
+        # 报错只剩一句 "No prebuilt binaries found"，看不出到底是网络还是编译器。
+        # 这里先用 --ignore-scripts 把依赖装齐（必成功、秒级），原生模块单独一段处理。
+        run: npm ci --ignore-scripts
+
+      - name: better-sqlite3 原生模块（prebuilt 优先 → 重试 → 直下 Release 包）
+        # 三道，一道比一道确定：
+        #   ① npm rebuild：正常走 prebuild-install，命中的话几秒结束；
+        #   ② 取不到就再试两次 —— runner 到 github.com 的下行偶尔限流/超时，重试常常就过了；
+        #   ③ 还不行就按 ABI 直接下那个 tar.gz。prebuild 的文件名是
+        #      `better-sqlite3-v<ver>-node-v<abi>-win32-x64.tar.gz`，abi 取自本机的
+        #      process.versions.modules（node 22 = 127）—— 不查 release 列表、不过 API 鉴权，
+        #      绕开 prebuild-install 里所有会失败的分支。
+        # 最后必须 require 一次：文件在 ≠ 能加载，这一步才是"包里的原生模块真能用"。
+        shell: pwsh
+        run: |
+          $mod = 'node_modules/better-sqlite3'
+          $bin = Join-Path $mod 'build/Release/better_sqlite3.node'
+          for ($i = 1; $i -le 3; $i++) {
+            if (Test-Path $bin) { break }
+            Write-Host "第 $i 次尝试 npm rebuild better-sqlite3"
+            npm rebuild better-sqlite3
+            if (Test-Path $bin) { break }
+            Start-Sleep -Seconds 5
+          }
+          if (-not (Test-Path $bin)) {
+            $ver = node -p "require('./$mod/package.json').version"
+            $abi = node -p "process.versions.modules"
+            $url = "https://github.com/WiseLibs/better-sqlite3/releases/download/v$ver/better-sqlite3-v$ver-node-v$abi-win32-x64.tar.gz"
+            Write-Host "npm rebuild 没成，直接下 prebuilt：$url"
+            curl.exe -L --retry 5 --retry-delay 5 -o bsqlite3-prebuilt.tar.gz $url
+            if ($LASTEXITCODE -ne 0) { throw "下载 prebuilt 失败（curl $LASTEXITCODE）：$url" }
+            # tar 里就是 build/Release/…，解到包根目录
+            tar -xzf bsqlite3-prebuilt.tar.gz -C $mod
+          }
+          if (-not (Test-Path $bin)) { throw "better_sqlite3.node 还是没有 —— 看上面三段日志" }
+          node -e "const D=require('better-sqlite3');const d=new D(':memory:');if(d.prepare('select 1 as x').get().x!==1)throw new Error('查询结果不对');console.log('better-sqlite3 可用（ABI', process.versions.modules, '）')"
 
       - name: 取 Node 运行时（安装包必须自带，不许要求用户自装）
         run: node apps/desktop/fetch-node.mjs
