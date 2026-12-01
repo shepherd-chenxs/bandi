@@ -123,7 +123,7 @@ jobs:
 
       - name: 出安装包
         working-directory: apps/desktop
-        run: npx --yes @tauri-apps/cli@2 build
+        run: npx --yes @tauri-apps/cli@2.12.6 build --bundles nsis
 
       - name: 规范成 ASCII 资产名（GitHub 会把中文资产名吃掉，2026-10-16 实测：班底_ → _）
         shell: pwsh

@@ -5,7 +5,7 @@
   "identifier": "app.local.desktop-shell",
   "build": {
     "beforeDevCommand": "",
-    "beforeBuildCommand": "",
+    "beforeBuildCommand": "desktop\\binaries\\node.exe desktop\\stage-runtime.mjs",
     "frontendDist": "http://127.0.0.1:18787/"
   },
   "app": {
@@ -18,7 +18,8 @@
   "bundle": {
     "active": true,
     "targets": [
-      "nsis"
+      "nsis",
+      "msi"
     ],
     "icon": [
       "icons/icon.ico"
@@ -50,6 +51,11 @@
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico",
         "installerHooks": "installer-hooks.nsh"
+      },
+      "wix": {
+        "language": [
+          "zh-CN"
+        ]
       }
     }
   }
