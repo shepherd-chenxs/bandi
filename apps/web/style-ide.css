@@ -1372,8 +1372,13 @@ body:not(.mb-narrow) #groupView .mgrid { grid-template-columns: repeat(6, 1fr); 
 /* 提示里嵌的命令/键名（`-c`、`--patch`）：给个浅底，免得跟正文糊成一片 */
 .hint-line code { background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
 
-/* ---------- 插件（设置 → 插件） ---------- */
+/* ---------- 插件 / 连接器（设置 → 扩展：2026-12-02 P1 合成一页两段） ---------- */
 .plg-hidden { display: none; }
+/* 类型段（插件 / 连接器）：这一档换的是"看哪件事"，不是"筛哪一批" —— 比下面的
+   已安装/公开 大一档、宽一点，视觉上先分组再筛。 */
+.ext-seg { margin-bottom: 14px; }
+.ext-seg button { padding: 5px 22px; }
+.ext-seg button.on { font-weight: 600; }
 .plg-tabs { margin-bottom: 18px; }
 /* 主从详情里的页签（远程连接：连接信息 / 引导，2026-10-26 用户："做成 tab"）：
    紧跟标题行，上下边距比整页页签收一档 —— `.tabs` 自带 18/22px，在详情里会顶出一道空档。 */

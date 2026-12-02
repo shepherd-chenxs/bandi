@@ -308,10 +308,18 @@ export function renderList() {
     const groups = settingsGroups();
     /* 页头那个搜索框在设置页一直是**死的**（这个分支从来没读过 q）：框在那儿、
        点进去能打字、列表一个都不动。手机上尤其刺眼（2026-10-31 顺手接上）——
-       按分节标题过滤，命中为空的组整个不画。桌面左栏共用同一份结果。 */
-    const hit = (t) => !q || String(t).toLowerCase().includes(q);
+       按分节标题过滤，命中为空的组整个不画。桌面左栏共用同一份结果。
+       2026-12-02 P1：**标题之外也认副标题与关键词**（条目元组第 3、5 位）——
+       用户找的是功能名不是菜单名，搜「MCP」「备份」「更新」都该命中；
+       只认标题的话，这几个词一个都搜不出来（条目从 10 条收到 4 条后更明显）。 */
+    const hit = (...parts) =>
+      !q || parts.some((t) => t && String(t).toLowerCase().includes(q));
     const shown = groups
-      .map((g) => ({ title: g.title, icon: g.icon, items: g.items.filter(([, t]) => hit(t)) }))
+      .map((g) => ({
+        title: g.title,
+        icon: g.icon,
+        items: g.items.filter((it) => hit(it[1], it[2], it[4])),
+      }))
       .filter((g) => g.items.length);
     /* 占位文案说明作用域（2026-11-02 二十八改）：这一栏搜的是**设置项标题**，
        写「搜索设置」比光秃秃的「搜索」明确。换栏时 state.setNav 会归位默认值。 */

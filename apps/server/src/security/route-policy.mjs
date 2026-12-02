@@ -252,6 +252,13 @@ export const ROUTES = [
   { id: 'ssh.hostkey', m: ['POST'], path: p('/api/ssh/servers', id1, 'hostkey'), auth: 'session', note: '清本机主机指纹并重测（弹窗「更新指纹并重试」按钮）；这是"我确认服务器换过身份"的操作' },
   { id: 'workspace.file', m: ['GET', 'POST'], path: p('/api/workspace/file'), auth: 'session' },
   { id: 'open.path', m: ['POST'], path: p('/api/open'), auth: 'session' },
+  /*
+   * 诊断（2026-12-02 P2）：「关于」页的「复制诊断信息」「打开日志目录」。
+   * 读的只回版本 / 系统 / 路径 / 日志清单（**不含任何凭据**，见 routes/diagnostics.mjs 头注释）；
+   * open 只是在**本机**拉起一次文件管理器，handler 里另判绑定地址与目录存在性。
+   */
+  { id: 'diagnostics.info', m: ['GET'], path: p('/api/diagnostics'), auth: 'session' },
+  { id: 'diagnostics.open', m: ['POST'], path: p('/api/diagnostics/open'), auth: 'session' },
   { id: 'fs.dirs', m: ['GET'], path: p('/api/fs/dirs'), auth: 'session', note: '任意目录列举 = 摸操作员整块磁盘' },
   { id: 'plugins.list', m: ['GET'], path: p('/api/plugins'), auth: 'session' },
   { id: 'plugin.action', m: ['POST'], path: p('/api/plugins', id1, '(?:install|enable|disable)'), auth: 'session', note: '插件装卸 = 在总机上落代码' },

@@ -1479,12 +1479,18 @@ html.tb-shell body:has(#pluginView.shown .fixed-head)::after { top: var(--tb-h);
 .me-k { flex: none; font-size: 12.5px; color: var(--dim); }
 .me-v { flex: 1; min-width: 0; font-size: 12.5px; text-align: right; word-break: break-all; }
 .me-v-mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
-/* 「本机信息」卡底的去路（2026-12-02）：这张卡是只读的，要改运行时/数据得去设置 ——
-   一条居中的文字链接，比让人自己回左栏找「设置」明确。只在桌面出现（手机那版在设置页内）。 */
-.me-dev-more { display: block; width: 100%; margin-top: 8px; padding: 9px 0; border: 0;
-               border-radius: 8px; background: var(--rail-hover); color: var(--accent);
-               font: inherit; font-size: 12.5px; cursor: pointer; }
-.me-dev-more:hover { background: var(--active); }
+/* 「本机信息」卡底的去路已撤（2026-12-02 P2）：「我的」右栏换成了账号信息 + 快捷入口，
+   机器的事统一归「设置 › 这台机器」。那张只读卡连着这条链接一起下线，别再复活。 */
+/* 右栏「快捷入口」行（2026-12-02 P2）：复用 .me-kv 的行高与分割线，只是整行可点 ——
+   左侧是去哪、右侧一句它管什么、末尾 chevron。按钮化而不是 div：键盘能 Tab 到。 */
+.me-link { width: 100%; border: 0; background: transparent; color: inherit; font: inherit;
+           text-align: left; cursor: pointer; }
+.me-link:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.me-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.me-v-dim { color: var(--dim); }
+/* chevron（2026-12-02）：桌面右栏与手机设置行共用一个字形。手机那几处另有窄屏覆盖，
+   这里只给一条基线 —— 不加的话 <i> 会按斜体正文渲染。 */
+.me-chevron { flex: none; font-style: normal; font-size: 15px; line-height: 1; color: var(--dim); }
 /* 退场整行：退出登录是"走人"的动作 —— 文字染 --bad、hover 才铺淡红底；
    断开连接/去登录是中性动作，不染。
    （桌面 2026-11-21 起动作收进左侧身份卡 .me-side-btn —— 这套只剩手机

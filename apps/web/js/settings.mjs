@@ -1,8 +1,8 @@
 /* settings.mjs —— 设置、关于。
  * 2026-10-22 由 app.js（15537 行单文件）拆出，原生 ESM、无打包器；逻辑逐字搬运。 */
 import { esc, setRoute, setTheme, toast } from './shell.mjs';
-import { api, dt, failHtml, initial, post, showFail, wireDialogHead } from './ui.mjs';
-import { headRow, renderConnectors, renderPlugins, renderRuntimes, rtLoading } from './connectors.mjs';
+import { api, copyPlainText, dt, failHtml, initial, post, showFail, wireDialogHead } from './ui.mjs';
+import { headRow, renderConnectors, renderExtensions, renderPlugins, renderRuntimes, rtLoading } from './connectors.mjs';
 import { openRemotePage, setPluginRerender } from './experts.mjs';
 import { askText, confirmDo } from './machine.mjs';
 import { renderList, showView } from './contacts.mjs';
@@ -71,14 +71,6 @@ const THEME_OPTS = [
   ['dark', '深色'],
 ];
 /* themeLabel 已随 2026-11-17 主题行改分段开关退场：不再有"值"文案可显示 */
-
-/*
- * 机器信息行渲染（2026-11-11 收拢到模块级）：「我的」页的桌面「这台机器」卡
- * 与手机「我的 › 设置」子页的「这台机器」卡共用同一行写法，别再各抄一份。
- * 「实例标识」给等宽（.me-v-mono）—— 排查用的 id，换行难读。
- */
-const machineRowHtml = ([k, v]) =>
-  `<div class="me-kv"><span class="me-k">${esc(k)}</span><span class="me-v ${k === '实例标识' ? 'me-v-mono' : ''}">${esc(v)}</span></div>`;
 
 /*
  * 手机端「这台机器」三行（2026-11-07 起）：系统 / 版本**分开** —— 窄屏一行放不下
@@ -175,7 +167,17 @@ export async function openMe() {
   showView('settings');
   setListTitle('我的');
   const id = meIdentity();
-  const { isUser, nick, phoneText, displayName } = id;
+  const { who, isUser, nick, phoneText, displayName } = id;
+  /*
+   * 登录方式（2026-12-02 P2）：`via` 只在**不是真登录**时由服务端带出（/api/me 注释）。
+   *   · hub        —— 走中枢账号登录（正常形态，多数人看到的是这个）；
+   *   · local-key  —— 本机钥匙（数据目录 token）代表机主；
+   *   · loopback   —— 回环免登录信任（单机形态）。
+   * 这一行是「我的」页唯一说得出"我是怎么进来的"的地方 —— 排查"为什么点退出没反应"
+   * 时第一眼看的就是它。
+   */
+  const viaLabel =
+    who?.via === 'local-key' ? '本机钥匙' : who?.via === 'loopback' ? '本机免登录' : '中枢账号';
   const avaHtml = avatarHtml(id);
   /*
    * 「有没有登录态可退」（2026-11-01 实报：回环形态点退出登录没反应）。
@@ -197,13 +199,10 @@ export async function openMe() {
   /*
    * 当前机器的信息（2026-11-07）：`/api/hello` 描述**服务着这个页面的机器** ——
    * 桌面 App / 本机浏览器里它就是"这台电脑"；手机浏览器里它是被访问的那台班底机。
-   * 拉不到（旧服务 / 网络断）就整卡不画，别画一行全是"—"的空卡。
    *
-   * 「系统」也用 `hello.os`（2026-11-07 用户实报）：原来取 `navigator.platform`，
-   * 那是**看页面那台电脑**的平台 —— 在 Windows 上远程看 Linux 主机会显示 Win32，
-   * 跟这张卡「这台机器」的名头对不上。系统只有服务端自己知道，由它报。
-   * 桌面四行里系统与版本并成一行（卡宽够）。手机那三行 2026-12-02 起画在
-   * **设置 › 这台机器**页顶部（connectors.mjs 的 renderDeviceList），这里只留桌面版。
+   * 2026-12-02 P1：这些行从「我的」页**撤走**了 —— 机器的事统一归「设置 › 这台机器」
+   * （那页顶部有一条摘要行：版本 · 系统 · 地址 · 上次备份）。同一件事在三个地方各画一遍
+   * 正是这次要收的口子：这里留一个只读副本，人就会在两处之间找"哪个能改"。
    */
   const hello = await api('/api/hello').catch(() => null);
   /*
@@ -216,24 +215,6 @@ export async function openMe() {
    */
   const nativeShell = typeof window.BandiShell !== 'undefined' ? window.BandiShell : null;
   const shell = nativeShell ? { native: true } : (window.__BANDI_SHELL__ ?? null);
-  /*
-   * 机器信息（2026-11-07）：桌面四行，系统与版本并成一行（卡宽够，
-   * "Linux 6.x x64 · 班底 v1.5.x" 一行读得完）。手机不在这页画 —— 三行版式在
-   * 「设置 › 这台机器」页顶部，这里算出来也不会用。
-   */
-  /*
-   * 外网访问（2026-11-08 接入，同日随 frp 内置下线删除）：隧道归外部管之后，
-   * 服务端无从知道它通不通，继续画就是猜 —— 状态行整块退场。
-   */
-  const machineAll = hello
-    ? [
-        ['设备名', hello.hostname || hello.label || '—'],
-        ['系统 / 版本', `${hello.os || '未知'}${hello.version ? ` · 班底 v${hello.version}` : ''}`],
-        ['本机地址', location.host || '—'],
-        ['实例标识', hello.instanceId || '—'],
-      ]
-    : [];
-  const machineRows = machineAll.map(machineRowHtml).join('');
   /* 信箱未读数：hero 右上角那颗红点（me-inbox-dot）用；与左栏角标同源（S.noticesUnread） */
   const inboxUnread = Number(S.noticesUnread) || 0;
   /*
@@ -371,17 +352,42 @@ export async function openMe() {
         </aside>
         <div class="me-main">
           ${
-            /* 本机信息（2026-11-07 建，2026-12-02 改名）：原来是「这台机器」——
-               与设置左栏那个**管理入口**同名不同物（一个只读展示、一个能改运行时与数据）。
-               改名后语义清楚：这里是"信息"，要动它去设置。卡底给一条明确去路，
-               免得人在这张只读卡上找开关。 */
-            machineRows
-              ? `<section class="set-sec me-dev-sec">
-                   <div class="set-head"><b>本机信息</b><span class="set-tag">只读</span></div>
-                   <div class="me-dev-box">${machineRows}</div>
-                   <button type="button" class="me-dev-more" id="meDevMore">在设置里管理 ›</button>
+            /* 账号信息（2026-12-02 P2）：右栏原来只有一张只读的「本机信息」卡，
+               而机器的事 2026-12-02 起统一归「设置 › 这台机器」（那一页顶部有摘要行）。
+               这里换成本页真正该回答的问题 —— **我是谁、我从哪进来**：
+               账号与昵称身份卡上已经有了，但"登录方式"（中枢账号 / 本机钥匙 / 本机免登录）
+               只有这里说得出；昵称显示全名而不是头像首字，便于核对。
+               只读：改昵称点身份卡上的铅笔，改密码在身份卡底部。 */
+            isUser
+              ? `<section class="set-sec">
+                   <div class="set-head"><b>账号</b><span class="set-tag">只读</span></div>
+                   <div class="me-dev-box">
+                     <div class="me-kv"><span class="me-k">账号</span><span class="me-v">${esc(phoneText)}</span></div>
+                     <div class="me-kv"><span class="me-k">昵称</span><span class="me-v">${nick ? esc(nick) : '未设置'}</span></div>
+                     <div class="me-kv"><span class="me-k">登录方式</span><span class="me-v">${esc(viaLabel)}</span></div>
+                   </div>
                  </section>`
               : ''
+          }
+          ${
+            /* 快捷入口（2026-12-02 P2）：右栏下半原来大片留白。这三条是"从身份出发最常去的地方"
+               —— 桌面左栏虽然也有，但要跨栏再扫一遍；这里一步到位，且带一句它管什么。
+               走 mb-nav（换一级栏）+ 先写 S.settingsSection，桌面左栏才会跟着高亮，
+               与 openMe 里那条「在设置里管理」同一套路（只调 openSettings 会只换右半屏）。 */
+            `<section class="set-sec">
+               <div class="set-head"><b>快捷入口</b></div>
+               <div class="me-dev-box">
+                 <button type="button" class="me-kv me-link" data-me-go="prefs">
+                   <span class="me-k">偏好设置</span><span class="me-v me-v-dim">主题与外观</span><i class="me-chevron" aria-hidden="true">›</i>
+                 </button>
+                 <button type="button" class="me-kv me-link" data-me-go="runtimes">
+                   <span class="me-k">这台机器</span><span class="me-v me-v-dim">运行时 · 数据管理</span><i class="me-chevron" aria-hidden="true">›</i>
+                 </button>
+                 <button type="button" class="me-kv me-link" data-me-go="about">
+                   <span class="me-k">关于与更新</span><span class="me-v me-v-dim">版本 · 检查更新 · 诊断</span><i class="me-chevron" aria-hidden="true">›</i>
+                 </button>
+               </div>
+             </section>`
           }
         </div>
       </div>
@@ -476,15 +482,18 @@ export async function openMe() {
     document.dispatchEvent(new CustomEvent('mb-nav', { detail: { nav: 'settings' } }));
   });
   /*
-   * 「本机信息」卡底的「在设置里管理 ›」（2026-12-02）：落到设置 › 这台机器。
+   * 右栏「快捷入口」（2026-12-02 P2）：落到对应的设置分节。
    * 桌面左栏是一级栏 —— 光调 openSettings 只换右主区、左栏还亮「我的」，看着像没切过去。
    * 所以先把分节写进 S.settingsSection，再派一次换栏（mobile.mjs 的 mb-nav 监听
    * 在桌面上同样生效，它转成 setNav('settings')，state 的 settings 分支会读这个分节）。
+   * 原先只有 da 一条（#meDevMore「在设置里管理」），P2 起三条一个口子。
    */
-  $('meDevMore')?.addEventListener('click', () => {
-    S.settingsSection = 'runtimes';
-    document.dispatchEvent(new CustomEvent('mb-nav', { detail: { nav: 'settings' } }));
-  });
+  for (const el of $('settingsView')?.querySelectorAll('[data-me-go]') ?? []) {
+    el.addEventListener('click', () => {
+      S.settingsSection = el.dataset.meGo;
+      document.dispatchEvent(new CustomEvent('mb-nav', { detail: { nav: 'settings' } }));
+    });
+  }
   /*
    * 兜底：正常进不到这个分支（面板门前移到登录页，见 auth.mjs 的 wantsPanelHtml），
    * 万一从令牌通道挤进来，至少给一条出路 —— 别再摆一段讲实现细节的说明。
@@ -847,71 +856,62 @@ function openPasswordDialog() {
 
 /**
  * 设置左栏那一列分节：**分组版**（2026-10-29 用户定稿："设置页各项乱糟糟的" → 分区）。
- * 十个分节收成五组，顺序 = 左栏顺序；组头在左栏画成灰字分段标题（contacts.mjs 渲染），
- * 每组两件事，扫一眼就知道"哪类东西在哪儿"，不用在一列平铺里从头找到尾。
+ *
+ * 2026-12-02 P1：**五组压两组**（外加末尾无组头的「关于」）。分组是要帮人少找，
+ * 不是把 4 个条目切成 5 段 —— 组头比内容还多的时候，它在制造噪音，不是在组织信息。
+ * 收口后只剩一条轴：**改这台机器** / **这台机器能做什么**。
+ * 顺序 = 左栏顺序；组头在左栏画成灰字分段标题（contacts.mjs 渲染）。
+ *
+ * 条目形状：`[key, 标题, 副标题, 图标, 搜索关键词]`。
+ * 关键词（2026-12-02）只服务页头搜索框：条目少的时候靠标题找很快，但用户想找的
+ * 往往是**功能名**而不是菜单名（搜「MCP」「备份」「更新」）。它不参与渲染。
  *
  * 左栏顶上**只写模块名「设置」**，当前是哪个分节写在**右边**的页头里 ——
  * 跟消息/通讯录同一个主从布局（左列是导航，右面是当前页）。
  */
 export const SETTINGS_GROUPS = [
   {
-    title: '通用',
+    /* 「本机」（2026-12-02 P1：五组压两组）：这两条改的东西都**只影响这台机器**
+       —— 外观存在这个浏览器里，运行时/数据管理动的是这台机上的班底。 */
+    title: '本机',
     /* 组头小图标（2026-11-02 用户："加上看看"）：只给组头、单色 currentColor（跟随组头灰）、
        14 viewBox 线性 path —— 条目不加，避免 emoji 墙；组是不可点的分隔标签，图标保持安静。 */
     icon: '<circle cx="5" cy="3.5" r="1.6"/><path d="M2 3.5h1.4M6.6 3.5H12M2 10.5h5.9M11.1 10.5H12"/><circle cx="9.5" cy="10.5" r="1.6"/>',
     items: [
-      ['prefs', '偏好设置', '主题与外观'],
+      ['prefs', '偏好设置', '主题与外观', null, '外观 主题 深色 浅色 缓存 网络 镜像 代理'],
+      /* 「这台机器」（2026-10-21 用户拍板：与「运行时」合并成一页）——
+         2026-11-01 六改：模式卡搬到「手机连接」页（切档不用跨页），这页只剩设备 + 数据管理。
+         总机/分机角色已于 2026-11-09 随多机节点子系统删除；这里只留运行时与数据管理。 */
+      ['runtimes', '这台机器', '运行时 · 数据管理', null, '运行时 版本 系统 数据 备份 快照 导出 导入 远程连接'],
     ],
   },
   {
-    /* 「这台机器」（2026-10-21 用户拍板：与「运行时」合并成一页）——
-       2026-11-01 六改：模式卡搬到「手机连接」页（切档不用跨页），这页只剩设备 + 数据管理。
-       总机/分机角色已于 2026-11-09 随多机节点子系统删除；这里只留运行时与数据管理。 */
-    title: '本机与设备',
-    icon: '<rect x="2" y="2.5" width="10" height="7" rx="1.5"/><path d="M5.5 12h3M7 9.5V12"/>',
-    items: [
-      ['runtimes', '这台机器', '运行时 · 数据管理'],
-      /* 「协作中心」2026-11-07 随协作子系统整体退场（单兵作战，不再有分公司协作）。 */
-    ],
-  },
-  {
-    title: '扩展',
+    /* 「扩展与账号」（2026-12-02 P1）：
+       · 扩展 = 插件 + 连接器（2026-12-02 合成一页两段，左栏只占一行）；
+       · 会话与审计 = 账号名下的登录会话与审计日志。 */
+    title: '扩展与账号',
     icon: '<path d="M7 1.8l1.3 3.9L12.2 7 8.3 8.3 7 12.2 5.7 8.3 1.8 7l3.9-1.3z"/>',
     items: [
-      ['plugins', '插件', '扩展点'],
-      /* 「连接器」独立成节（2026-11-22 用户："加个子菜单，连接器。把宝螺移动过去"）：
-       * 原来连接器和界面插件、独立软件挤在「插件」一面卡墙里（当时用户说不要区分）——
-       * 但现在连接器越装越多，跟"装到班底里的界面插件""自己管自己的独立软件"混在一起，
-       * 找一条 MCP 来源要翻整个卡墙。拆开：插件 = 界面插件 + 独立软件；连接器 = MCP 来源。 */
-      ['connectors', '连接器', 'MCP 与本机能力'],
-      /* 「技能」不再单独成节（2026-11-22 用户拍板）：
-       *   「skill 只是一个过渡期的产品，早晚会被淘汰掉……不需要显示这个模块，主要是以专家的
-       *     方式体现。我需要某个 skill 的能力，直接在对话窗口让某个专家挂上，不再需要从一个
-       *     单独的入口来操作。」
-       * 所以这里只撤**入口**：技能数据、专家/员工身上的挂载、技能卡弹窗全都留着（专家详情要显示
-       * 他挂了哪些技能）。openSettings('skills') 的渲染分支也留着 —— 老深链接和
-       * shell.mjs 的 `skill` 路由还能到，只是左栏不再列。
-       * ⚠️ 别再把它加回来：技能不是一种"要管理的东西"，是专家的一项能力。 */
-    ],
-  },
-  {
-    /* 「账号」（2026-11-07）：中枢账号的会话与审计。
-       2026-12-02 改名「会话与审计」：这页里只有"我的会话"和"审计日志"，密码在「我的」、
-       登录设备在壳里、远程开关在「这台机器」—— 叫「安全」等于承诺了它没有的东西。 */
-    title: '账号',
-    icon: '<path d="M7 1.5l4.8 1.9v3.4c0 3-2 4.7-4.8 5.7C4.2 11.5 2.2 9.8 2.2 6.8V3.4z"/>',
-    items: [
+      /* 插件与连接器的差别是**数据模型**（界面插件/独立软件 vs MCP 来源），一页两段就够，
+         不必占两行 —— 两行的时候组头比内容还多，看着像没整理完。 */
+      ['extensions', '扩展', '插件 · 连接器', null, '插件 连接器 MCP 宝螺 软件 安装 导入'],
       /* 会话列表是"自己的"那半页（服务端只认会话里的 userId）。手机不列（NARROW_HIDDEN）。 */
-      ['security', '会话与审计', '登录会话 · 审计日志'],
+      ['security', '会话与审计', '登录会话 · 审计日志', null, '安全 会话 登录 设备 审计 日志'],
+      /* 「技能」不单独成节（2026-11-22 用户拍板）：
+         「skill 只是一个过渡期的产品，早晚会被淘汰掉……不需要显示这个模块，主要是以专家的
+           方式体现。我需要某个 skill 的能力，直接在对话窗口让某个专家挂上，不再需要从一个
+           单独的入口来操作。」
+         「代码托管」「远程连接」同理在「工作台 → 研发」（2026-10-26）。
+         ⚠️ 别再把这些入口加回来。 */
     ],
   },
   {
-    /* 「关于」拆出「通用」、钉到整列最后（2026-11-04 用户："关于放到最后，加个图标"）——
+    /* 「关于」钉到整列最后（2026-11-04 用户："关于放到最后，加个图标"）——
        版本说明是最低频的入口，不占第一屏。title:null 不画组头，这一行直接落在
        组头的缩进层；行上带一枚 info 小图标（条目级图标的唯一一处，见 contacts.mjs itemIco）。 */
     title: null,
     items: [
-      ['about', '关于', '版本与说明', '<circle cx="7" cy="7" r="5.4"/><path d="M7 6.4v2.8"/><path d="M7 4.1v.01"/>'],
+      ['about', '关于', '版本与说明', '<circle cx="7" cy="7" r="5.4"/><path d="M7 6.4v2.8"/><path d="M7 4.1v.01"/>', '版本 更新 检查更新 升级 诊断 日志'],
     ],
   },
 ];
@@ -984,6 +984,16 @@ export function openSettings(section) {
   /* 旧路由兼容：「数据管理」2026-10-29 起是「这台机器」页底部的一个区，不再是分节 */
   if (section === 'backup') section = 'runtimes';
   /*
+   * 旧路由兼容：「插件」「连接器」2026-12-02 起是「扩展」页的两段（P1）——
+   * 老深链接、存下的 S.settingsSection、别处残留的调用都先落到段上再进页，
+   * 不然 allowed 里找不到这两个 key，会被兜底甩到第一项（偏好设置），
+   * 用户点"连接器"却看到主题开关。
+   */
+  if (section === 'plugins' || section === 'connectors') {
+    S.extSeg = section;
+    section = 'extensions';
+  }
+  /*
    * 「代码托管」「远程连接」已经搬成**工作台研发区的独立整页**（2026-10-26 二改）：
    * 它们不再是设置的分节，直接转发过去。
    * 这里必须**在切设置页之前**拦：老位置（历史深链接、刷新恢复存下的 section、
@@ -1009,6 +1019,9 @@ export function openSettings(section) {
   setListTitle('设置');
   renderList();
   if (S.settingsSection === 'runtimes') return renderRuntimes();
+  if (S.settingsSection === 'extensions') return renderExtensions();
+  /* 老分节名仍兜底：深链接被 openSettings 转成 extensions 了，但 repaintExtensions 等
+     内部调用可能还拿着旧的 S.settingsSection（例如从详情弹窗回来的那次重画） */
   if (S.settingsSection === 'plugins') return renderPlugins();
   if (S.settingsSection === 'connectors') return renderConnectors();
   if (S.settingsSection === 'skills') return renderSkillCards();
@@ -1254,6 +1267,12 @@ export async function renderAbout() {
    */
   const onPhone = document.body.classList.contains('mb-narrow');
   const canUpdate = !onPhone && /^Windows/i.test(h?.os ?? '');
+  /*
+   * 「打开日志目录」（2026-12-02 P2）：只在桌面画 —— 手机上点它等于命令**主机**去开
+   * 资源管理器，而人正拿着手机，那边开了也没人看。服务端还会再判一次"服务是不是
+   * 绑在本机"（局域网形态下这台电脑根本不是主机，接口会回 E2071）。
+   */
+  const canOpenLogs = !onPhone;
 
   $('settingsView').innerHTML = `
     ${headRow('<b>关于</b>')}
@@ -1288,9 +1307,71 @@ export async function renderAbout() {
           </div>
         </div>
       </section>
+      ${
+        /* 诊断（2026-12-02 P2 用户："关于页加『打开日志目录』『复制诊断信息』"）：
+           报障要的三样东西 —— 什么版本、什么环境、日志在哪 —— 现在一句话能给全。
+           「复制」走服务端拼好的那段文本（routes/diagnostics.mjs），不在前端再拼一遍：
+           两处拼装必然漂移，而这段文本是要贴给别人看的。 */
+        `<section class="set-sec">
+           <div class="set-head"><b>诊断</b></div>
+           <div class="set-box">
+             <div class="set-row">
+               <span class="set-label">日志</span>
+               ${canOpenLogs ? '<button type="button" class="btn-sm" id="aboutOpenLogs">打开日志目录</button>' : ''}
+             </div>
+             <div class="set-row"><p class="hint">shell.log 记壳与升级，server.log 记控制面；两个都在数据目录里，和数据库同一个地方。</p></div>
+             <div class="set-row">
+               <span class="set-label">诊断信息</span>
+               <button type="button" class="btn-sm" id="aboutCopyDiag">复制</button>
+             </div>
+             <div class="set-row"><p class="hint">版本、系统、服务地址、数据路径与日志清单 —— 一段文字，粘给谁都能看懂（不含任何凭据）。</p></div>
+           </div>
+         </section>`
+      }
     </div>`;
 
   if (canUpdate) wireAboutUpdate();
+  wireAboutDiagnostics();
+}
+
+/**
+ * 「关于 › 诊断」两颗按钮（2026-12-02 P2）。
+ *
+ * 复制：拿 `/api/diagnostics` 的 `text`（服务端拼好的那段），失败给一句人话 ——
+ *   剪贴板被拒是常事（非安全上下文 / 用户拒绝权限），不能装作复制成功。
+ * 打开日志目录：POST 一下让**服务端**去拉文件管理器（webview 里没有打开目录的 API）。
+ *   服务不在本机时接口回 E2071，原话转给用户；按钮点一次置灰，避免连点开一堆窗口。
+ */
+function wireAboutDiagnostics() {
+  const copyBtn = $('aboutCopyDiag');
+  if (copyBtn) {
+    copyBtn.onclick = async () => {
+      copyBtn.disabled = true;
+      try {
+        const d = await api('/api/diagnostics');
+        const ok = await copyPlainText(d?.text ?? '');
+        toast(ok ? '诊断信息已复制' : '复制失败，请手动选中文本复制', ok ? 'ok' : 'error');
+      } catch (e) {
+        toast(e.message, 'error');
+      } finally {
+        copyBtn.disabled = false;
+      }
+    };
+  }
+  const openBtn = $('aboutOpenLogs');
+  if (openBtn) {
+    openBtn.onclick = async () => {
+      openBtn.disabled = true;
+      try {
+        await api('/api/diagnostics/open', { method: 'POST' });
+      } catch (e) {
+        toast(e.message, 'error');
+      } finally {
+        /* 窗口已经拉起来了，按钮没必要一直灰着 —— 用户可能想再开一次看别的东西 */
+        setTimeout(() => { openBtn.disabled = false; }, 800);
+      }
+    };
+  }
 }
 
 /* ------------------------------------------------- 关于页的「检查更新」 */

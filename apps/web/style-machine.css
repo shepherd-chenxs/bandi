@@ -14,6 +14,17 @@
 
 /* —— 设置 →「这台机器」 —— */
 .machine-path { font-family: ui-monospace, monospace; font-size: 11.5px; overflow-wrap: anywhere; }
+/* 页顶摘要行（2026-12-02 P1）：版本 · 系统 · 服务地址 · 上次备份，一行读完。
+   之前这四件事散在「设置 › 这台机器」和「我的」两张只读卡上 —— 一件事两处说，
+   人就得到两处之间找"哪个能改"。摘要行只做摘要，要点进去改的仍在下面各区。
+   分隔点用伪元素画：条目折行时不至于把 "·" 留在行首成了列表符号。 */
+.dev-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 0;
+           margin: 0 0 18px; font-size: 12.5px; color: var(--dim); }
+.dev-sum > * + *::before { content: '·'; margin: 0 9px; opacity: .55; }
+.dev-sum-v { font-size: 13px; font-weight: 650; color: var(--text);
+             font-variant-numeric: tabular-nums; }
+.dev-sum-addr { font-family: ui-monospace, monospace; font-size: 11.5px; }
+#devSumBak { min-width: 84px; }   /* 异步补上后不把后面的条目挤得跳一下 */
 
 /* ===== 数据管理 —— 「这台机器」页底下的一个区（2026-10-29 从设置独立分节降级）=====
    2026-11-04 重设计：库路径从节头挪到卡上面一行小字（不再跟按钮挤一行）；

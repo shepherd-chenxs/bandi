@@ -1,7 +1,7 @@
 /* connectors.mjs —— 插件、界面插件（市场那部分）、连接器：添加 / 修改、运行时：这台机器页。
  * 2026-10-22 由 app.js（15537 行单文件）拆出，原生 ESM、无打包器；逻辑逐字搬运。 */
 import { esc, toast } from './shell.mjs';
-import { api, failHtml, initial, post } from './ui.mjs';
+import { api, dt, failHtml, initial, post } from './ui.mjs';
 import { setNav } from './state.mjs';
 import { openSettings } from './settings.mjs';
 import { mountRemoteAccessCard } from './securityadmin.mjs';
@@ -170,8 +170,61 @@ const ibtn = (attrs) =>
 
 
 
+/* ---------------------------------------------------------------- 扩展（一页两段）*/
+
+/*
+ * 「设置 › 扩展」（2026-12-02 P1）：插件与连接器**合成一页两段**。
+ *
+ * 为什么合：它们都是"往班底里加东西"，左栏占两行、组头又只有 6 个条目托着，
+ * 看着像两件不相干的事。但**数据模型不同**（界面插件/独立软件 vs MCP 来源），
+ * 所以不是合成一张卡墙，而是同一页里分两段，共用页头与页级动作。
+ *
+ * 实现口径（关键）：两个原渲染函数**不改逻辑**，只把自己画到 `#extMount` 里，
+ * 页头与类型切换由本函数画。判断"是不是被托管"只看模块级的 extHost —— 它只在
+ * renderExtensions 的这一次调用期间非空，退出时 finally 复位，别处（老深链接、
+ * repaintExtensions 的兜底）照旧整页画，两条路都通。
+ */
+let extHost = null;   // 托管渲染目标（#extMount）；空 = 自己画整页
+let extSeq = 0;       // 重入序号：动作触发的重画会叠在正在进行的这次上
+
+/** 托管时的加载态：页头归扩展页画，这里只留一句话（别画第二枚页头） */
+const extLoading = () => '<div class="empty" style="padding:24px 4px">加载中…</div>';
+
+/** 当前段（旧值/脏值一律归到 plugins） */
+const extSegNow = () => (S.extSeg === 'connectors' ? 'connectors' : 'plugins');
+
+export async function renderExtensions(seg) {
+  if (seg === 'plugins' || seg === 'connectors') S.extSeg = seg;
+  const cur = extSegNow();
+  $('settingsView').innerHTML = `
+    ${headRow('<b>扩展</b>', '<span id="extActions"></span>')}
+    <div class="detail-body">
+      <div class="seg ext-seg" role="tablist" aria-label="扩展类型">
+        <button type="button" data-extseg="plugins" class="${cur === 'plugins' ? 'on' : ''}">插件</button>
+        <button type="button" data-extseg="connectors" class="${cur === 'connectors' ? 'on' : ''}">连接器</button>
+      </div>
+      <div id="extMount"></div>
+    </div>`;
+  for (const el of $('settingsView').querySelectorAll('[data-extseg]')) {
+    el.onclick = () => {
+      if (el.dataset.extseg === extSegNow()) return;
+      void renderExtensions(el.dataset.extseg);
+    };
+  }
+  const my = ++extSeq;
+  extHost = $('extMount');
+  $('extActions').innerHTML = '';
+  try {
+    await (cur === 'connectors' ? renderConnectors() : renderPlugins());
+  } finally {
+    /* 只复位自己这一层：动作触发的重画会拿到新的 extHost，别把它抹掉 */
+    if (my === extSeq) extHost = null;
+  }
+}
+
 export async function renderPlugins() {
-  $('settingsView').innerHTML = rtLoading('插件');
+  const host = extHost || $('settingsView');
+  host.innerHTML = extHost ? extLoading() : rtLoading('插件');
   let list;
   let cat;
   let plg;
@@ -186,7 +239,7 @@ export async function renderPlugins() {
       api('/api/local/externals').catch(() => null),
     ]);
   } catch (err) {
-    $('settingsView').innerHTML = `${headRow('<b>插件</b>')}<div class="empty">${failHtml(err)}</div>`;
+    host.innerHTML = `${extHost ? '' : headRow('<b>插件</b>')}<div class="empty">${failHtml(err)}</div>`;
     return;
   }
   S.connectors = list.connectors ?? [];
@@ -221,9 +274,8 @@ export async function renderPlugins() {
    * 更新、查版本、班底自身更新）。开关本体在「设置 › 偏好设置 › 网络」。
    * ⚠️ 别再在这页加回来：两处状态会打架，而且用户想开镜像时不会翻到插件页。
    */
-  $('settingsView').innerHTML = `
-    ${headRow('<b>插件</b>', `<button class="btn-sm" id="plgImport">导入本地包</button>`)}
-    <div class="detail-body">
+  const plgAction = '<button class="btn-sm" id="plgImport">导入本地包</button>';
+  const inner = `
       <div class="seg plg-tabs">
         ${PLG_TABS.map(
           ([key, label]) =>
@@ -232,8 +284,12 @@ export async function renderPlugins() {
             }</button>`,
         ).join('')}
       </div>
-      <div id="plgBody"></div>
-    </div>`;
+      <div id="plgBody"></div>`;
+  host.innerHTML = extHost
+    ? inner
+    : `${headRow('<b>插件</b>', plgAction)}<div class="detail-body">${inner}</div>`;
+  /* 页级动作只有一处在场：托管时挂到扩展页头，否则挂在插件页头 */
+  if (extHost) $('extActions').innerHTML = plgAction;
   $('plgImport').onclick = importLocalPackage;
 
   $('plgBody').innerHTML =
@@ -263,13 +319,14 @@ export async function renderPlugins() {
  * `/api/plugins` 和 `/api/local/externals` —— 那是插件页的账，拉来也没人看。
  */
 export async function renderConnectors() {
-  $('settingsView').innerHTML = rtLoading('连接器');
+  const host = extHost || $('settingsView');
+  host.innerHTML = extHost ? extLoading() : rtLoading('连接器');
   let list;
   let cat;
   try {
     [list, cat] = await Promise.all([api('/api/connectors'), api('/api/connectors/catalog')]);
   } catch (err) {
-    $('settingsView').innerHTML = `${headRow('<b>连接器</b>')}<div class="empty">${failHtml(err)}</div>`;
+    host.innerHTML = `${extHost ? '' : headRow('<b>连接器</b>')}<div class="empty">${failHtml(err)}</div>`;
     return;
   }
   S.connectors = list.connectors ?? [];
@@ -283,14 +340,13 @@ export async function renderConnectors() {
     catalog: publicCatalog().length,
   };
 
-  $('settingsView').innerHTML = `
-    ${headRow(
-      '<b>连接器</b>',
-      /* 「添加连接器」跟着搬过来：它是连接器页的**主动作**，在所有页签都能粘一条 MCP 配置。
-         位置照卡片墙页的老规矩：动作一律页头右上（.expert-search / .sk-search 同款）。 */
-      `<button class="btn-sm" data-manual="1">＋ 添加连接器</button>`,
-    )}
-    <div class="detail-body">
+  /*
+   * 「添加连接器」是连接器页的**主动作**，在所有页签都能粘一条 MCP 配置。
+   * 位置照卡片墙页的老规矩：动作一律页头右上（.expert-search / .sk-search 同款）；
+   * 托管在「扩展」页时挂到同一枚页头（#extActions），不画第二行页头。
+   */
+  const connAction = '<button class="btn-sm" data-manual="1">＋ 添加连接器</button>';
+  const inner = `
       <div class="seg plg-tabs">
         ${CONN_TABS.map(
           ([key, label]) =>
@@ -299,8 +355,11 @@ export async function renderConnectors() {
             }</button>`,
         ).join('')}
       </div>
-      <div id="plgBody"></div>
-    </div>`;
+      <div id="plgBody"></div>`;
+  host.innerHTML = extHost
+    ? inner
+    : `${headRow('<b>连接器</b>', connAction)}<div class="detail-body">${inner}</div>`;
+  if (extHost) $('extActions').innerHTML = connAction;
   paintConnBody();
 }
 
@@ -337,10 +396,15 @@ function switchConnTab(key) {
 }
 
 /**
- * 两个扩展页共用的重画入口：动作（装/卸/删/改）落在哪一页，就重画哪一页。
+ * 扩展页的重画入口：动作（装/卸/删/改）落在哪一段，就重画哪一段。
  * 卡片、详情弹窗、安装轮询里原来都写死 `renderPlugins()`，拆页后必须改走这里。
+ *
+ * 2026-12-02 P1：两个分节合成「扩展」一页 —— 在这页上重画 = 重画整页（页头动作
+ * 也跟着段走，只换内层会留下上一段的「导入本地包」）。老分节名仍兜底，深链接进来
+ * 或旧代码还在调时不会画出一片空白。
  */
 export function repaintExtensions() {
+  if (S.settingsSection === 'extensions') return renderExtensions();
   return S.settingsSection === 'connectors' ? renderConnectors() : renderPlugins();
 }
 
@@ -720,7 +784,9 @@ async function importLocalPackage() {
         body: await f.arrayBuffer(),
       });
       toast(`「${r.label ?? '外部件'}」装好了。`, 'ok');
-      await renderPlugins(); // 重拉：卡片与"已安装"的计数都要跟着变
+      /* 走扩展页的重画入口（2026-12-02）：直接 renderPlugins() 会把「扩展」页头连
+         类型段一起抹掉，只剩插件那一段的整页版式 */
+      await repaintExtensions();
     } catch (err) {
       toast(err.message, 'error');
     }
@@ -1710,10 +1776,14 @@ export async function renderDeviceList() {
    *     .me-v 会省略，硬挤把内核号截掉）。
    *   · 运行时与数据备份是**坐电脑上做的重管理**，手机不画（2026-11-03 用户拍板
    *     "手机只要一部分功能"）—— 不是藏，是根本不进 DOM，省得点进去发现点不动。
+   *
+   * 2026-12-02 P1：桌面顶部加一条**摘要行**（版本 · 系统 · 地址 · 上次备份），把原来
+   * 「我的」页那张只读本机卡收进来 —— 机器的事只在一处说。手机不画这条：窄屏一行放不下
+   * 四段，而且下面那张三行卡已经把设备名/系统/版本说全了。
    */
   const narrow = document.body.classList.contains('mb-narrow');
-  const hello = narrow ? await api('/api/hello').catch(() => null) : null;
-  const infoRows = hello
+  const hello = await api('/api/hello').catch(() => null);
+  const infoRows = narrow && hello
     ? [
         ['设备名', hello.hostname || hello.label || '—'],
         ['系统', hello.os || '未知'],
@@ -1722,10 +1792,19 @@ export async function renderDeviceList() {
         .map(([k, v]) => `<div class="me-kv"><span class="me-k">${esc(k)}</span><span class="me-v">${esc(v)}</span></div>`)
         .join('')
     : '';
+  const summary = narrow
+    ? ''
+    : `<div class="dev-sum" id="devSum">
+         <span class="dev-sum-v">${hello?.version ? esc(`v${hello.version}`) : '—'}</span>
+         <span class="dev-sum-i">${esc(hello?.os || '未知系统')}</span>
+         <span class="dev-sum-i dev-sum-addr" title="服务地址">${esc(location.host)}</span>
+         <span class="dev-sum-i" id="devSumBak">上次备份 —</span>
+       </div>`;
 
   $('settingsView').innerHTML = `
     ${headRow('<b>这台机器</b>')}
     <div class="detail-body">
+      ${summary}
       ${
         infoRows
           ? `<section class="set-sec"><div class="set-head"><b>本机信息</b><span class="set-tag">只读</span></div>
@@ -1753,9 +1832,27 @@ export async function renderDeviceList() {
   /* 「远程连接」卡（2026-11-07 从旧安全页迁来）：页头下面第一块，不 await */
   mountRemoteAccessCard($('remoteMount'));
   if (narrow) return;   // 手机上就这三块：本机信息 + 远程连接开关
+  /* 摘要行的「上次备份」（2026-12-02 P1）：后台补，不挡下面两块先出来 */
+  paintLastBackup();
   /* 「运行时」区（2026-11-01 七改）：本机的「已安装」长在这页 —— 数据管理上面。
      不 await：区块自己拉数据自己画，别挡着数据管理区先出来 */
   if (localDev) paintLocalRuntimes($('rtMount'), localDev.id).catch(() => {});
   /* 数据管理区：进页挂一次（里面的导出/导入按钮和快照列表跟模式无关，重挂反而白拉一遍接口） */
   renderBackupSection($('dmMount'));
+}
+
+/**
+ * 摘要行里的「上次备份」（2026-12-02 P1）：`/api/local/backups` 的第一条（服务端按
+ * mtime 倒序）。**单独异步补**、不等数据管理区 —— 那一块要拉状态和列表两份，慢了
+ * 整页干等；这一行空半秒也比页面晚出来好。查不到就留着「上次备份 —」：
+ * 接口挂了 ≠ 没备份过，不能把前者说成后者。
+ */
+async function paintLastBackup() {
+  try {
+    const r = await api(`${LOCAL_BASE}/backups`);
+    const f = Array.isArray(r?.files) ? r.files[0] : null;
+    const box = $('devSumBak');
+    if (!box?.isConnected) return;   // 等这半秒的功夫，人可能已经切走了
+    box.textContent = f ? `上次备份 ${dt(f.mtime)}` : '还没有备份';
+  } catch { /* 拉不到 = 未知，占位文案不动 */ }
 }

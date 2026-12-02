@@ -860,6 +860,13 @@
    * 只藏**没有操作按钮**的那种：技能页的 headRow 里挂着搜索框，藏了就没法搜。
    */
   #settingsView > .head-row:not(:has(.head-actions)) { display: none; }
+  /*
+   * 带操作钮的（扩展页的「导入本地包 / ＋添加连接器」、技能页的搜索框）：整行留着，
+   * 只把**标题那半截**也藏掉 —— 否则返回栏写着「扩展」、下面又一行「扩展」，还是两遍。
+   * 标题藏了之后 head-title 的 flex:1 一起没了，动作要显式靠右，不然会跑到左边贴边。
+   */
+  #settingsView > .head-row:has(.head-actions) { justify-content: flex-end; }
+  #settingsView > .head-row:has(.head-actions) .head-title { display: none; }
 }
 
 /* ============================================================ 4d. 设置子页（详情区字阶） */
@@ -1742,8 +1749,8 @@ body.mb-chat .chat-head .mb-chat-back {
   body.mb-narrow #settingsView .me-k { font-size: 15px; color: var(--text); }
   body.mb-narrow #settingsView .me-v { font-size: 14px; color: var(--dim); }
   body.mb-narrow #settingsView .me-v-mono { font-size: 13px; }
-  /* 属性卡的组头与下面账号安全那段共用 set-head 字阶（14px），间距贴卡一点 */
-  body.mb-narrow #settingsView .me-dev-sec .set-head { margin-bottom: 7px; }
+  /* 「我的」页那张只读「本机信息」卡 2026-12-02 P1 撤走（机器的事归 设置 › 这台机器），
+     原先这里给它调组头的两条窄屏覆盖一并删除 —— 别对着不存在的节点写样式。 */
 
   /* 账号安全双卡：落成单列，触屏把卡内留白放宽 */
   body.mb-narrow #settingsView .me-sec-grid { grid-template-columns: 1fr; gap: 10px; }
@@ -1977,12 +1984,7 @@ body.mb-chat .chat-head .mb-chat-back {
   }
 
   /* ③ 组头改"卡外灰小字"：跟设置页 .mb-set-head 同字阶 —— 它是分组名，
-     不是标题，13px 常规字重 */
-  body.mb-narrow #settingsView .me-dev-sec .set-head b {
-    font-size: 13px;
-    font-weight: 400;
-    color: var(--dim);
-  }
+     不是标题，13px 常规字重（.me-dev-sec 那段随「本机信息」卡一起撤，见上） */
 
   /* 属性行分割线内缩到文字沿（iOS 分组列表同读法）：border 退掉换 ::before，
      position:relative 由 .me-kv 自带锚定 */
