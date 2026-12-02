@@ -1344,9 +1344,13 @@ Var UnCleanDataState
 
 ; 勾选框和说明行挂在确认页的**内层对话框**（#32770）上 —— 直接挂 $HWNDPARENT
 ; 会被页面盖住（官方模板也是 FindWindow 取内层）。
-; 纵向不写死 y：以页面自带「卸载目录」输入框（控件 1000）的底边为基准往下排 ——
+; 纵向：以页面自带「卸载目录」输入框（控件 1000）的底边为基准往下排 ——
 ; 说明文字（1006）下面还有这一行，锚到说明文字会正好压在路径上（2026-12-02 修）。
-; 字体大小、DPI、多语言换行都能自适应；横向铺满客户区，长文案不被右边界裁掉。
+; 行高与间距也不能写死像素：安装器是 PerMonitorV2 DPI-aware，200% 缩放下字体
+; 已经有 24px，写死的 16/20 只有实际字高的一半 —— 说明行会被裁掉、两行字叠在一起
+; （2026-12-02 用户截图）。改成拿输入框的高度当行高：它是对话框按当前 DPI 与字体
+; 排出来的版；拿不到输入框时退回 96 DPI 的老值（正常页面不会走到）。
+; 横向仍铺满客户区，长文案不被右边界裁掉。
 ; 说明行是 STATIC（不参与 Tab），灰字压在白底上，读起来像注解而不是第二句问话。
 Function un.ConfirmShow
   Push $0
@@ -1358,6 +1362,10 @@ Function un.ConfirmShow
   Push $6
   Push $7
   Push $R0
+  Push $R1
+  Push $R2
+  Push $R3
+  Push $R4
   FindWindow $1 "#32770" "" $HWNDPARENT
   System::Alloc 16
   Pop $0
@@ -1366,6 +1374,10 @@ Function un.ConfirmShow
   System::Call '*$0(i .r2, i .r3, i .r4, i .r5)'
   IntOp $6 $4 - $2
   IntOp $R0 $5 - $3
+  ; 行高与间距的兜底：96 DPI 下的老值
+  StrCpy $R1 20
+  StrCpy $R2 12
+  StrCpy $R3 8
   ; 页面自带「卸载目录」输入框（控件 1000）的底边，换算成内层对话框的客户坐标。
   ; 拿不到这个控件时退回说明文字（1006），不至于整页没锚点。
   System::Call 'user32::GetDlgItem(p r1, i 1000) i .r7'
@@ -1377,17 +1389,27 @@ Function un.ConfirmShow
   System::Call 'user32::MapWindowPoints(p 0, p r1, p r0, i 2)'
   System::Call '*$0(i .r2, i .r3, i .r4, i .r5)'
   System::Free $0
-  IntOp $3 $5 + 12        ; 勾选框 y：路径行下面留一点间距，避免两行字贴在一起
-  ; 兜底：确认页比预期矮时（路径行已经贴着底边）把两行顶上来，
-  ; 宁可少一点留白，也不能让勾选框掉出客户区 —— 那是唯一能表达"要删数据"的地方。
-  IntOp $4 $R0 - 48
-  ${If} $3 > $4
-    StrCpy $3 $4
+  ; 有输入框：行高与它同高，间距按行高的 1/2、1/4 —— 随 DPI/字体一起变
+  ${If} $7 != 0
+    IntOp $R1 $5 - $3
+    IntOp $R2 $R1 / 2
+    IntOp $R3 $R1 / 4
   ${EndIf}
-  IntOp $4 $3 + 28        ; 说明行 y
-  System::Call 'user32::CreateWindowEx(i 0, w "${__NSD_CheckBox_CLASS}", w "同时清理全部用户数据（完全卸载）", i ${__NSD_CheckBox_STYLE}, i 0, i r3, i r6, i 20, p r1, i 0, i 0, i 0) i .s'
+  IntOp $3 $5 + $R2        ; 勾选框 y：路径行下面留一点间距，避免两行字贴在一起
+  ; 兜底：确认页比预期矮时把两行顶上来，
+  ; 宁可少一点留白，也不能让勾选框掉出客户区 —— 那是唯一能表达"要删数据"的地方。
+  IntOp $R4 $R0 - $R1
+  IntOp $R4 $R4 - $R1
+  IntOp $R4 $R4 - $R3
+  IntOp $R4 $R4 - 4
+  ${If} $3 > $R4
+    StrCpy $3 $R4
+  ${EndIf}
+  IntOp $4 $3 + $R1        ; 说明行 y：正好在勾选框下面
+  IntOp $4 $4 + $R3
+  System::Call 'user32::CreateWindowEx(i 0, w "${__NSD_CheckBox_CLASS}", w "同时清理全部用户数据（完全卸载）", i ${__NSD_CheckBox_STYLE}, i 0, i r3, i r6, i r11, p r1, i 0, i 0, i 0) i .s'
   Pop $UnCleanChk
-  System::Call 'user32::CreateWindowEx(i 0, w "${__NSD_Label_CLASS}", w "数字员工、会话、访问令牌与插件配置会被一并删除，不可恢复。", i ${__NSD_Label_STYLE}, i 0, i r4, i r6, i 16, p r1, i 0, i 0, i 0) i .s'
+  System::Call 'user32::CreateWindowEx(i 0, w "${__NSD_Label_CLASS}", w "数字员工、会话、访问令牌与插件配置会被一并删除，不可恢复。", i ${__NSD_Label_STYLE}, i 0, i r4, i r6, i r11, p r1, i 0, i 0, i 0) i .s'
   Pop $UnCleanDesc
   ; 字体跟页面一致，不另造字号 —— 这两行是页面的一部分，不是嵌进去的另一个界面
   SendMessage $HWNDPARENT ${WM_GETFONT} 0 0 $0
@@ -1396,6 +1418,10 @@ Function un.ConfirmShow
   SetCtlColors $UnCleanDesc "0x8A9099" ""
   ; 每次进页都回到"不勾"，避免上一次的勾选状态跟着重进页面
   StrCpy $UnCleanDataState 0
+  Pop $R4
+  Pop $R3
+  Pop $R2
+  Pop $R1
   Pop $R0
   Pop $7
   Pop $6
