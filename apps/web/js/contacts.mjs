@@ -370,7 +370,8 @@ export function renderList() {
         (shown.length
           ? shown
               .map((g) => {
-                /* 条目图标同桌面（2026-11-04）：目前只有「关于」这行带 */
+                /* 条目图标同桌面（2026-11-04）：「关于」并入后已无条目传 icon，
+                   骨架留着，将来新增条目可直接用 */
                 const itemIco = (icon) =>
                   `<svg class="sec-ico" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${icon}</svg>`;
                 const rows = g.items
@@ -420,7 +421,7 @@ export function renderList() {
      */
     /* 单行（2026-10-29 用户："二级菜单下的说明去掉"）：只画标题，副标题说明不再渲染 ——
        导航树求短求快，说明是阅读负担；数组里的 sub 留着（title 兜底等别处还用得上）。
-       条目级小图标（2026-11-04，目前只有「关于」）：内联在标题 <b> 里 —— 别拆进
+       条目级小图标（2026-11-04）：内联在标题 <b> 里 —— 别拆进
        .line1（那是 space-between，svg 会被顶到另一头）；单色 currentColor，
        与组头图标同一套语法，尺寸/间距见 style.css 的 .item[data-set] .sec-ico。 */
     const itemIco = (icon) =>

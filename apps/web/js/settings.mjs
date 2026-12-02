@@ -1,14 +1,17 @@
-/* settings.mjs —— 设置、关于。
- * 2026-10-22 由 app.js（15537 行单文件）拆出，原生 ESM、无打包器；逻辑逐字搬运。 */
+/* settings.mjs —— 设置、我的。
+ * 2026-10-22 由 app.js（15537 行单文件）拆出，原生 ESM、无打包器；逻辑逐字搬运。
+ * 2026-12-02：「关于」分节并入「这台机器」，本文件不再画那一页（DOM 在 connectors.mjs），
+ *   但「检查更新 / 诊断」两处按钮的接线仍留在这里，由 mb-machine-wire 事件触发 ——
+ *   connectors.mjs 已被本文件 import，反过来 import 会成环。 */
 import { esc, setRoute, setTheme, toast } from './shell.mjs';
 import { api, copyPlainText, dt, failHtml, initial, post, showFail, wireDialogHead } from './ui.mjs';
-import { headRow, renderConnectors, renderExtensions, renderPlugins, renderRuntimes, rtLoading } from './connectors.mjs';
+import { headRow, renderConnectors, renderExtensions, renderPlugins, renderRuntimes } from './connectors.mjs';
 import { openRemotePage, setPluginRerender } from './experts.mjs';
 import { askText, confirmDo } from './machine.mjs';
 import { renderList, showView } from './contacts.mjs';
 import { setListTitle } from './flowpages.mjs';
 import { openCodeRepoPage, renderSkillCards } from './skills.mjs';
-/* 「关于」页版本行的「检查更新」（2026-12-02 v1.8.4）：与标题栏那颗共用同一份状态 */
+/* 「这台机器」版本行的「检查更新」（2026-12-02 v1.8.4）：与标题栏那颗共用同一份状态 */
 import { busy as updating, check, labelOf, onInfo, startUpgrade, snapshot } from './update.mjs';
 
 // 设置 › 安全（2026-10-31 IAM Phase 1）：我的会话 + 审计日志
@@ -73,11 +76,9 @@ const THEME_OPTS = [
 /* themeLabel 已随 2026-11-17 主题行改分段开关退场：不再有"值"文案可显示 */
 
 /*
- * 手机端「这台机器」三行（2026-11-07 起）：系统 / 版本**分开** —— 窄屏一行放不下
- * "Linux 6.8.0-138-generic x64 · 班底 v1.5.x"，`.me-v` 是省略，硬挤会把内核号截掉。
- *
- * 2026-12-02 随「我的 › 设置」子页一起搬走了：现在画在**设置 › 这台机器**页顶部
- * （connectors.mjs 的 renderDeviceList，按窄屏分支写同样的三行）。
+ * 机器信息（设备名 / 系统 / 版本）2026-12-02 起只画在**设置 › 这台机器**页顶部的
+ * 「本机信息」只读卡（connectors.mjs 的 renderDeviceList，桌面与手机同一份 DOM，
+ * 不再按窄屏另写三行）。窄屏一行放不下 "Linux 6.8 x64 · 班底 v1.5"，系统与版本仍分开两行。
  * 这里不再留一份 —— 同一个东西两处写法，改一处忘一处就是上次那个"两套设置"的由来。
  */
 
@@ -200,8 +201,8 @@ export async function openMe() {
    * 当前机器的信息（2026-11-07）：`/api/hello` 描述**服务着这个页面的机器** ——
    * 桌面 App / 本机浏览器里它就是"这台电脑"；手机浏览器里它是被访问的那台班底机。
    *
-   * 2026-12-02 P1：这些行从「我的」页**撤走**了 —— 机器的事统一归「设置 › 这台机器」
-   * （那页顶部有一条摘要行：版本 · 系统 · 地址 · 上次备份）。同一件事在三个地方各画一遍
+   * 2026-12-02：这些行从「我的」页**撤走**了 —— 机器的事统一归「设置 › 这台机器」
+   * （那页顶部的「本机信息」只读卡）。同一件事在三个地方各画一遍
    * 正是这次要收的口子：这里留一个只读副本，人就会在两处之间找"哪个能改"。
    */
   const hello = await api('/api/hello').catch(() => null);
@@ -301,7 +302,7 @@ export async function openMe() {
                }
                <button type="button" class="me-kv me-cache-row" id="meSetEntry">
                  <span class="me-k">设置</span>
-                 <span class="me-v">外观 · 扩展 · 关于</span>
+                 <span class="me-v">外观 · 扩展 · 本机</span>
                  <i class="me-chevron" aria-hidden="true">›</i>
                </button>
              </div>
@@ -353,7 +354,7 @@ export async function openMe() {
         <div class="me-main">
           ${
             /* 账号信息（2026-12-02 P2）：右栏原来只有一张只读的「本机信息」卡，
-               而机器的事 2026-12-02 起统一归「设置 › 这台机器」（那一页顶部有摘要行）。
+               而机器的事 2026-12-02 起统一归「设置 › 这台机器」（那页顶部的「本机信息」卡）。
                这里换成本页真正该回答的问题 —— **我是谁、我从哪进来**：
                账号与昵称身份卡上已经有了，但"登录方式"（中枢账号 / 本机钥匙 / 本机免登录）
                只有这里说得出；昵称显示全名而不是头像首字，便于核对。
@@ -381,10 +382,10 @@ export async function openMe() {
                    <span class="me-k">偏好设置</span><span class="me-v me-v-dim">主题与外观</span><i class="me-chevron" aria-hidden="true">›</i>
                  </button>
                  <button type="button" class="me-kv me-link" data-me-go="runtimes">
-                   <span class="me-k">这台机器</span><span class="me-v me-v-dim">运行时 · 数据管理</span><i class="me-chevron" aria-hidden="true">›</i>
+                   <span class="me-k">这台机器</span><span class="me-v me-v-dim">版本 · 运行时 · 数据</span><i class="me-chevron" aria-hidden="true">›</i>
                  </button>
-                 <button type="button" class="me-kv me-link" data-me-go="about">
-                   <span class="me-k">关于与更新</span><span class="me-v me-v-dim">版本 · 检查更新 · 诊断</span><i class="me-chevron" aria-hidden="true">›</i>
+                 <button type="button" class="me-kv me-link" data-me-go="extensions">
+                   <span class="me-k">扩展</span><span class="me-v me-v-dim">插件 · 连接器</span><i class="me-chevron" aria-hidden="true">›</i>
                  </button>
                </div>
              </section>`
@@ -857,9 +858,11 @@ function openPasswordDialog() {
 /**
  * 设置左栏那一列分节：**分组版**（2026-10-29 用户定稿："设置页各项乱糟糟的" → 分区）。
  *
- * 2026-12-02 P1：**五组压两组**（外加末尾无组头的「关于」）。分组是要帮人少找，
- * 不是把 4 个条目切成 5 段 —— 组头比内容还多的时候，它在制造噪音，不是在组织信息。
- * 收口后只剩一条轴：**改这台机器** / **这台机器能做什么**。
+ * 2026-12-02：**五组压两组，再把「关于」并进「这台机器」** —— 现在 2 组 4 条。
+ * 分组是要帮人少找，不是把 4 个条目切成 5 段 —— 组头比内容还多的时候，
+ * 它在制造噪音，不是在组织信息。收口后只剩一条轴：**改这台机器** / **这台机器能做什么**。
+ * 「关于」里那些版本 / 机器名 / 实例 / 地址 / 检查更新 / 诊断，全是这个安装的事实，
+ * 2026-12-02 一并收进「这台机器」页，不再单列一个低频入口。
  * 顺序 = 左栏顺序；组头在左栏画成灰字分段标题（contacts.mjs 渲染）。
  *
  * 条目形状：`[key, 标题, 副标题, 图标, 搜索关键词]`。
@@ -882,7 +885,8 @@ export const SETTINGS_GROUPS = [
       /* 「这台机器」（2026-10-21 用户拍板：与「运行时」合并成一页）——
          2026-11-01 六改：模式卡搬到「手机连接」页（切档不用跨页），这页只剩设备 + 数据管理。
          总机/分机角色已于 2026-11-09 随多机节点子系统删除；这里只留运行时与数据管理。 */
-      ['runtimes', '这台机器', '运行时 · 数据管理', null, '运行时 版本 系统 数据 备份 快照 导出 导入 远程连接'],
+      ['runtimes', '这台机器', '版本 · 运行时 · 数据管理', null,
+       '运行时 版本 系统 机器名 实例 服务地址 数据 备份 快照 导出 导入 远程连接 关于 检查更新 升级 诊断 日志 产品'],
     ],
   },
   {
@@ -905,15 +909,9 @@ export const SETTINGS_GROUPS = [
          ⚠️ 别再把这些入口加回来。 */
     ],
   },
-  {
-    /* 「关于」钉到整列最后（2026-11-04 用户："关于放到最后，加个图标"）——
-       版本说明是最低频的入口，不占第一屏。title:null 不画组头，这一行直接落在
-       组头的缩进层；行上带一枚 info 小图标（条目级图标的唯一一处，见 contacts.mjs itemIco）。 */
-    title: null,
-    items: [
-      ['about', '关于', '版本与说明', '<circle cx="7" cy="7" r="5.4"/><path d="M7 6.4v2.8"/><path d="M7 4.1v.01"/>', '版本 更新 检查更新 升级 诊断 日志'],
-    ],
-  },
+  /* 「关于」这一行 2026-12-02 撤掉了：版本 / 机器名 / 实例 / 服务地址 / 检查更新 /
+     诊断全部并进「这台机器」页（connectors.mjs renderDeviceList 的「本机信息」+
+     「维护与诊断」两节）。左栏不再有低频的第二个入口，机器的事只在一处说。 */
 ];
 
 /*
@@ -944,7 +942,8 @@ export function settingsSections() {
  *
  * 判据：重管理动作（坐电脑上做的事）。审计日志是管理员翻记录用的，手机上既不顺手
  * 也没有场景。运行时与数据备份不是整节隐藏，而是页内裁块（connectors.mjs 的
- * renderDeviceList 按窄屏跳过）—— 那两块的入口和数据都还在「这台机器」页里。
+ * renderDeviceList 按窄屏跳过）—— 那两块的入口和数据都还在「这台机器」页里；
+ * 「本机信息」只读卡手机照画，它只是信息，没有要动手的地方。
  */
 const NARROW_HIDDEN = new Set(['security']);
 
@@ -981,6 +980,13 @@ registerUp('settings', () => {
 export function openSettings(section) {
   /* 旧路由兼容：合并前「这台机器」是独立分节 'machine'（保存的位置可能还指着它） */
   if (section === 'machine') section = 'runtimes';
+  /*
+   * 旧路由兼容：「关于」2026-12-02 起整页并入「这台机器」（左栏不再有这一行）。
+   * 两处都要转：显式传进来的深链接，以及刷新后从 S.settingsSection 恢复出来的旧值
+   * —— 只转前者的话，老用户一刷新就会被下面的 allowed 兜底甩到「偏好设置」。
+   */
+  if (section === 'about') section = 'runtimes';
+  if (S.settingsSection === 'about') S.settingsSection = 'runtimes';
   /* 旧路由兼容：「数据管理」2026-10-29 起是「这台机器」页底部的一个区，不再是分节 */
   if (section === 'backup') section = 'runtimes';
   /*
@@ -1026,7 +1032,6 @@ export function openSettings(section) {
   if (S.settingsSection === 'connectors') return renderConnectors();
   if (S.settingsSection === 'skills') return renderSkillCards();
   if (S.settingsSection === 'security') return renderSecurity();
-  if (S.settingsSection === 'about') return renderAbout();
   if (S.settingsSection !== 'prefs') return;
 
   /*
@@ -1171,14 +1176,7 @@ async function loadPrefsExtras() {
  * 改成员工级 —— 一个数字员工对应一个飞书自建应用（自己的 App ID / Secret、
  * 自己的长连接通道、自己的白名单）。表单渲染在 chat.mjs 的 mountFeishuPanel。 */
 
-/* ---------------------------------------------------------------- 关于 */
-
-/**
- * 「关于」页（2026-10-22 用户要求加进设置菜单）：只回答"这是什么、什么版本、跑在哪"。
- *
- * 数据口径：版本 / 实例 / 机器名全部来自 `/api/hello` —— 它是服务端自己的答案，
- * 界面不写死版本字面量（写死一份，升级时就出现"页面 1.1.0、服务 1.2.0"这种自相矛盾）。
- */
+/* ---------------------------------------------------- 退出登录（账号口径单点） */
 /**
  * 退出登录（2026-11-07 从 useradmin.mjs 并入 —— 那一页删了）：删掉服务端那张会话票 +
  * **清掉两张 Cookie（登录票与访问令牌）**，然后整页重载。为什么要连令牌一起清：
@@ -1243,107 +1241,22 @@ async function logout() {
  */
 document.addEventListener('mb-logout', () => void logout());
 
-export async function renderAbout() {
-  $('settingsView').innerHTML = rtLoading('关于');
-  let h = null;
-  try {
-    h = await api('/api/hello');
-  } catch { /* 拉不到照常渲染：版本显示 —，别白屏 */ }
+/* 「关于」页已于 2026-12-02 撤掉 —— 版本 / 机器名 / 实例 / 服务地址 / 检查更新 /
+   诊断全部并进「设置 › 这台机器」（connectors.mjs 的 renderDeviceList）。这里不再有第二个宿主。
+   但那两处按钮的接线仍留在本文件下面：它们要 import update.mjs 与 ui.mjs，而
+   connectors.mjs 已被本文件 import，反向 import 会成环 —— 改由 mb-machine-wire 事件触发。 */
 
-  /*
-   * 要不要给「检查更新」这颗按钮（2026-12-02 v1.8.4，用户："加一个手动检查更新的按钮"）。
-   *
-   * 两条都要满足才显示：
-   *   ① **Windows** —— Release 里只挂 `bandi_<ver>_x64-setup.exe`，别的平台点了必然失败，
-   *      一个注定失败的入口比没有入口更糟。判据用服务端的 `os`（这台机器自己的系统，
-   *      不是看页面那台，见 server.mjs 的 helloPayload）；
-   *   ② **不是窄屏/手机** —— 手机上看的是同一台机器，在手机上点"更新"= 远程把主机上的
-   *      班底关掉重装，这件事不该用一个手指误触就能完成。判据与全站一致（mb-narrow
-   *      ↔ mobile.css 的 @media 900px）。
-   *
-   * 放在「关于」而不是标题栏的理由：版本号本来就画在这儿，"我是什么版本 / 有没有新版"
-   * 是同一句话的两半。标题栏那颗保持**通知**语义（有新版本才亮），这里这颗是**命令**
-   * （随时可点）—— 两者共用 js/update.mjs 的同一份状态，谁查到对方都知道。
-   */
-  const onPhone = document.body.classList.contains('mb-narrow');
-  const canUpdate = !onPhone && /^Windows/i.test(h?.os ?? '');
-  /*
-   * 「打开日志目录」（2026-12-02 P2）：只在桌面画 —— 手机上点它等于命令**主机**去开
-   * 资源管理器，而人正拿着手机，那边开了也没人看。服务端还会再判一次"服务是不是
-   * 绑在本机"（局域网形态下这台电脑根本不是主机，接口会回 E2071）。
-   */
-  const canOpenLogs = !onPhone;
-
-  $('settingsView').innerHTML = `
-    ${headRow('<b>关于</b>')}
-    <div class="detail-body">
-      <section class="set-sec">
-        <div class="set-box">
-          <div class="set-row">
-            <span class="set-label">产品</span>
-            <div class="machine-data">班底 <span class="sub">自托管的多 agent 协作平台</span></div>
-          </div>
-          <div class="set-row">
-            <span class="set-label">版本</span>
-            <div class="about-ver">
-              <div class="about-ver-line">
-                <span class="machine-data">${h?.version ? esc(`v${h.version}`) : '—'}</span>
-                ${canUpdate ? '<button type="button" class="btn-sm" id="aboutCheck">检查更新</button>' : ''}
-              </div>
-              <p class="about-upd-note" id="aboutUpdNote" hidden></p>
-            </div>
-          </div>
-          <div class="set-row">
-            <span class="set-label">这台机器</span>
-            <div class="machine-data">${esc(h?.hostname ?? '—')}</div>
-          </div>
-          <div class="set-row">
-            <span class="set-label">实例标识</span>
-            <div class="machine-data machine-addr">${esc(h?.instanceId ?? '—')}</div>
-          </div>
-          <div class="set-row">
-            <span class="set-label">服务地址</span>
-            <div class="machine-data machine-addr">${esc(location.origin)}</div>
-          </div>
-        </div>
-      </section>
-      ${
-        /* 诊断（2026-12-02 P2 用户："关于页加『打开日志目录』『复制诊断信息』"）：
-           报障要的三样东西 —— 什么版本、什么环境、日志在哪 —— 现在一句话能给全。
-           「复制」走服务端拼好的那段文本（routes/diagnostics.mjs），不在前端再拼一遍：
-           两处拼装必然漂移，而这段文本是要贴给别人看的。 */
-        `<section class="set-sec">
-           <div class="set-head"><b>诊断</b></div>
-           <div class="set-box">
-             <div class="set-row">
-               <span class="set-label">日志</span>
-               ${canOpenLogs ? '<button type="button" class="btn-sm" id="aboutOpenLogs">打开日志目录</button>' : ''}
-             </div>
-             <div class="set-row"><p class="hint">shell.log 记壳与升级，server.log 记控制面；两个都在数据目录里，和数据库同一个地方。</p></div>
-             <div class="set-row">
-               <span class="set-label">诊断信息</span>
-               <button type="button" class="btn-sm" id="aboutCopyDiag">复制</button>
-             </div>
-             <div class="set-row"><p class="hint">版本、系统、服务地址、数据路径与日志清单 —— 一段文字，粘给谁都能看懂（不含任何凭据）。</p></div>
-           </div>
-         </section>`
-      }
-    </div>`;
-
-  if (canUpdate) wireAboutUpdate();
-  wireAboutDiagnostics();
-}
 
 /**
- * 「关于 › 诊断」两颗按钮（2026-12-02 P2）。
+ * 「这台机器 › 诊断」两颗按钮（2026-12-02 P2）。
  *
  * 复制：拿 `/api/diagnostics` 的 `text`（服务端拼好的那段），失败给一句人话 ——
  *   剪贴板被拒是常事（非安全上下文 / 用户拒绝权限），不能装作复制成功。
  * 打开日志目录：POST 一下让**服务端**去拉文件管理器（webview 里没有打开目录的 API）。
  *   服务不在本机时接口回 E2071，原话转给用户；按钮点一次置灰，避免连点开一堆窗口。
  */
-function wireAboutDiagnostics() {
-  const copyBtn = $('aboutCopyDiag');
+function wireMachineDiagnostics() {
+  const copyBtn = $('machineCopyDiag');
   if (copyBtn) {
     copyBtn.onclick = async () => {
       copyBtn.disabled = true;
@@ -1358,7 +1271,7 @@ function wireAboutDiagnostics() {
       }
     };
   }
-  const openBtn = $('aboutOpenLogs');
+  const openBtn = $('machineOpenLogs');
   if (openBtn) {
     openBtn.onclick = async () => {
       openBtn.disabled = true;
@@ -1374,13 +1287,13 @@ function wireAboutDiagnostics() {
   }
 }
 
-/* ------------------------------------------------- 关于页的「检查更新」 */
+/* --------------------------------------------- 「这台机器」页的「检查更新」 */
 
-/** 上次挂在这颗按钮上的退订函数 —— 进一次关于页重挂一次，别让订阅无限累积 */
-let aboutOffInfo = null;
+/** 上次挂在这颗按钮上的退订函数 —— 进一次「这台机器」页重挂一次，别让订阅无限累积 */
+let machineOffInfo = null;
 
 /**
- * 「设置 › 关于 › 版本行」那颗「检查更新」（2026-12-02 v1.8.4）。
+ * 「设置 › 这台机器 › 版本行」那颗「检查更新」（2026-12-02 v1.8.4）。
  *
  * 一颗按钮管两个动作，按 `found` 切换：
  *   · 还没查到新版本 → 「检查更新」（点了 force 查一次）
@@ -1393,9 +1306,9 @@ let aboutOffInfo = null;
  *     绝不能把"没查到"说成"已是最新"—— 用户接下来要做的事完全不同（服务端
  *     update.mjs 的文件头也钉着这条）。
  */
-function wireAboutUpdate() {
-  const btn = document.getElementById('aboutCheck');
-  const note = document.getElementById('aboutUpdNote');
+function wireMachineUpdate() {
+  const btn = document.getElementById('machineCheck');
+  const note = document.getElementById('machineUpdNote');
   if (!btn || !note) return;
 
   let found = null;   // 最近一次「检查」的结果（不含自动轮询的）
@@ -1489,8 +1402,8 @@ function wireAboutUpdate() {
   }
 
   /* 按钮正在忙（检查中 / 升级中）就别覆盖它的文案 —— 自动检查撞进来时尤其明显 */
-  aboutOffInfo?.();
-  aboutOffInfo = onInfo((info) => {
+  machineOffInfo?.();
+  machineOffInfo = onInfo((info) => {
     if (btn.disabled) return;
     if (info?.hasUpdate) {
       found = info;
@@ -1503,3 +1416,14 @@ function wireAboutUpdate() {
     }
   });
 }
+
+/*
+ * 「这台机器」页画完后的接线（2026-12-02）：connectors.mjs 只负责 DOM，画完派一个事件，
+ * 这里把两颗按钮各自挂上。事件是本站既有的解环手法（mb-logout / mb-nav 同款）——
+ * settings.mjs 已经 import 了 connectors.mjs，反过来 import 必成环。
+ * 每次重画都先退订旧的 onInfo（wireMachineUpdate 内部已做），避免订阅越攒越多。
+ */
+document.addEventListener('mb-machine-wire', () => {
+  if (document.getElementById('machineCheck')) wireMachineUpdate();
+  wireMachineDiagnostics();
+});

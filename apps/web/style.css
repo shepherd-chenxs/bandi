@@ -540,8 +540,9 @@ html.tb-shell .tb-update:not([hidden]) + .tb-controls { margin-left: 0; }
    组头文字左沿 = 行 padding 10 + 图标 13 + gap 6 = 29px；条目自身 padding 8，
    所以 sec-body 缩进 29 - 8 = 21px，条目和组头标题踩同一条线。 */
 #listBody .sec-body.nav { padding-left: 21px; }
-/* 条目行内的小图标（2026-11-04，目前只有钉在最后的「关于」）：内联在标题 <b> 里，
-   vertical-align 抵掉基线差；单色 currentColor 跟随标题，13px 与组头图标同套语法 */
+/* 条目行内的小图标（2026-11-04）：内联在标题 <b> 里，vertical-align 抵掉基线差；
+   单色 currentColor 跟随标题，13px 与组头图标同套语法。2026-12-02「关于」并入
+   「这台机器」后没有条目再传 icon，规则与渲染骨架都留着，将来新增条目可直接用 */
 #listBody .item[data-set] .line1 .sec-ico { width: 13px; height: 13px; flex: none;
                                            margin-right: 6px; vertical-align: -2px; }
 /* 组收起后，选中分节被一起藏掉 —— 组头右侧补一颗点（accent 色）标记"正看的东西收在这组里"。

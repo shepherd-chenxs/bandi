@@ -867,6 +867,13 @@
    */
   #settingsView > .head-row:has(.head-actions) { justify-content: flex-end; }
   #settingsView > .head-row:has(.head-actions) .head-title { display: none; }
+  /* 扩展页的类型页签在标题栏里：只藏重复的「扩展」标题，保留插件 / 连接器切换。
+     手机返回栏已经写过「扩展」，但类型切换仍是本页主操作，不能跟着标题一起消失。 */
+  #settingsView > .head-row:has(.ext-seg) { justify-content: space-between; }
+  #settingsView > .head-row:has(.ext-seg) .head-title { display: flex; }
+  #settingsView > .head-row:has(.ext-seg) .head-title > b { display: none; }
+  #settingsView .ext-seg { margin-left: 0; gap: 20px; min-height: var(--mb-nav, 52px); }
+  #settingsView .ext-seg button { padding: 0 1px; font-size: 15px; }
 }
 
 /* ============================================================ 4d. 设置子页（详情区字阶） */
@@ -951,7 +958,7 @@
   #settingsView .dm-pathline { font-size: 13px; }
 
   /*
-   * 同一类事故的通用版：「账号」「关于」页的 `.set-row` 是 flex space-between，
+   * 同一类事故的通用版：「账号」「这台机器」页的 `.set-row` 是 flex space-between，
    * 右侧控件（input 默认 width:100%、长 id 的 .machine-data）会把左侧 `.set-label`
    * 压成**一个字宽**，四个字的标签就竖着排下来（"用/户/名"、"实/例/标/识"）。
    * 桌面没露馅是因为上装了固定宽度（.users-form 的 input 240px），390 宽下不够分。

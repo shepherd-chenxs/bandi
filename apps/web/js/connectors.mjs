@@ -1,7 +1,7 @@
 /* connectors.mjs —— 插件、界面插件（市场那部分）、连接器：添加 / 修改、运行时：这台机器页。
  * 2026-10-22 由 app.js（15537 行单文件）拆出，原生 ESM、无打包器；逻辑逐字搬运。 */
 import { esc, toast } from './shell.mjs';
-import { api, dt, failHtml, initial, post } from './ui.mjs';
+import { api, failHtml, initial, post } from './ui.mjs';
 import { setNav } from './state.mjs';
 import { openSettings } from './settings.mjs';
 import { mountRemoteAccessCard } from './securityadmin.mjs';
@@ -12,7 +12,7 @@ import { openPlugins } from './experts.mjs';
 // 「协作」分节 2026-11-02 二十三改搬去 collab.mjs（协作中心页 #clBranchMount）——
 // 这边不再 import renderCollabSection / watchCollabSection。与 collab.mjs 的互相 import
 // 只剩单向（collab.mjs 引这儿的 headRow / paintModeCard），成环风险反而小了一截。
-import { $, LOCAL_BASE, S } from './core.mjs';
+import { $, S } from './core.mjs';
 // 连接器 JSON 的纯解析（不碰 DOM）—— 2026-11-22 起界面只剩一个 JSON 框，见 connjson.mjs 头注释
 import { connJsonText, parseConnJson, toolsBrief } from './connjson.mjs';
 
@@ -197,12 +197,13 @@ export async function renderExtensions(seg) {
   if (seg === 'plugins' || seg === 'connectors') S.extSeg = seg;
   const cur = extSegNow();
   $('settingsView').innerHTML = `
-    ${headRow('<b>扩展</b>', '<span id="extActions"></span>')}
-    <div class="detail-body">
+    ${headRow(`
+      <b>扩展</b>
       <div class="seg ext-seg" role="tablist" aria-label="扩展类型">
-        <button type="button" data-extseg="plugins" class="${cur === 'plugins' ? 'on' : ''}">插件</button>
-        <button type="button" data-extseg="connectors" class="${cur === 'connectors' ? 'on' : ''}">连接器</button>
-      </div>
+        <button type="button" role="tab" aria-selected="${cur === 'plugins'}" data-extseg="plugins" class="${cur === 'plugins' ? 'on' : ''}">插件</button>
+        <button type="button" role="tab" aria-selected="${cur === 'connectors'}" data-extseg="connectors" class="${cur === 'connectors' ? 'on' : ''}">连接器</button>
+      </div>`, '<span id="extActions"></span>')}
+    <div class="detail-body">
       <div id="extMount"></div>
     </div>`;
   for (const el of $('settingsView').querySelectorAll('[data-extseg]')) {
@@ -1752,8 +1753,12 @@ export async function renderRuntimes() {
 
 
 
-/* 「这台机器」页 —— 运行时（识别 / 接入）+ 远程连接 + 数据管理。
-   设备详情页与多机协同节都已撤掉，这页不再有设备清单或节点入口。 */
+/* 「这台机器」页 —— 本机信息 + 维护与诊断 + 远程连接 + 运行时 + 数据管理。
+   2026-12-02：「关于」整页并进来，左栏不再有第二个入口。版本 / 机器名 / 实例 /
+   服务地址原来在「关于」画一份、这页顶部的摘要行又画一份；现在收成顶部一张
+   「本机信息」只读卡，桌面与手机同一份 DOM，机器的事只在一处说。
+   同日再收一次口：「上次备份」不是机器事实，是数据管理的状态 —— 从本机信息卡
+   挪到「数据管理」区，跟备份快照列表同源（那边本来就拉 /api/local/backups）。 */
 
 export async function renderDeviceList() {
   // 左栏只写「设置」（在 openSettings 里），这一页的标题「这台机器」在右页头
@@ -1770,89 +1775,78 @@ export async function renderDeviceList() {
   const localDev = list.find((d) => d.kind === 'local');
 
   /*
-   * 窄屏（手机）与桌面的分工（2026-12-02 P0）：
-   *   · 手机上「我的」不再有那套另造的设置子页，本机信息（设备名 / 系统 / 版本）跟着
-   *     这一页走 —— 三行、系统与版本**分开**（窄屏一行放不下"Linux 6.8 x64 · 班底 v1.5"，
-   *     .me-v 会省略，硬挤把内核号截掉）。
-   *   · 运行时与数据备份是**坐电脑上做的重管理**，手机不画（2026-11-03 用户拍板
-   *     "手机只要一部分功能"）—— 不是藏，是根本不进 DOM，省得点进去发现点不动。
+   * 数据口径仍只有 /api/hello —— 服务端自己的答案，界面不写死版本字面量
+   * （写死一份，升级时就出现「页面 1.1.0、服务 1.2.0」这种自相矛盾）。
    *
-   * 2026-12-02 P1：桌面顶部加一条**摘要行**（版本 · 系统 · 地址 · 上次备份），把原来
-   * 「我的」页那张只读本机卡收进来 —— 机器的事只在一处说。手机不画这条：窄屏一行放不下
-   * 四段，而且下面那张三行卡已经把设备名/系统/版本说全了。
+   * 窄屏（手机）与桌面的分工（2026-12-02 P0）：
+   *   · 「本机信息」只读卡两种形态都画 —— 它只是信息，没有要动手的地方；
+   *     系统与版本**分开两行**（窄屏一行放不下 "Linux 6.8 x64 · 班底 v1.5"）。
+   *     只放机器事实：产品 / 版本 / 系统 / 机器名 / 实例 / 服务地址。
+   *   · 运行时与数据备份（含「上次备份」）是**坐电脑上做的重管理**，手机不画
+   *     （2026-11-03 用户拍板 "手机只要一部分功能"）—— 不是藏，是根本不进 DOM。
+   *     所以「上次备份」随数据管理区一起只在桌面出现，别再往本机信息卡里补一份。
+   *   · 「检查更新」「打开日志目录」也都只在桌面给：前者点了会把主机上的班底
+   *     关掉重装，后者是命令主机去开资源管理器，人正拿手机时开了没人看。
    */
   const narrow = document.body.classList.contains('mb-narrow');
   const hello = await api('/api/hello').catch(() => null);
-  const infoRows = narrow && hello
-    ? [
-        ['设备名', hello.hostname || hello.label || '—'],
-        ['系统', hello.os || '未知'],
-        ['版本', hello.version ? `班底 v${hello.version}` : '未知'],
-      ]
-        .map(([k, v]) => `<div class="me-kv"><span class="me-k">${esc(k)}</span><span class="me-v">${esc(v)}</span></div>`)
-        .join('')
-    : '';
-  const summary = narrow
-    ? ''
-    : `<div class="dev-sum" id="devSum">
-         <span class="dev-sum-v">${hello?.version ? esc(`v${hello.version}`) : '—'}</span>
-         <span class="dev-sum-i">${esc(hello?.os || '未知系统')}</span>
-         <span class="dev-sum-i dev-sum-addr" title="服务地址">${esc(location.host)}</span>
-         <span class="dev-sum-i" id="devSumBak">上次备份 —</span>
-       </div>`;
+  const canUpdate = !narrow && /^Windows/i.test(hello?.os ?? '');
+  const canOpenLogs = !narrow;
+  const infoRow = (label, valueHtml) =>
+    `<div class="set-row"><span class="set-label">${label}</span>${valueHtml}</div>`;
 
   $('settingsView').innerHTML = `
     ${headRow('<b>这台机器</b>')}
     <div class="detail-body">
-      ${summary}
-      ${
-        infoRows
-          ? `<section class="set-sec"><div class="set-head"><b>本机信息</b><span class="set-tag">只读</span></div>
-               <div class="me-dev-box">${infoRows}</div></section>`
-          : ''
-      }
-      <!-- 「运行时」区（2026-11-01 七改，用户："把运行时放到这个页面的数据管理上面"）：
-           本机的「已安装」长在这页，看运行时不用再点进本机详情（paintLocalRuntimes）。 -->
-      <!-- 「远程连接」卡（2026-11-07 从旧安全页迁来；2026-11-08 起改**纯运行期开关**：
-           开/关 = netmode 的 remoteAccess 闸，立即生效不重启，渲染+接线都在
-           securityadmin.mjs 的 mountRemoteAccessCard 里；非 admin 静默不画。
-           不 await：自己拉 /api/lan 自己画，别挡着下面两块先出来。 -->
+      <section class="set-sec">
+        <div class="set-head"><b>本机信息</b><span class="set-tag">只读</span></div>
+        <div class="set-box">
+          ${infoRow('产品', '<div class="machine-data">班底 <span class="sub">自托管的多 agent 协作平台</span></div>')}
+          ${infoRow('版本', `<div class="about-ver">
+              <div class="about-ver-line">
+                <span class="machine-data">${hello?.version ? esc(`v${hello.version}`) : '—'}</span>
+                ${canUpdate ? '<button type="button" class="btn-sm" id="machineCheck">检查更新</button>' : ''}
+              </div>
+              <p class="about-upd-note" id="machineUpdNote" hidden></p>
+            </div>`)}
+          ${infoRow('系统', `<div class="machine-data">${esc(hello?.os || '未知')}</div>`)}
+          ${infoRow('机器名', `<div class="machine-data">${esc(hello?.hostname || '—')}</div>`)}
+          ${infoRow('实例标识', `<div class="machine-data machine-addr">${esc(hello?.instanceId || '—')}</div>`)}
+          ${infoRow('服务地址', `<div class="machine-data machine-addr">${esc(location.origin)}</div>`)}
+        </div>
+      </section>
+      <section class="set-sec">
+        <div class="set-head"><b>维护与诊断</b></div>
+        <div class="set-box">
+          <div class="set-row">
+            <span class="set-label">日志</span>
+            ${canOpenLogs ? '<button type="button" class="btn-sm" id="machineOpenLogs">打开日志目录</button>' : ''}
+          </div>
+          <div class="set-row"><p class="hint">shell.log 记壳与升级，server.log 记控制面；两个都在数据目录里，和数据库同一个地方。</p></div>
+          <div class="set-row">
+            <span class="set-label">诊断信息</span>
+            <button type="button" class="btn-sm" id="machineCopyDiag">复制</button>
+          </div>
+          <div class="set-row"><p class="hint">版本、系统、服务地址、数据路径与日志清单 —— 一段文字，粘给谁都能看懂（不含任何凭据）。</p></div>
+        </div>
+      </section>
+      <!-- 「远程连接」卡（2026-11-07 从旧安全页迁来；2026-11-08 起改纯运行期开关）：
+           开/关 = netmode 的 remoteAccess 闸，渲染+接线都在 securityadmin.mjs 的
+           mountRemoteAccessCard 里；不 await，别挡着下面两块先出来。 -->
       <div id="remoteMount"></div>
-      ${
-        narrow
-          ? ''
-          : `<div id="rtMount"></div>
-      <!-- 「数据管理」区（2026-10-29 从设置独立分节降级成这页的一个区，用户："把数据管理
-           作为这台机器的一个区域"）：不跟模式走，数据自己拉（状态 + backups 列表），
-           拉完才画，失败各有兜底。 -->
-      <div id="dmMount"></div>`
-      }
+      ${narrow ? '' : `<div id="rtMount"></div><div id="dmMount"></div>`}
     </div>`;
 
-  /* 「远程连接」卡（2026-11-07 从旧安全页迁来）：页头下面第一块，不 await */
+  /* 「远程连接」卡：页头下面第一块，不 await */
   mountRemoteAccessCard($('remoteMount'));
-  if (narrow) return;   // 手机上就这三块：本机信息 + 远程连接开关
-  /* 摘要行的「上次备份」（2026-12-02 P1）：后台补，不挡下面两块先出来 */
-  paintLastBackup();
-  /* 「运行时」区（2026-11-01 七改）：本机的「已安装」长在这页 —— 数据管理上面。
-     不 await：区块自己拉数据自己画，别挡着数据管理区先出来 */
+  /*
+   * 按钮接线在 settings.mjs（它 import 了本文件，反过来 import 会成环）：
+   * DOM 齐了就派事件，桌面手机两条分支都要走到 —— 别放在 narrow return 之后。
+   */
+  document.dispatchEvent(new CustomEvent('mb-machine-wire'));
+  if (narrow) return;   // 手机上就这三块：本机信息 + 维护与诊断 + 远程连接开关
+  /* 「运行时」区（2026-11-01 七改）：本机的「已安装」长在这页 —— 数据管理上面。不 await */
   if (localDev) paintLocalRuntimes($('rtMount'), localDev.id).catch(() => {});
   /* 数据管理区：进页挂一次（里面的导出/导入按钮和快照列表跟模式无关，重挂反而白拉一遍接口） */
   renderBackupSection($('dmMount'));
-}
-
-/**
- * 摘要行里的「上次备份」（2026-12-02 P1）：`/api/local/backups` 的第一条（服务端按
- * mtime 倒序）。**单独异步补**、不等数据管理区 —— 那一块要拉状态和列表两份，慢了
- * 整页干等；这一行空半秒也比页面晚出来好。查不到就留着「上次备份 —」：
- * 接口挂了 ≠ 没备份过，不能把前者说成后者。
- */
-async function paintLastBackup() {
-  try {
-    const r = await api(`${LOCAL_BASE}/backups`);
-    const f = Array.isArray(r?.files) ? r.files[0] : null;
-    const box = $('devSumBak');
-    if (!box?.isConnected) return;   // 等这半秒的功夫，人可能已经切走了
-    box.textContent = f ? `上次备份 ${dt(f.mtime)}` : '还没有备份';
-  } catch { /* 拉不到 = 未知，占位文案不动 */ }
 }

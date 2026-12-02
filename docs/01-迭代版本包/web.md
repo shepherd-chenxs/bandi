@@ -3189,3 +3189,63 @@ auto，而是让描述框吃满 560px 里的剩余空间：`flex:1 1 auto; min-h
 落在 form 下方、按钮就被顶到半空。改挂 `#plgDlg.is-ext > form`，body 吃掉多余空间、
 动作条 margin-top:auto 钉到底，按钮距底只剩 8px。`sw.js` → v384。
 再后用户定稿："现在是8px，改成12px"——动作条下内边距 8 → 12px。`sw.js` → v385。
+
+## v386（2026-12-02）扩展页类型页签收进标题栏
+
+用户反馈「插件 / 连接器」两颗胶囊单独悬浮在正文上方看着别扭。改为与「扩展」标题
+共用一行：轻量文字页签 + 品牌色下划线，右侧仍是当前类型的操作按钮；正文只保留
+「已安装 / 公开」二级筛选，两层导航不再长成同一个样子。手机端隐藏重复的「扩展」
+标题，但保留类型页签，返回键与页签互不遮挡。
+
+`js/connectors.mjs`、`style-ide.css`、`mobile.css` 动了，`sw.js` → v386。
+
+## v387（2026-12-02）「关于」并入「这台机器」
+
+用户问「关于模块里的信息放在这台机器模块是不是更好」。核对后发现不只是归类问题：
+版本、机器名、服务地址在「关于」和「这台机器」顶部的摘要行各画一遍，与 P1 定的
+「机器的事只在一处说」自相矛盾。定稿按**全合并**做：
+
+- 左栏删掉「关于」入口，2 组 5 行 → **2 组 4 行**；`openSettings('about')` 与
+  刷新恢复出的旧 `S.settingsSection` 都转发到 `runtimes`，老深链接不会甩去偏好页。
+- 「这台机器」页顶部换成一张**「本机信息」只读卡**：产品 / 版本（带检查更新）/
+  系统 / 机器名 / 实例标识 / 服务地址 / 上次备份，桌面与手机同一份 DOM ——
+  原来那条 `.dev-sum` 摘要行和手机另写的三行卡一并撤掉。
+- 新增**「维护与诊断」**节：打开日志目录（仅桌面）、复制诊断信息。
+- 「我的」页右栏快捷入口第三条由「关于与更新」换成「扩展」，手机设置行文案
+  「外观 · 扩展 · 关于」→「外观 · 扩展 · 本机」；`runtimes` 搜索关键词补进
+  「关于 / 检查更新 / 诊断 / 日志 / 版本」等，搜老词仍能落到这一页。
+
+接线用 `mb-machine-wire` 事件：`renderDeviceList` 只管 DOM，画完派事件；
+`settings.mjs` 里的 `wireMachineUpdate` / `wireMachineDiagnostics` 接上按钮。
+因为 `settings.mjs` 已 import `connectors.mjs`，而 `machine.mjs` 又 import
+`connectors.mjs`，把接线搬过去会成环 —— 沿用 `mb-logout` 的解环手法，顺带让
+数据管理操作后 `renderRuntimes()` 整页重画时按钮能自动重新挂上。
+
+`js/settings.mjs`、`js/connectors.mjs`、`js/contacts.mjs`、`style-machine.css`、
+`style.css`、`mobile.css` 动了，`sw.js` → v387。
+
+## v388（2026-12-02）「上次备份」归入数据管理
+
+用户对着「本机信息」卡里红框圈出的「上次备份」提了两点，先做第一点、第二点
+（「运行时单独拆成菜单」）暂缓：
+
+> 1、上次备份应该放到数据管理里面。2、运行时应该单独拆出来做一个菜单
+> —— 随后改口：「运行时先不要拆出来，先把上次备份这个放到数据管理区」
+
+判断依据：**「上次备份」不是机器事实，是数据管理的状态**。跟「产品 / 版本 / 系统 /
+机器名 / 实例 / 服务地址」摆在同一张「只读」卡里，语义上不属于一类；而「数据管理」
+区的「备份快照」列表本来就拉 `/api/local/backups`（服务端按 mtime 倒序），第一条
+就是最近一次备份 —— 同一份数据两处说，就该同一份来源。
+
+- `connectors.mjs`：本机信息卡删掉 `infoRow('上次备份', #devBak)`；连带删掉
+  `paintLastBackup()`（它为这一行单独又发了一次 `/api/local/backups`）及其调用，
+  并清掉因此悬空的 `dt` / `LOCAL_BASE` 两个 import。
+- `machine.mjs`：`renderBackupSection` 用现成的 `bkFiles[0].mtime` 在 `dm-stats`
+  统计块加一枚「上次备份」格（`dm-stat-time` 样式，无备份写「暂无」）。
+  导入快照后本函数会重画，这格会跟着变成「导入前备份」的时间 —— 比原来
+  只在进页补一次更准。
+- 注释同步：`connectors.mjs` 页头与窄屏分工、`machine.mjs` 数据管理区头、
+  `style-machine.css` 的 `.dev-sum` 注释。窄屏分支不变：数据管理区（含这行）
+  仍只在桌面画，手机不补第二份。
+
+`js/connectors.mjs`、`js/machine.mjs`、`style-machine.css` 动了，`sw.js` → v388。
