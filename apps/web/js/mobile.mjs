@@ -188,13 +188,6 @@ document.addEventListener('keydown', (e) => {
   // 任务卡的「讨论抽屉」（projects.mjs 的 .tc-sheet）同理：它是卡页的下一级，
   // 退回来只该收它自己 —— 这里放行，由 projects.mjs 的 Esc 监听收（2026-11-05）
   if (document.body.classList.contains('tc-sheet-open')) return;
-  // 「我的 › 设置」子页（settings.mjs 的 openMeSet）也是"自己收自己那一格"：
-  // 走事件回去（渲染模块不反向 import 本文件），这里只认领 Esc 别落到详情态上
-  if (document.body.classList.contains('mb-me-set')) {
-    e.preventDefault();
-    document.dispatchEvent(new CustomEvent('mb-me-set-leave'));
-    return;
-  }
   // 「我的 › 更改昵称」子页（settings.mjs 的 openNickEdit）比个人资料页更内层，先认领
   if (document.body.classList.contains('mb-me-nickedit')) {
     e.preventDefault();
@@ -238,10 +231,7 @@ window.addEventListener('popstate', (e) => {
   // 同上：任务卡的讨论抽屉（.tc-sheet）也自己收自己那一格（projects.mjs 的 popstate）。
   // 漏了这行，返回键会把底下的卡页一起收掉 —— 一次返回从抽屉直接掉回看板（2026-11-05）
   if (document.body.classList.contains('tc-sheet-open')) return;
-  // 同上：「我的 › 设置」子页（settings.mjs 的 popstate）也自己收自己那一格。
-  // 漏了这行，退回「我的」后 ⑦c 会把这格当"退到根页"再压一格井 —— 多按一次才出去。
-  if (document.body.classList.contains('mb-me-set')) return;
-  // 「我的 › 更改昵称」/「个人资料」子页同款：自己收自己那一格，别被当根页重压井
+  // 同上：「我的 › 更改昵称」/「个人资料」子页自己收自己那一格，别被当根页重压井
   if (document.body.classList.contains('mb-me-nickedit')) return;
   if (document.body.classList.contains('mb-me-profile')) return;
   if (isNarrow() && document.body.classList.contains('mb-detail-open')) {
@@ -387,24 +377,19 @@ tabbar.querySelectorAll('.mb-tab').forEach((b) => {
     // 手势返回先无声吞掉一格，再按就跨文档退出去。tab 明确换栏，不走 leaveDetail
     // 的"来源栏回跳"（S.mbBackNav），只做格子回收。
     const wasOpen = document.body.classList.contains('mb-detail-open');
-    // 「我的 › 设置」子页（settings.mjs）：换栏就是走了，子页视觉态跟折叠态一起收，
-    // 它压的那格历史也跟着回收（同 mbDetail 的规矩：只摘类不退格 = 幽灵格）
-    const wasMeSet = document.body.classList.contains('mb-me-set');
-    // 「我的 › 个人资料 / 更改昵称」子页（settings.mjs）：换栏同设置子页收法
+    // 「我的 › 个人资料 / 更改昵称」子页（settings.mjs）：换栏就把子页视觉态跟折叠态一起收
     const wasMeProfile = document.body.classList.contains('mb-me-profile');
     const wasNickEdit = document.body.classList.contains('mb-me-nickedit');
-    // 通讯录子页（contacts.mjs）：换栏就是走了，视觉态跟历史格一起收（同 me-set 规矩）
+    // 通讯录子页（contacts.mjs）：换栏就是走了，视觉态跟历史格一起收（同 me-profile 规矩）
     const wasCvSub = document.body.classList.contains('mb-cv-sub');
     document.body.classList.remove('mb-detail-open');
     document.body.classList.remove('mb-chat');
-    document.body.classList.remove('mb-me-set');
     document.body.classList.remove('mb-me-profile');
     document.body.classList.remove('mb-me-nickedit');
     document.body.classList.remove('mb-cv-sub');
     // 流程实例页那套「整页」标记也一起收（flowpages.mjs）：换栏就是走了，别再让返回键往看板拽
     document.body.classList.remove('flow-direct-open');
     if (wasOpen && history.state?.mbDetail) history.back();
-    if (wasMeSet && history.state?.mbMeSet) history.back();
     if (wasCvSub && history.state?.mbCvSub) history.back();
     // 当前在更改昵称页：state 是 mbNickEdit，profile 那格还压在下面 —— 换栏要两格一起退，
     // 否则回到别的 tab 后历史里还埋着 profile 格，按返回会"没反应"（幽灵格）。
@@ -436,22 +421,18 @@ document.addEventListener('mb-nav', (e) => {
   const nav = e.detail?.nav;
   if (!nav) return;
   // 互跳是换一级页：详情折叠态要先收掉，否则新页面被压在折叠态后面。
-  // 历史格同 tab 那条规矩一起回收（见 tabbar click 的注释）；
-  // 「我的 › 设置」子页（settings.mjs）同款：换栏收子页 + 退它压的那格。
+  // 历史格同 tab 那条规矩一起回收（见 tabbar click 的注释）。
   const wasOpen = document.body.classList.contains('mb-detail-open');
-  const wasMeSet = document.body.classList.contains('mb-me-set');
   const wasMeProfile = document.body.classList.contains('mb-me-profile');
   const wasNickEdit = document.body.classList.contains('mb-me-nickedit');
   // 通讯录子页同款：换栏收视觉态 + 退它压的那格历史
   const wasCvSub = document.body.classList.contains('mb-cv-sub');
   document.body.classList.remove('mb-detail-open');
-  document.body.classList.remove('mb-me-set');
   document.body.classList.remove('mb-me-profile');
   document.body.classList.remove('mb-me-nickedit');
   document.body.classList.remove('mb-cv-sub');
   document.body.classList.remove('flow-direct-open');
   if (wasOpen && history.state?.mbDetail) history.back();
-  if (wasMeSet && history.state?.mbMeSet) history.back();
   if (wasCvSub && history.state?.mbCvSub) history.back();
   // 更改昵称页换栏：把 nickedit + profile 两格一起退，别埋幽灵格（与 tabbar 同款）
   if (wasNickEdit && history.state?.mbNickEdit) history.go(-2);

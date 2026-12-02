@@ -335,6 +335,17 @@ html.tb-shell .tb-brand {
 /* 图形标：favicon-32.png 就是 exe/浏览器标签页那枚。16px 在 36px 高的栏里留足呼吸感。 */
 html.tb-shell .tb-brand-ico { width: 16px; height: 16px; display: block; }
 html.tb-shell .tb-brand-zh { font-size: 12.5px; font-weight: 600; letter-spacing: 2px; color: var(--text); }
+/* 版本号（2026-12-02 用户："在左上角产品标题后面加上版本号"）：
+   紧跟「班底」的一枚角标 —— 字号比字标小一半、颜色压到 --dim、字距收回正常
+   （字标那两个字的 letter-spacing:2px 是为中文标题排的，数字跟着散开就散了）。
+   tabular-nums：v1.8.5 → v1.8.10 时数字等宽，换版不抖。hidden 时不占位。 */
+html.tb-shell .tb-brand-ver {
+  font-size: 10.5px; font-weight: 500; letter-spacing: 0.3px;
+  color: var(--dim); font-variant-numeric: tabular-nums;
+  margin-left: -3px; /* 父级 gap 7px 是给「图标↔班底」的，版本号要贴紧些 */
+  transform: translateY(0.5px); /* 视觉上跟 12.5px 的字标基线对齐 */
+}
+html.tb-shell .tb-brand-ver[hidden] { display: none; }
 /* 右上三颗：46px 通高直角（Windows 标题按钮的惯例），热区越大越好点。 */
 .tb-controls { margin-left: auto; display: flex; align-items: stretch; height: 100%; }
 .tb-btn { width: 46px; border: 0; padding: 0; margin: 0; border-radius: 0;
@@ -529,8 +540,9 @@ html.tb-shell .tb-update:not([hidden]) + .tb-controls { margin-left: 0; }
    组头文字左沿 = 行 padding 10 + 图标 13 + gap 6 = 29px；条目自身 padding 8，
    所以 sec-body 缩进 29 - 8 = 21px，条目和组头标题踩同一条线。 */
 #listBody .sec-body.nav { padding-left: 21px; }
-/* 条目行内的小图标（2026-11-04，目前只有钉在最后的「关于」）：内联在标题 <b> 里，
-   vertical-align 抵掉基线差；单色 currentColor 跟随标题，13px 与组头图标同套语法 */
+/* 条目行内的小图标（2026-11-04）：内联在标题 <b> 里，vertical-align 抵掉基线差；
+   单色 currentColor 跟随标题，13px 与组头图标同套语法。2026-12-02「关于」并入
+   「这台机器」后没有条目再传 icon，规则与渲染骨架都留着，将来新增条目可直接用 */
 #listBody .item[data-set] .line1 .sec-ico { width: 13px; height: 13px; flex: none;
                                            margin-right: 6px; vertical-align: -2px; }
 /* 组收起后，选中分节被一起藏掉 —— 组头右侧补一颗点（accent 色）标记"正看的东西收在这组里"。
@@ -1468,6 +1480,18 @@ html.tb-shell body:has(#pluginView.shown .fixed-head)::after { top: var(--tb-h);
 .me-k { flex: none; font-size: 12.5px; color: var(--dim); }
 .me-v { flex: 1; min-width: 0; font-size: 12.5px; text-align: right; word-break: break-all; }
 .me-v-mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
+/* 「本机信息」卡底的去路已撤（2026-12-02 P2）：「我的」右栏换成了账号信息 + 快捷入口，
+   机器的事统一归「设置 › 这台机器」。那张只读卡连着这条链接一起下线，别再复活。 */
+/* 右栏「快捷入口」行（2026-12-02 P2）：复用 .me-kv 的行高与分割线，只是整行可点 ——
+   左侧是去哪、右侧一句它管什么、末尾 chevron。按钮化而不是 div：键盘能 Tab 到。 */
+.me-link { width: 100%; border: 0; background: transparent; color: inherit; font: inherit;
+           text-align: left; cursor: pointer; }
+.me-link:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.me-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.me-v-dim { color: var(--dim); }
+/* chevron（2026-12-02）：桌面右栏与手机设置行共用一个字形。手机那几处另有窄屏覆盖，
+   这里只给一条基线 —— 不加的话 <i> 会按斜体正文渲染。 */
+.me-chevron { flex: none; font-style: normal; font-size: 15px; line-height: 1; color: var(--dim); }
 /* 退场整行：退出登录是"走人"的动作 —— 文字染 --bad、hover 才铺淡红底；
    断开连接/去登录是中性动作，不染。
    （桌面 2026-11-21 起动作收进左侧身份卡 .me-side-btn —— 这套只剩手机

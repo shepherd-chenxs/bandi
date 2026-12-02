@@ -34,7 +34,9 @@ export const fmtMb = (bytes) => {
    导出/导入就是节头两颗按钮。「重启生效」这类后果话术归导入确认框。
    2026-11-04 重设计：库路径从节头挪到卡上面一行小字（不再跟按钮挤一行）；
    点隔的一行统计改成等宽分格的统计块（数字大、标签小，一眼可比）；
-   快照条目压成单行 —— 文件名居左、来源·大小·时间右对齐。 */
+   快照条目压成单行 —— 文件名居左、来源·大小·时间右对齐。
+   2026-12-02：「上次备份」从「设置 › 这台机器」的「本机信息」卡搬进这里的统计块 ——
+   它是数据管理的状态，不是机器事实；跟快照列表共用 bkFiles，不再单独补一次请求。 */
 export async function renderBackupSection(mount) {
   /* 状态和备份列表并行拉；谁挂了都不拦渲染 —— 状态挂了数字显示 —，列表挂了显示空态，
      点导出/导入都会拿到真实报错。 */
@@ -59,13 +61,19 @@ export async function renderBackupSection(mount) {
           <div class="dm-item-sub">${SRC_LABEL[f.src] ?? SRC_LABEL.other} · ${fmtMb(f.size) || '—'} · ${dt(f.mtime)}</div>
         </div>`).join('')
     : `<div class="dm-empty">还没有备份。导入快照换库、或开了定时备份之后，会自动存进数据目录的 backups/ 里。</div>`;
-  /* 统计块：数字当主信息、标签当辅信息；拉不到的（比如状态接口挂了）整块不画，别摆空格子 */
+  /* 统计块：数字当主信息、标签当辅信息；拉不到的（比如状态接口挂了）整块不画，别摆空格子。
+     「上次备份」（2026-12-02 从「本机信息」卡挪来）：直接用上面那份 bkFiles ——
+     数据管理区本来就拉 /api/local/backups 画快照列表，同一份数据两处说就该同一份来源；
+     不再像以前那样另起一次请求单独异步补。没有备份写「暂无」，别留个空格子。
+     顺带一个好处：导入快照后本函数会重画，这格跟着变成"导入前备份"的时间。 */
+  const lastBak = bkFiles.length ? dt(bkFiles[0].mtime) : '';
   const tiles = [
     size ? { v: size, l: '库大小' } : null,
     { v: Number(counts.personas ?? 0), l: '员工' },
     { v: Number(counts.conversations ?? 0), l: '会话' },
     { v: Number(counts.projects ?? 0), l: '项目' },
     mtime ? { v: mtime, l: '最后修改', time: true } : null,
+    { v: lastBak || '暂无', l: '上次备份', time: true },
   ].filter(Boolean)
     .map((s) => `<div class="dm-stat${s.time ? ' dm-stat-time' : ''}"><b>${esc(s.v)}</b><span>${s.l}</span></div>`)
     .join('');

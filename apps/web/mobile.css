@@ -802,6 +802,13 @@
     color: var(--dim);
     user-select: none;
   }
+  /*
+   * 组头图标必须钉死尺寸（2026-12-02 实见）：组头里的 <svg class="sec-ico"> 只带 viewBox、
+   * 没有 width/height —— 桌面上靠 `.list-sec .sec-ico` 那条规则给 13px，手机这层不在那个
+   * 上下文里，SVG 就按容器铺开，把「通用」「本机与设备」挤成一竖条。之前手机上根本进不来
+   * 这套设置页（没有入口），所以一直没人看见。
+   */
+  .mb-set-head .sec-ico { width: 14px; height: 14px; flex: none; }
   /* 第一组的标题不需要"上一组之后"的那点空 */
   .mb-set-group:first-child > .mb-set-head { padding-top: 2px; }
 
@@ -838,11 +845,35 @@
   #listBody.mb-set .item[data-set] .line1 b { font-size: 17px; font-weight: 400; }
 
   /*
+   * 设置列表底部的退场行（2026-12-02）：原来挂在「我的 › 设置」子页底，子页撤了搬到这里。
+   * 与卡片同一套语言（不是红块按钮），只把字染 --bad、居中 —— iOS 设置页"退出登录"
+   * 就是这张卡。特异性带 #listBody.mb-set，压得住 style.css 那条桌面窄列的 12.5px。
+   */
+  #listBody.mb-set .mb-set-card .item.mb-set-out { justify-content: center; }
+  #listBody.mb-set .mb-set-card .item.mb-set-out .line1 b {
+    font-size: 17px; font-weight: 400; color: var(--bad);
+  }
+
+  /*
    * 子页顶部已经有返回栏（`.mb-backbar`）写着「偏好设置」，内容区不该再挂一条同名标题 ——
    * 手机上连着两行一模一样的字，看着像加载了两遍。
    * 只藏**没有操作按钮**的那种：技能页的 headRow 里挂着搜索框，藏了就没法搜。
    */
   #settingsView > .head-row:not(:has(.head-actions)) { display: none; }
+  /*
+   * 带操作钮的（扩展页的「导入本地包 / ＋添加连接器」、技能页的搜索框）：整行留着，
+   * 只把**标题那半截**也藏掉 —— 否则返回栏写着「扩展」、下面又一行「扩展」，还是两遍。
+   * 标题藏了之后 head-title 的 flex:1 一起没了，动作要显式靠右，不然会跑到左边贴边。
+   */
+  #settingsView > .head-row:has(.head-actions) { justify-content: flex-end; }
+  #settingsView > .head-row:has(.head-actions) .head-title { display: none; }
+  /* 扩展页的类型页签在标题栏里：只藏重复的「扩展」标题，保留插件 / 连接器切换。
+     手机返回栏已经写过「扩展」，但类型切换仍是本页主操作，不能跟着标题一起消失。 */
+  #settingsView > .head-row:has(.ext-seg) { justify-content: space-between; }
+  #settingsView > .head-row:has(.ext-seg) .head-title { display: flex; }
+  #settingsView > .head-row:has(.ext-seg) .head-title > b { display: none; }
+  #settingsView .ext-seg { margin-left: 0; gap: 20px; min-height: var(--mb-nav, 52px); }
+  #settingsView .ext-seg button { padding: 0 1px; font-size: 15px; }
 }
 
 /* ============================================================ 4d. 设置子页（详情区字阶） */
@@ -927,7 +958,7 @@
   #settingsView .dm-pathline { font-size: 13px; }
 
   /*
-   * 同一类事故的通用版：「账号」「关于」页的 `.set-row` 是 flex space-between，
+   * 同一类事故的通用版：「账号」「这台机器」页的 `.set-row` 是 flex space-between，
    * 右侧控件（input 默认 width:100%、长 id 的 .machine-data）会把左侧 `.set-label`
    * 压成**一个字宽**，四个字的标签就竖着排下来（"用/户/名"、"实/例/标/识"）。
    * 桌面没露馅是因为上装了固定宽度（.users-form 的 input 240px），390 宽下不够分。
@@ -1725,8 +1756,8 @@ body.mb-chat .chat-head .mb-chat-back {
   body.mb-narrow #settingsView .me-k { font-size: 15px; color: var(--text); }
   body.mb-narrow #settingsView .me-v { font-size: 14px; color: var(--dim); }
   body.mb-narrow #settingsView .me-v-mono { font-size: 13px; }
-  /* 属性卡的组头与下面账号安全那段共用 set-head 字阶（14px），间距贴卡一点 */
-  body.mb-narrow #settingsView .me-dev-sec .set-head { margin-bottom: 7px; }
+  /* 「我的」页那张只读「本机信息」卡 2026-12-02 P1 撤走（机器的事归 设置 › 这台机器），
+     原先这里给它调组头的两条窄屏覆盖一并删除 —— 别对着不存在的节点写样式。 */
 
   /* 账号安全双卡：落成单列，触屏把卡内留白放宽 */
   body.mb-narrow #settingsView .me-sec-grid { grid-template-columns: 1fr; gap: 10px; }
@@ -1960,12 +1991,7 @@ body.mb-chat .chat-head .mb-chat-back {
   }
 
   /* ③ 组头改"卡外灰小字"：跟设置页 .mb-set-head 同字阶 —— 它是分组名，
-     不是标题，13px 常规字重 */
-  body.mb-narrow #settingsView .me-dev-sec .set-head b {
-    font-size: 13px;
-    font-weight: 400;
-    color: var(--dim);
-  }
+     不是标题，13px 常规字重（.me-dev-sec 那段随「本机信息」卡一起撤，见上） */
 
   /* 属性行分割线内缩到文字沿（iOS 分组列表同读法）：border 退掉换 ::before，
      position:relative 由 .me-kv 自带锚定 */

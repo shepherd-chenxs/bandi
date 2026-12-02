@@ -1372,8 +1372,22 @@ body:not(.mb-narrow) #groupView .mgrid { grid-template-columns: repeat(6, 1fr); 
 /* 提示里嵌的命令/键名（`-c`、`--patch`）：给个浅底，免得跟正文糊成一片 */
 .hint-line code { background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
 
-/* ---------- 插件（设置 → 插件） ---------- */
+/* ---------- 插件 / 连接器（设置 → 扩展：2026-12-02 P1 合成一页两段） ---------- */
 .plg-hidden { display: none; }
+/* 类型页签（插件 / 连接器）：收进页面标题栏，与「扩展」共用一行。
+   用下划线而不是胶囊 —— 它和正文里的「已安装 / 公开」是两层导航，不能再长得一样。
+   选中态只留品牌色文字 + 2px 底线，减少悬浮块的割裂感。 */
+.ext-seg { flex: 0 0 auto; align-self: stretch; display: flex; gap: 22px; margin-left: 14px;
+           padding: 0; border: 0; border-radius: 0; background: transparent; }
+.ext-seg button { position: relative; padding: 0 1px; border: 0; border-radius: 0;
+                  background: transparent; box-shadow: none; color: var(--dim);
+                  font-size: 13px; line-height: 1; }
+.ext-seg button::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px;
+                         height: 2px; border-radius: 2px 2px 0 0; background: transparent; }
+.ext-seg button:hover { color: var(--text); }
+.ext-seg button.on { color: var(--accent); background: transparent; box-shadow: none; font-weight: 600; }
+.ext-seg button.on::after { background: var(--accent); }
+.ext-seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .plg-tabs { margin-bottom: 18px; }
 /* 主从详情里的页签（远程连接：连接信息 / 引导，2026-10-26 用户："做成 tab"）：
    紧跟标题行，上下边距比整页页签收一档 —— `.tabs` 自带 18/22px，在详情里会顶出一道空档。 */

@@ -93,6 +93,10 @@
   <div class="tb-brand" aria-label="班底">
     <img class="tb-brand-ico" src="/icons/favicon-32.png" alt="" width="16" height="16" />
     <span class="tb-brand-zh">班底</span>
+    <!-- 版本号（2026-12-02 用户："在左上角产品标题后面加上版本号"）：
+         文本由 js/titlebar.mjs 的 fillBrandVersion() 从 `/api/hello` 的 version 填
+         （与「设置 › 关于」「我的」页同源）。**取不到就一直 hidden**，标题栏不写"未知"。 -->
+    <span class="tb-brand-ver" id="tbBrandVer" hidden></span>
   </div>
   <!-- 新版本提示（2026-12-01 用户红框圈标题栏右上角："这里有新版本时显示更新按钮，
        点击弹确认框，确认就更新"）：只在**查到 GitHub 上有比本机新的正式版**时出现，

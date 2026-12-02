@@ -14,6 +14,9 @@
 
 /* —— 设置 →「这台机器」 —— */
 .machine-path { font-family: ui-monospace, monospace; font-size: 11.5px; overflow-wrap: anywhere; }
+/* 2026-12-02：页顶摘要行（.dev-sum）随「关于」合并一起撤掉了 —— 版本 / 系统 /
+   地址收进「本机信息」只读卡各占一行，不再需要第二条摘要。「上次备份」不在这张卡里：
+   它是数据管理的状态，归下面 dm-stats 统计块，跟备份快照列表共用一份数据。 */
 
 /* ===== 数据管理 —— 「这台机器」页底下的一个区（2026-10-29 从设置独立分节降级）=====
    2026-11-04 重设计：库路径从节头挪到卡上面一行小字（不再跟按钮挤一行）；
@@ -69,11 +72,11 @@
 .seg button:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px; }
 
-/* 等宽小字的"地址类"值（关于页实例标识 / 服务地址）：淡色，窄屏时任意断行不截断 */
+/* 等宽小字的"地址类"值（本机信息卡 实例标识 / 服务地址）：淡色，窄屏时任意断行不截断 */
 .machine-addr { font-family: ui-monospace, monospace;
   font-size: 12px; color: var(--dim);
   overflow-wrap: anywhere; }
-/* 关于页值列字号（2026-10-23 两轮）：原先 .machine-data 吃 body 的 14px、.machine-addr 是 12px mono 灰，
+/* 本机信息卡值列字号（2026-10-23 两轮）：原先 .machine-data 吃 body 的 14px、.machine-addr 是 12px mono 灰，
    同一列 14/12 还一深一浅。第一轮统一成 13px（跟 .set-label 同档）后用户第二次拍板：
    **值要比标签小一档**才好看 —— 标签 13px 是"这一行是什么"，值 12px 是内容本身，小一号主次才分明。
    等宽字只留给「实例标识 / 服务地址」这类要成串复制的值，颜色仍回正文。 */
@@ -81,7 +84,7 @@
 .set-row .machine-data .sub { font-size: 12px; color: var(--dim); }
 .set-row .machine-addr { font-size: 12px; color: var(--text); }
 
-/* 「关于 › 版本」行右侧的「检查更新」（2026-12-02 v1.8.4）：
+/* 「本机信息 › 版本」行右侧的「检查更新」（2026-12-02 v1.8.4）：
    版本号与按钮并排，结果那句话掉在下面一行 —— 独立成 .set-row 会多画一条分隔线，
    而它本来只是这一行的补充说明。
    色调只有两档：发现新版本用 ok 绿、检查失败用 warn 黄；"已是最新"留中性灰

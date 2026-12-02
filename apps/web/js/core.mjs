@@ -50,6 +50,9 @@ export const S = {
   membersExpanded: false,
   memberQuery: '',
   settingsSection: 'prefs',
+  /* 「设置 › 扩展」页当前是哪一段（2026-12-02 P1：插件与连接器合成一页）：
+     plugins | connectors。只存在内存里 —— 刷新后回到插件段，与"记住位置"同档即可。 */
+  extSeg: 'plugins',
   // 岗位与权限（/api/state 下发；roles.mjs 是唯一事实源）
   roles: [],
   permissions: {},

@@ -49,6 +49,7 @@ import { handleSchedules } from './schedules.mjs';
 import { handlePrefs } from './prefs.mjs';
 import { handleFeishu } from './feishu.mjs';
 import { handleUpdate } from './update.mjs';
+import { handleDiagnostics } from './diagnostics.mjs';
 
 /**
  * 顺序表。**改顺序前先想清楚谁会抢谁的路径** —— 越宽的通配越要往后放。
@@ -93,6 +94,8 @@ export const CHAIN = [
   // 班底自身的检查更新 / 一键升级（2026-12-01）：三条**字面量路径**，跟谁都不抢，
   // 排最后不影响任何既有路由（放前面也行，这里按"新增的往后放"处理，改动面最小）。
   { id: 'update', handle: handleUpdate, note: '检查更新 / 升级状态 / 一键升级（/api/update/*）' },
+  // 诊断信息与「打开日志目录」（2026-12-02 P2）：两条字面量路径，同上，排最后。
+  { id: 'diagnostics', handle: handleDiagnostics, note: '诊断快照 / 打开数据（日志）目录（/api/diagnostics*）' },
 ];
 
 /*
