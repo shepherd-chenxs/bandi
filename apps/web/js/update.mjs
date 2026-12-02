@@ -1,0 +1,148 @@
+/*
+ * update.mjs —— 班底自身「检查更新 / 一键升级」的**前端共用接线**（2026-12-02 v1.8.4）。
+ *
+ * ── 为什么要有这个模块 ──────────────────────────────────────────
+ * 升级入口原先只有标题栏一颗（titlebar.mjs 的 initUpdateBadge），而且它**只在有新版本
+ * 时才显示**（无更新 → `wrap.hidden = true`）—— 已是最新时，用户找不到任何地方能问
+ * 一句"我是不是最新"；检查失败（断网 / 被墙）也被静默吞掉，连"没查到"都看不见。
+ *
+ * v1.8.4 在「设置 › 关于」的版本行加了「检查更新」，于是同一条链有了两个入口：
+ *   · 标题栏那颗 —— **通知**语义（有事才亮，显眼、被动）
+ *   · 关于页那颗 —— **命令**语义（随时可点，主动、低频）
+ *
+ * 两个入口必须共用一套状态和一套进度轮询。各写一份的后果是确定的：一份在跑
+ * "下载中 40%"，另一份还停在"检查中"；关于页查出来的结果标题栏不知道，按钮不亮。
+ *
+ * 业务口径（查哪个仓库、怎么选安装包、SHA256、静默装、源码检出只下不装）**全在服务端
+ * apps/server/src/update.mjs**，这里只做浏览器侧接线，一条判断都不重复实现。
+ */
+import { api, post } from './ui.mjs';
+
+/** 最近一次检查结果（null = 还没查过）。两个入口读同一份。 */
+let info = null;
+
+/**
+ * 正在升级。两个入口都不该再发第二次 apply —— 服务端 startUpdate 本身也会幂等拦，
+ * 但前端先拦住能少一轮「按钮没反应」的困惑。
+ */
+let upgrading = false;
+
+/** 检查结果的订阅者。标题栏与关于页各自注册，谁在页面上谁重绘。 */
+const watchers = new Set();
+
+/**
+ * 订阅「检查结果变了」。返回退订函数。
+ *
+ * 回调里**必须自己确认元素还在**：关于页切走就整块 innerHTML 换掉了，
+ * 而标题栏在浏览器里压根不渲染。取不到元素就安静跳过，别让一个入口的
+ * 渲染错误拖垮另一个。
+ */
+export function onInfo(fn) {
+  watchers.add(fn);
+  return () => watchers.delete(fn);
+}
+
+function publish(next) {
+  info = next;
+  for (const fn of watchers) {
+    try { fn(info); } catch { /* 见 onInfo：单个入口渲染失败不影响别人 */ }
+  }
+}
+
+/** 最近一次检查结果（可能为 null） */
+export function snapshot() {
+  return info;
+}
+
+/** 是否正在升级中 */
+export function busy() {
+  return upgrading;
+}
+
+/**
+ * 查最新版本。
+ *
+ * `force` 决定带不带 `?force=1`：
+ *   · **手动点**（关于页的「检查更新」）必须 force —— 服务端有 10 分钟缓存，
+ *     用户点了按钮却拿到十分钟前的结果，会认定"这按钮没用"；
+ *   · **自动轮询**（标题栏启动时一次 + 每 30 分钟）不带 force，走缓存，
+ *     别把 GitHub 匿名 API 那 60 次/小时的池子抽干。
+ *
+ * 失败**照实抛**：调用方要能区分「已是最新」和「没查到」—— 那是两件事，
+ * 说错会让人以为网络问题不存在（服务端 update.mjs 也钉着这条）。
+ */
+export async function check({ force = false } = {}) {
+  const r = await api(`/api/update/check${force ? '?force=1' : ''}`);
+  publish(r);
+  return r;
+}
+
+/** 服务端的升级进度（1 秒轮询用） */
+export async function status() {
+  return api('/api/update/status');
+}
+
+/** job.state → 按钮上那句话（两个入口共用同一套措辞） */
+export function labelOf(s) {
+  switch (s?.state) {
+    case 'downloading': return s.pct ? `下载中 ${s.pct}%` : '正在下载…';
+    case 'verifying': return '正在校验安装包…';
+    case 'installing': return '正在安装，班底即将重启…';
+    case 'downloaded': return '已下载';
+    default: return '';
+  }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** 终态：到这几个状态就停止轮询（installing 之后本进程会被安装器关掉） */
+const DONE = new Set(['installing', 'downloaded', 'error', 'idle']);
+
+/**
+ * 开始升级并跟到终态。
+ *
+ * ⚠️ 名字不用 `run`：`tools/smoke-web-imports.mjs` 是按**标识符名**核对"谁导出了什么、
+ * 谁用了却没 import"，而 `run` 在 shell.mjs 等地是极普通的局部名 —— 取 `run` 会让
+ * 那个检查以为 shell.mjs 用了这里的导出却没 import（2026-12-02 第一次 CI 就这么红）。
+ * 导出名要带上自己的语义前缀。
+ *
+ * `onState(job)` 每次状态变化调一次，拿到的是服务端那条 job 的完整快照
+ * （state / pct / latest / error / file），由入口自己决定怎么显示。
+ *
+ * 返回终态快照；重复调用（already upgrading）回 null。
+ *
+ * ⚠️ 轮询里有两条"正常"的失败路径，都不能当错误处理：
+ *   · 安装器已经把服务关掉了 → fetch 失败 → 继续等一下，页面本身马上也会没；
+ *   · 状态一直是 idle → 服务重启了（新旧版本交替的瞬间）→ 按终态收。
+ */
+export async function startUpgrade({ onState = () => {} } = {}) {
+  if (upgrading) return null;
+  upgrading = true;
+  const started = Date.now();
+  try {
+    const first = await post('/api/update/apply', {});
+    onState(first);
+    if (first?.state === 'error' || DONE.has(first?.state)) return first;
+
+    /*
+     * 上限 12 分钟：26MB 的包在慢网 + 校验，够用了。没有上限的话，万一
+     * 服务端卡在某个中间态（或者 status 一直失败），这里就是个永不退出的循环。
+     */
+    while (Date.now() - started < 12 * 60 * 1000) {
+      await sleep(1000);
+      let s;
+      try {
+        s = await status();
+      } catch {
+        continue; // 安装器正在关服务 —— 属于预期，不是错
+      }
+      onState(s);
+      if (DONE.has(s?.state)) return s;
+    }
+    const timeout = { state: 'error', error: '等升级结果超时了（12 分钟），去看看班底是否已经重启' };
+    onState(timeout);
+    return timeout;
+  } finally {
+    upgrading = false;
+  }
+}

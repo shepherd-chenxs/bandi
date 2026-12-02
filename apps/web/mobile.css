@@ -944,6 +944,7 @@
     max-width: none;
   }
   #settingsView .set-row > .machine-data,
+  #settingsView .set-row > .about-ver,
   #settingsView .set-row > .plg-check { flex: 1 1 auto; min-width: 0; }
 
   /* 2026-11-16 生图服务退场：上面那段 .gr-conn.stack 窄屏单列规则随表单一起删。
