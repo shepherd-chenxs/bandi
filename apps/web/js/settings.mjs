@@ -14,7 +14,7 @@ import { busy as updating, check, labelOf, onInfo, startUpgrade, snapshot } from
 // 设置 › 安全（2026-10-31 IAM Phase 1）：我的会话 + 审计日志
 import { renderSecurity } from './securityadmin.mjs';
 import { $, S } from './core.mjs';
-import { registerLayer } from './navstack.mjs';
+import { registerLayer, registerUp } from './navstack.mjs';
 
 
 
@@ -81,18 +81,13 @@ const machineRowHtml = ([k, v]) =>
   `<div class="me-kv"><span class="me-k">${esc(k)}</span><span class="me-v ${k === '实例标识' ? 'me-v-mono' : ''}">${esc(v)}</span></div>`;
 
 /*
- * 手机端「这台机器」三行（2026-11-07）：系统 / 版本**分开** —— 窄屏一行放不下
+ * 手机端「这台机器」三行（2026-11-07 起）：系统 / 版本**分开** —— 窄屏一行放不下
  * "Linux 6.8.0-138-generic x64 · 班底 v1.5.x"，`.me-v` 是省略，硬挤会把内核号截掉。
- * 2026-11-11 起这三行搬进「我的 › 设置」子页（openMeSet），「我的」页不再画。
+ *
+ * 2026-12-02 随「我的 › 设置」子页一起搬走了：现在画在**设置 › 这台机器**页顶部
+ * （connectors.mjs 的 renderDeviceList，按窄屏分支写同样的三行）。
+ * 这里不再留一份 —— 同一个东西两处写法，改一处忘一处就是上次那个"两套设置"的由来。
  */
-const phoneMachineAll = (hello) =>
-  hello
-    ? [
-        ['设备名', hello.hostname || hello.label || '—'],
-        ['系统', hello.os || '未知'],
-        ['版本', hello.version ? `班底 v${hello.version}` : '未知'],
-      ]
-    : [];
 
 /*
  * 身份三件套（2026-11-17 个人详情页抽离）：「我的」页与「我的 › 个人资料」子页
@@ -162,11 +157,14 @@ async function persistNick(t) {
 
 export async function openMe() {
   /*
-   * 「我的 › 设置」子页自愈（2026-11-11）：openMe 是"回到个人中心"的唯一渲染口 ——
-   * 换 tab / mb-nav / 子页自己的返回都会落到这里，子页的视觉态必须跟着收干净，
-   * 不然画面在「我的」、body 上还挂着子页标记，Esc/返回的判断就会错拍。
+   * 子页视觉态自愈（2026-11-11，2026-12-02 起只剩个人资料/更改昵称两层）：
+   * openMe 是"回到个人中心"的唯一渲染口 —— 换 tab / mb-nav / 子页自己的返回都会落到这里，
+   * 子页的视觉态必须跟着收干净，不然画面在「我的」、body 上还挂着子页标记，
+   * Esc/返回的判断就会错拍。
+   *
+   * `mb-me-set` 那一层（「我的 › 设置」子页）2026-12-02 已撤 —— 设置改成全站同一套页，
+   * 不再是「我的」的子页。这里保留一行 remove 只是清历史遗留的类，不再有对应页面。
    */
-  meSetOpen = false;
   meProfileOpen = false;
   nickEditOpen = false;
   document.body.classList.remove('mb-me-set');
@@ -204,8 +202,8 @@ export async function openMe() {
    * 「系统」也用 `hello.os`（2026-11-07 用户实报）：原来取 `navigator.platform`，
    * 那是**看页面那台电脑**的平台 —— 在 Windows 上远程看 Linux 主机会显示 Win32，
    * 跟这张卡「这台机器」的名头对不上。系统只有服务端自己知道，由它报。
-   * 桌面四行里系统与版本并成一行（卡宽够）；手机的三行版式见模块级 phoneMachineAll
-   * （2026-11-11 起随「这台机器」卡搬进「我的 › 设置」子页，「我的」页只留桌面版）。
+   * 桌面四行里系统与版本并成一行（卡宽够）。手机那三行 2026-12-02 起画在
+   * **设置 › 这台机器**页顶部（connectors.mjs 的 renderDeviceList），这里只留桌面版。
    */
   const hello = await api('/api/hello').catch(() => null);
   /*
@@ -219,10 +217,9 @@ export async function openMe() {
   const nativeShell = typeof window.BandiShell !== 'undefined' ? window.BandiShell : null;
   const shell = nativeShell ? { native: true } : (window.__BANDI_SHELL__ ?? null);
   /*
-   * 机器信息两套行（2026-11-07）：
-   *   桌面 —— 四行，系统与版本并成一行（卡宽够，"Linux 6.x x64 · 班底 v1.5.x"一行读得完）；
-   *   手机 —— 三行版式（模块级 phoneMachineAll）随「这台机器」卡搬进了「我的 › 设置」
-   *   子页，这里不再算手机那一份。
+   * 机器信息（2026-11-07）：桌面四行，系统与版本并成一行（卡宽够，
+   * "Linux 6.x x64 · 班底 v1.5.x" 一行读得完）。手机不在这页画 —— 三行版式在
+   * 「设置 › 这台机器」页顶部，这里算出来也不会用。
    */
   /*
    * 外网访问（2026-11-08 接入，同日随 frp 内置下线删除）：隧道归外部管之后，
@@ -299,7 +296,8 @@ export async function openMe() {
            无描边，块间 10px 页底灰；行间内缩 20 的 hairline。
            主题行（2026-11-17 第五版）：行内分段开关，点档即生效，不再弹底部选择。
            「当前设备」行只在壳里 + 中枢账号会话画 —— 设备列表只存在于壳的启动页。
-           「设置」行进 openMeSet 子页（机器 · 缓存 · 退出）。 */
+           「设置」行换栏进全站那套设置页（2026-12-02 起，不再是 openMeSet 子页）；
+           主题行留在这里当快捷方式 —— 和设置›偏好 是同一个 setTheme，不算第二份。 */
         `<section class="set-sec me-one-sec">
              <div class="me-one-box" id="meOneBox">
                <div class="me-kv me-cache-row" id="meThemeRow">
@@ -322,7 +320,7 @@ export async function openMe() {
                }
                <button type="button" class="me-kv me-cache-row" id="meSetEntry">
                  <span class="me-k">设置</span>
-                 <span class="me-v">机器 · 缓存 · 退出</span>
+                 <span class="me-v">外观 · 扩展 · 关于</span>
                  <i class="me-chevron" aria-hidden="true">›</i>
                </button>
              </div>
@@ -373,12 +371,15 @@ export async function openMe() {
         </aside>
         <div class="me-main">
           ${
-            /* 当前机器（2026-11-07）：设备名 / 系统 / 版本 / 本机地址 / 实例标识 ——
-               桌面画全四行（machineAll）；手机的同名三行卡在「我的 › 设置」子页。 */
+            /* 本机信息（2026-11-07 建，2026-12-02 改名）：原来是「这台机器」——
+               与设置左栏那个**管理入口**同名不同物（一个只读展示、一个能改运行时与数据）。
+               改名后语义清楚：这里是"信息"，要动它去设置。卡底给一条明确去路，
+               免得人在这张只读卡上找开关。 */
             machineRows
               ? `<section class="set-sec me-dev-sec">
-                   <div class="set-head"><b>这台机器</b></div>
+                   <div class="set-head"><b>本机信息</b><span class="set-tag">只读</span></div>
                    <div class="me-dev-box">${machineRows}</div>
+                   <button type="button" class="me-dev-more" id="meDevMore">在设置里管理 ›</button>
                  </section>`
               : ''
           }
@@ -460,12 +461,30 @@ export async function openMe() {
     if (shell?.home) location.href = shell.home + '#bandi-devices';
   });
   /*
-   * 「设置」入口（2026-11-11）：打开「我的 › 设置」子页（openMeSet）。
-   * 子页不开新的一级栏（S.nav 仍是 'me'，底部 tab 亮「我的」，与信箱同理），
-   * 所以不走 mb-nav，直接在本模块内换内容 —— hello 带过去，子页的
-   * 「这台机器」三行要用。
+   * 「设置」入口（2026-11-11 建，2026-12-02 改）：进的是**全站同一套设置页**。
+   *
+   * 原来这里开的是 openMeSet —— 另一套只给手机的子页（机器三行 / 缓清 / 退出），
+   * 与桌面的六个分节同名不同物。结果手机看不到插件、连接器、关于、检查更新，
+   * 而 contacts.mjs 里那套"主流手机设置页"版式只有深链接能达到。
+   * 现在改成一次换栏：设置页是「我的」的下一级（底部 tab 仍亮「我的」，
+   * 返回行走「← 我的」），条目按窄屏过滤见 settingsGroups 的 NARROW_HIDDEN。
+   *
+   * 走 mb-nav 事件而不是直接 setNav：settings 与 state.mjs 互相 import 会成环
+   * （state.mjs 的 settings 分支调 openSettings），事件是本站既有的解环手法。
    */
-  $('meSetEntry')?.addEventListener('click', () => void openMeSet({ hello, canLogout }));
+  $('meSetEntry')?.addEventListener('click', () => {
+    document.dispatchEvent(new CustomEvent('mb-nav', { detail: { nav: 'settings' } }));
+  });
+  /*
+   * 「本机信息」卡底的「在设置里管理 ›」（2026-12-02）：落到设置 › 这台机器。
+   * 桌面左栏是一级栏 —— 光调 openSettings 只换右主区、左栏还亮「我的」，看着像没切过去。
+   * 所以先把分节写进 S.settingsSection，再派一次换栏（mobile.mjs 的 mb-nav 监听
+   * 在桌面上同样生效，它转成 setNav('settings')，state 的 settings 分支会读这个分节）。
+   */
+  $('meDevMore')?.addEventListener('click', () => {
+    S.settingsSection = 'runtimes';
+    document.dispatchEvent(new CustomEvent('mb-nav', { detail: { nav: 'settings' } }));
+  });
   /*
    * 兜底：正常进不到这个分支（面板门前移到登录页，见 auth.mjs 的 wantsPanelHtml），
    * 万一从令牌通道挤进来，至少给一条出路 —— 别再摆一段讲实现细节的说明。
@@ -492,7 +511,7 @@ export async function openMe() {
  * 「更改昵称」页（openNickEdit，主流做法），不再行内编辑、更不走 askText 弹窗。
  * 只手机端有入口 —— 桌面「我的」页的铅笔/弹窗照旧，本页不会在桌面出现。
  *
- * 三级历史栈，每层"一格一类"互斥替换（与 openMeSet 同款自己收自己那一格）：
+ * 三级历史栈，每层"一格一类"互斥替换（各自收自己那一格，同 mbDetail 的规矩）：
  *   [我的] → [个人资料 mbMeProfile] → [更改昵称 mbNickEdit]
  *   · 手势/返回键退当前那格；页内 ‹ / Esc 走各自的 close*；
  *   · mobile.mjs 对 body.mb-me-profile / mb-me-nickedit 放行
@@ -668,125 +687,34 @@ registerLayer({
   close: () => void closeNickEdit(true),
 });
 
-/* ---------------------------------------------------------------- 我的 › 设置 */
+/* ------------------------------------------------- 偏好设置 › 缓存（仅手机） */
 
-/*
- * 「我的 › 设置」子页（2026-11-11 用户："做一个设置菜单，把这两个放到设置页面去"）：
- * 「我的」页上的「这台机器」「通用」两张卡整体搬进这一页，「我的」只留一行入口。
- * （「当前设备」行同日晚些时候又挪回「我的」页 —— 切设备是高频动作，用户拍板。）
+/**
+ * 手机偏好页底部的「缓存」块（2026-12-02 从已撤的「我的 › 设置」子页搬来）。
  *
- * 为什么不开 setNav 的新一级栏：设置页整页是 PC 独有的（2026-11-03 白名单拍板），
- * 手机不该被整页设置重新暴露；这一页是「我的」的下一级，S.nav 仍是 'me'，
- * 底部 tab 亮「我的」（与信箱入口同理）。hello 由入口行带进来 ——
- * 「这台机器」三行要用它，子页自己不再拉一遍接口。
- *
- * 历史栈照"详情压一格"的老规矩（与 kb-new / sch-page 同款：自己收自己那一格）：
- *   · 进来 pushState({mbMeSet:1}) 一格 —— 手势/返回键退这一格回「我的」；
- *   · 行按钮 / Esc 也走同一把 closeMeSet：按钮路径自己退格（alreadyPopped=false），
- *     手势路径历史已退（alreadyPopped=true）只收画面；
- *   · mobile.mjs 对 body.mb-me-set 放行（Esc 派 mb-me-set-leave、popstate 不抢），
- *     渲染模块不反向 import 本文件 —— 走事件，本站既有的解环手法。
+ * 只在窄屏画：手机上页面资源走 Service Worker 缓存，改完前端可能"看着没变"，
+ * 这里给一个明确的清缓存重载口。桌面走 /api/web-version 指纹，刷新即新 ——
+ * 那块在桌面上只是噪音，所以不进桌面的 DOM。
  */
-let meSetOpen = false;    // 子页视觉态开关（唯一判据；历史格标记只做清理，不判它）
-let meSetPopping = false; // 自己 history.back() 触发的 popstate，别当手势再收一次画面
-
-function openMeSet({ hello, canLogout }) {
-  meSetOpen = true;
-  document.body.classList.add('mb-me-set');
-  const phoneRows = phoneMachineAll(hello).map(machineRowHtml).join('');
-  $('settingsView').innerHTML = `
-    ${
-      /* 导航栏（2026-11-11 用户："设置页加一个导航栏。返回按钮放到导航栏左侧，
-         使用图标按钮"）：替代旧版那张「‹ 返回」卡。规格照整页头（body.no-list
-         .detail-head，mobile.css §3）：--mb-nav 高 + 玻璃底 + 0.5px hairline，
-         sticky 吸顶；返回 = 左侧纯图标钮（.mb-back 同款 accent chevron），
-         标题「设置」居中（17/600）—— 三列 grid 让图标钮不挤偏标题。 */
-      `<header class="me-set-nav">
-         <button type="button" class="me-set-back" id="meSetBack" aria-label="返回">
-           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
-         </button>
-         <span class="me-set-title">设置</span>
-         <span aria-hidden="true"></span>
-       </header>`
-    }
-    <div class="detail-body me-body">
-      ${
-        /* 「这台机器」（2026-11-07 手机端起的卡）：设备名 / 系统 / 版本 —— 手机上
-           "这台机器"指**被连接的那台班底机**（当前这个页面就是它服务的）。
-           本机地址与「已配对到」重复、实例标识是排查才用的，窄屏不画。 */
-        phoneRows
-          ? `<section class="set-sec me-dev-sec">
-               <div class="set-head"><b>这台机器</b></div>
-               <div class="me-dev-box">${phoneRows}</div>
-             </section>`
-          : ''
-      }
-      <section class="set-sec me-cache-sec">
-        <div class="set-head"><b>通用</b></div>
-        <div class="me-dev-box">
-          <button type="button" class="me-kv me-cache-row" id="meClearCache">
-            <span class="me-k">清除缓存</span>
-            <span class="me-v" id="meCacheHint">计算中…</span>
-            <i class="me-chevron" aria-hidden="true">›</i>
-          </button>
-        </div>
-      </section>
-      ${
-        /* 退场行（2026-11-11 用户："退出按钮放到设置页面"）：与「我的」页桌面版
-           同一套 DOM（.me-out-box + .me-out），从主页搬进来 —— 手机上"走人"是
-           低频且不可逆的动作，收到设置最底下，别摆在每次都会看的地方。
-           canLogout 由入口带进来（回环操作员没有可退的登录态，画「去登录」）。 */
-        `<section class="set-sec me-out-sec">
-           <div class="me-out-box">${
-             canLogout
-               ? '<button class="me-out me-out-danger" id="meLogout">退出登录</button>'
-               : '<button class="me-out" id="meGoLogin">去登录</button>'
-           }</div>
-         </section>`
-      }
-    </div>`;
-  /* 历史格：当前格已带标记（reload 直落的场景）就复用，不重压 —— 多压一格，
-     返回就得多按一次空的（详情页那条同款教训）。 */
-  if (!history.state?.mbMeSet) history.pushState({ mbMeSet: 1 }, '');
-  $('meSetBack')?.addEventListener('click', () => void closeMeSet(false));
-  $('meLogout')?.addEventListener('click', () => void logout());
-  $('meGoLogin')?.addEventListener('click', () => location.reload());
-  wireCacheRow();
+function phoneCacheBlock() {
+  return `
+    <section class="set-sec">
+      <div class="set-head"><b>缓存</b><span class="set-tag" title="只影响这台手机上的页面资源">仅此手机</span></div>
+      <div class="me-dev-box">
+        <button type="button" class="me-kv me-cache-row" id="meClearCache">
+          <span class="me-k">清除页面缓存</span>
+          <span class="me-v" id="meCacheHint">计算中…</span>
+          <i class="me-chevron" aria-hidden="true">›</i>
+        </button>
+      </div>
+      <div class="set-box">
+        <div class="set-row"><p class="hint">改完前端在手机上没看到变化时点这里：清掉缓存的页面资源，重载即最新版。登录状态与数据不受影响。</p></div>
+      </div>
+    </section>`;
 }
-
-/** 收子页回「我的」：alreadyPopped = 手势/返回键的 popstate 已经替我们退过格 */
-async function closeMeSet(alreadyPopped) {
-  if (!meSetOpen) return;
-  meSetOpen = false;
-  document.body.classList.remove('mb-me-set');
-  if (!alreadyPopped && history.state?.mbMeSet) {
-    meSetPopping = true;
-    history.back();
-  }
-  await openMe();
-}
-
-/* 手势 / 浏览器返回：只收画面，不再退格（那格历史系统已经退了）。
-   ⚠️ 要同时看类标记：tab / mb-nav 换栏时 mobile.mjs 已把类摘掉、自己退了格 ——
-   那条路的 popstate 不该再被当成"手势退子页"把画面拽回「我的」（2026-11-11）。 */
-window.addEventListener('popstate', () => {
-  if (meSetPopping) { meSetPopping = false; return; }
-  if (meSetOpen && document.body.classList.contains('mb-me-set')) void closeMeSet(true);
-});
-/* Esc：mobile.mjs 的 keydown 对 mb-me-set 放行时派这个事件（弹窗开着时不派） */
-document.addEventListener('mb-me-set-leave', () => void closeMeSet(false));
-
-/* 返回键的层级（navstack.mjs，2026-11-11）：「设置」子页在「我的」之上，收它回「我的」。 */
-registerLayer({
-  name: 'me-set',
-  level: 50,
-  cell: 'mbMeSet',
-  active: () => document.body.classList.contains('mb-me-set'),
-  close: () => void closeMeSet(true),
-});
 
 /*
- * 清除缓存行（2026-11-06，原在 openMe，随「通用」卡搬进子页）：
+ * 清除缓存行的接线（2026-11-06 建，2026-12-02 随块搬到偏好设置）：
  * 进页先异步算一遍 bandi-static-* 缓存体积亮在行尾；
  * 点击 → confirmDo → 清掉全部 Cache Storage + 注销 Service Worker → location.reload()。
  * 注销而不是只删缓存：SW 注销后这次重载直连网络，index.html 会重新注册出
@@ -967,12 +895,14 @@ export const SETTINGS_GROUPS = [
     ],
   },
   {
-    /* 「账号」（2026-11-07）：中枢账号授权名册 + 会话/审计。 */
+    /* 「账号」（2026-11-07）：中枢账号的会话与审计。
+       2026-12-02 改名「会话与审计」：这页里只有"我的会话"和"审计日志"，密码在「我的」、
+       登录设备在壳里、远程开关在「这台机器」—— 叫「安全」等于承诺了它没有的东西。 */
     title: '账号',
     icon: '<path d="M7 1.5l4.8 1.9v3.4c0 3-2 4.7-4.8 5.7C4.2 11.5 2.2 9.8 2.2 6.8V3.4z"/>',
     items: [
-      /* 「安全」：我的会话 + 审计日志。会话列表是"自己的"那半页（服务端只认会话里的 userId）。 */
-      ['security', '安全', '会话与审计'],
+      /* 会话列表是"自己的"那半页（服务端只认会话里的 userId）。手机不列（NARROW_HIDDEN）。 */
+      ['security', '会话与审计', '登录会话 · 审计日志'],
     ],
   },
   {
@@ -1002,18 +932,51 @@ export const SETTINGS_GROUPS = [
  * 登录即全权（2026-11-07），只有这一份清单 —— 手机设备那套受限子集随设备令牌退场。
  */
 export function settingsSections() {
-  return SETTINGS_GROUPS.flatMap((g) => g.items);
+  return settingsGroups().flatMap((g) => g.items);
 }
+
+/*
+ * 窄屏（手机）不列的分节（2026-12-02 P0）。
+ *
+ * 背景：手机上原先根本没有这套设置页的入口 —— 「我的 → 设置」进的是 openMeSet
+ * 那个另造的子页（机器 / 缓存 / 退出）。现在入口归一到这一套，于是"哪些条目该给手机"
+ * 必须在**同一份清单**里表达，而不是再维护第二套页面。
+ *
+ * 判据：重管理动作（坐电脑上做的事）。审计日志是管理员翻记录用的，手机上既不顺手
+ * 也没有场景。运行时与数据备份不是整节隐藏，而是页内裁块（connectors.mjs 的
+ * renderDeviceList 按窄屏跳过）—— 那两块的入口和数据都还在「这台机器」页里。
+ */
+const NARROW_HIDDEN = new Set(['security']);
 
 /**
  * 左栏分组渲染用：`[{title, items}]`。
  * 组内顺序即左栏顺序，`settingsSections()` 就是把它拍平的，两份永远同源。
+ * 窄屏在这里就滤好：调用方（contacts.mjs 的左栏 / openSettings 的兜底）都不用各自再判一次。
  */
 export function settingsGroups() {
-  return SETTINGS_GROUPS;
+  if (!document.body.classList.contains('mb-narrow')) return SETTINGS_GROUPS;
+  return SETTINGS_GROUPS
+    .map((g) => ({ ...g, items: g.items.filter(([k]) => !NARROW_HIDDEN.has(k)) }))
+    .filter((g) => g.items.length);
 }
 
 
+
+/*
+ * 返回键：设置页的上一层是「我的」（2026-12-02 归一后）。
+ *
+ * 手机上从「我的」点进设置，系统返回键该回「我的」。不登记的话，navstack 落到兜底规则
+ * ——"非首页 tab 回工作台"（mobile.mjs 的 registerHomeUp('plugins')），人会从设置直接
+ * 跳到工作台，等于回来的路不对。
+ *
+ * 走事件而不是 import setNav：settings.mjs 与 state.mjs 互相 import 会成环
+ * （state.mjs 的 settings 分支调 openSettings），mb-nav 是本站既有的解环手法。
+ * curView() 取 S.route.view，openSettings 里的 setRoute('settings', …) 正好对上。
+ * 桌面上没有系统返回键，这条只在手机壳里生效。
+ */
+registerUp('settings', () => {
+  document.dispatchEvent(new CustomEvent('mb-nav', { detail: { nav: 'me' } }));
+});
 
 export function openSettings(section) {
   /* 旧路由兼容：合并前「这台机器」是独立分节 'machine'（保存的位置可能还指着它） */
@@ -1053,16 +1016,24 @@ export function openSettings(section) {
   if (S.settingsSection === 'about') return renderAbout();
   if (S.settingsSection !== 'prefs') return;
 
-  const opts = [
-    ['light', '浅色'],
-    ['dark', '深色'],
-    ['system', '跟随系统'],
-  ];
+  /*
+   * 窄屏与桌面共用这一页（2026-12-02 P0：手机不再另造「我的 › 设置」子页）。
+   * 两处必须分叉，各有一条硬理由：
+   *   · 主题档位 —— 手机只有两档（2026-11-17 拍板砍「跟随系统」）：原生壳把 WebView 的
+   *     prefers-color-scheme 用 uiMode 钉死成上次主题，system 档读它就成了自锁环
+   *     （选了跟随系统反而是深色）。桌面三档不变。
+   *   · 缓存块 —— 只有手机有 Service Worker 缓存要清；桌面靠 /api/web-version 指纹，
+   *     刷新即新，这一块在桌面上是噪音。
+   */
+  const narrow = document.body.classList.contains('mb-narrow');
+  const opts = narrow
+    ? [['light', '浅色'], ['dark', '深色']]
+    : [['light', '浅色'], ['dark', '深色'], ['system', '跟随系统']];
   $('settingsView').innerHTML = `
     ${headRow('<b>偏好设置</b>')}
     <div class="detail-body">
       <section class="set-sec">
-        <div class="set-head"><b>外观</b><span class="set-tag">仅本设备</span></div>
+        <div class="set-head"><b>外观</b><span class="set-tag" title="只存在这台设备这个浏览器里">仅此屏幕</span></div>
         <div class="set-box">
           <div class="set-row">
             <span class="set-label">主题</span>
@@ -1079,12 +1050,14 @@ export function openSettings(section) {
       </section>
       <div id="netSecHost"></div>
       <div id="styleSecHost"></div>
+      ${narrow ? phoneCacheBlock() : ''}
     </div>`;
 
   $('themeSeg').querySelectorAll('[data-theme-opt]').forEach((el) => {
     el.onclick = () => setTheme(el.dataset.themeOpt);
   });
   loadPrefsExtras().catch(() => {}); // 偏好里要问服务端的两项（都存在 config.json，跟设备走）
+  if (narrow) wireCacheRow();        // 手机独有的缓存块（桌面上没有这个节点，不调用）
 }
 
 /*
@@ -1117,7 +1090,7 @@ async function loadPrefsExtras() {
     const on = data?.mirrorFirst === true;
     netHost.innerHTML = `
     <section class="set-sec">
-      <div class="set-head"><b>网络</b><span class="set-tag">仅本机</span></div>
+      <div class="set-head"><b>网络</b><span class="set-tag" title="对连到这台机器的所有客户端生效">整台机器</span></div>
       <div class="set-box">
         <div class="set-row">
           <span class="set-label">国内镜像</span>
@@ -1152,7 +1125,7 @@ async function loadPrefsExtras() {
   const cur = data?.replyStyle ?? 'default';
   styleHost.innerHTML = `
     <section class="set-sec">
-      <div class="set-head"><b>对话</b><span class="set-tag">全体数字员工</span></div>
+      <div class="set-head"><b>对话</b><span class="set-tag" title="对连到这台机器的所有会话生效">整台机器</span></div>
       <div class="set-box">
         <div class="set-row">
           <span class="set-label">回复风格</span>
@@ -1248,6 +1221,14 @@ async function logout() {
   }
   location.reload();
 }
+
+/*
+ * 手机设置列表底部的退场行（2026-12-02）：contacts.mjs 渲染那一行时派 mb-logout 过来。
+ * 为什么不让 contacts 直接 import logout：两个模块本来就互相 import，再加一条调用
+ * 关系只是把环缠得更紧 —— 事件是本站既有的解环手法（mb-nav / mb-cv-home 同款）。
+ * 口径只有这一处：logout() 同时清会话票与访问令牌，别处再写就是第二套。
+ */
+document.addEventListener('mb-logout', () => void logout());
 
 export async function renderAbout() {
   $('settingsView').innerHTML = rtLoading('关于');

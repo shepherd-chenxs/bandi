@@ -1703,25 +1703,56 @@ export async function renderDeviceList() {
   // 这页不直接读 /api/lan：网络现状归「远程连接」卡（securityadmin.mjs）自己管。
   const localDev = list.find((d) => d.kind === 'local');
 
+  /*
+   * 窄屏（手机）与桌面的分工（2026-12-02 P0）：
+   *   · 手机上「我的」不再有那套另造的设置子页，本机信息（设备名 / 系统 / 版本）跟着
+   *     这一页走 —— 三行、系统与版本**分开**（窄屏一行放不下"Linux 6.8 x64 · 班底 v1.5"，
+   *     .me-v 会省略，硬挤把内核号截掉）。
+   *   · 运行时与数据备份是**坐电脑上做的重管理**，手机不画（2026-11-03 用户拍板
+   *     "手机只要一部分功能"）—— 不是藏，是根本不进 DOM，省得点进去发现点不动。
+   */
+  const narrow = document.body.classList.contains('mb-narrow');
+  const hello = narrow ? await api('/api/hello').catch(() => null) : null;
+  const infoRows = hello
+    ? [
+        ['设备名', hello.hostname || hello.label || '—'],
+        ['系统', hello.os || '未知'],
+        ['版本', hello.version ? `班底 v${hello.version}` : '未知'],
+      ]
+        .map(([k, v]) => `<div class="me-kv"><span class="me-k">${esc(k)}</span><span class="me-v">${esc(v)}</span></div>`)
+        .join('')
+    : '';
+
   $('settingsView').innerHTML = `
     ${headRow('<b>这台机器</b>')}
     <div class="detail-body">
+      ${
+        infoRows
+          ? `<section class="set-sec"><div class="set-head"><b>本机信息</b><span class="set-tag">只读</span></div>
+               <div class="me-dev-box">${infoRows}</div></section>`
+          : ''
+      }
       <!-- 「运行时」区（2026-11-01 七改，用户："把运行时放到这个页面的数据管理上面"）：
            本机的「已安装」长在这页，看运行时不用再点进本机详情（paintLocalRuntimes）。 -->
-      <!-- 「远程连接」卡（2026-11-07 从安全页迁来；2026-11-08 起改**纯运行期开关**：
+      <!-- 「远程连接」卡（2026-11-07 从旧安全页迁来；2026-11-08 起改**纯运行期开关**：
            开/关 = netmode 的 remoteAccess 闸，立即生效不重启，渲染+接线都在
            securityadmin.mjs 的 mountRemoteAccessCard 里；非 admin 静默不画。
            不 await：自己拉 /api/lan 自己画，别挡着下面两块先出来。 -->
       <div id="remoteMount"></div>
-      <div id="rtMount"></div>
+      ${
+        narrow
+          ? ''
+          : `<div id="rtMount"></div>
       <!-- 「数据管理」区（2026-10-29 从设置独立分节降级成这页的一个区，用户："把数据管理
            作为这台机器的一个区域"）：不跟模式走，数据自己拉（状态 + backups 列表），
            拉完才画，失败各有兜底。 -->
-      <div id="dmMount"></div>
+      <div id="dmMount"></div>`
+      }
     </div>`;
 
-  /* 「远程连接」卡（2026-11-07 从安全页迁来）：页头下面第一块，不 await */
+  /* 「远程连接」卡（2026-11-07 从旧安全页迁来）：页头下面第一块，不 await */
   mountRemoteAccessCard($('remoteMount'));
+  if (narrow) return;   // 手机上就这三块：本机信息 + 远程连接开关
   /* 「运行时」区（2026-11-01 七改）：本机的「已安装」长在这页 —— 数据管理上面。
      不 await：区块自己拉数据自己画，别挡着数据管理区先出来 */
   if (localDev) paintLocalRuntimes($('rtMount'), localDev.id).catch(() => {});

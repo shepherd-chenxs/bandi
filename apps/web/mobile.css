@@ -802,6 +802,13 @@
     color: var(--dim);
     user-select: none;
   }
+  /*
+   * 组头图标必须钉死尺寸（2026-12-02 实见）：组头里的 <svg class="sec-ico"> 只带 viewBox、
+   * 没有 width/height —— 桌面上靠 `.list-sec .sec-ico` 那条规则给 13px，手机这层不在那个
+   * 上下文里，SVG 就按容器铺开，把「通用」「本机与设备」挤成一竖条。之前手机上根本进不来
+   * 这套设置页（没有入口），所以一直没人看见。
+   */
+  .mb-set-head .sec-ico { width: 14px; height: 14px; flex: none; }
   /* 第一组的标题不需要"上一组之后"的那点空 */
   .mb-set-group:first-child > .mb-set-head { padding-top: 2px; }
 
@@ -836,6 +843,16 @@
    *    带 id 的 1,4,1 才压得住，`.mb-set` 又只在窄屏设置页出现，桌面不受影响。
    */
   #listBody.mb-set .item[data-set] .line1 b { font-size: 17px; font-weight: 400; }
+
+  /*
+   * 设置列表底部的退场行（2026-12-02）：原来挂在「我的 › 设置」子页底，子页撤了搬到这里。
+   * 与卡片同一套语言（不是红块按钮），只把字染 --bad、居中 —— iOS 设置页"退出登录"
+   * 就是这张卡。特异性带 #listBody.mb-set，压得住 style.css 那条桌面窄列的 12.5px。
+   */
+  #listBody.mb-set .mb-set-card .item.mb-set-out { justify-content: center; }
+  #listBody.mb-set .mb-set-card .item.mb-set-out .line1 b {
+    font-size: 17px; font-weight: 400; color: var(--bad);
+  }
 
   /*
    * 子页顶部已经有返回栏（`.mb-backbar`）写着「偏好设置」，内容区不该再挂一条同名标题 ——

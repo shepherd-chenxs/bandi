@@ -341,6 +341,22 @@ export function renderList() {
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>' +
         '<div class="who"><div class="line1"><b>我的</b></div></div>' +
         '</div></div></div>';
+      /*
+       * 底部的退场行（2026-12-02）：原来在「我的 › 设置」子页最底下，那个子页撤了，
+       * 跟着搬到设置列表页最底 —— 手机上"走人"是低频且不可逆的动作，收在设置最下面
+       * （2026-11-11 用户原话："退出按钮放到设置页面"）。桌面一直是「我的」身份卡底。
+       *
+       * 走事件而不是 import logout：contacts 与 settings 本来就互相 import，再加一条
+       * 调用关系只会让环更难拆 —— settings.mjs 那边认领 mb-logout，调的是同一个 logout()。
+       * data-nodetail：让 mobile.mjs 的列表点击委托跳过它（否则会被当成"进详情"压一格历史）。
+       */
+      const outRow = S.auth?.kind === 'user'
+        ? '<div class="mb-set-group"><div class="mb-set-card">'
+          + '<div class="item mb-set-out" data-me-logout data-nodetail role="button" tabindex="0">'
+          + '<div class="who"><div class="line1"><b>退出登录</b></div></div></div></div></div>'
+        : '<div class="mb-set-group"><div class="mb-set-card">'
+          + '<div class="item mb-set-out" data-me-login data-nodetail role="button" tabindex="0">'
+          + '<div class="who"><div class="line1"><b>去登录</b></div></div></div></div></div>';
       body.innerHTML =
         backRow +
         (shown.length
@@ -365,10 +381,13 @@ export function renderList() {
                   g.title ? `<div class="mb-set-head">${headIcon}${esc(g.title)}</div>` : ''
                 }<div class="mb-set-card">${rows}</div></div>`;
               })
-              .join('')
+              .join('') + outRow
           : '<div class="empty" style="padding:40px 16px">没找到相关的设置</div>');
       body.querySelector('[data-me-back]').onclick = () =>
         document.dispatchEvent(new CustomEvent('mb-nav', { detail: { nav: 'me' } }));
+      body.querySelector('[data-me-logout]')?.addEventListener('click', () =>
+        document.dispatchEvent(new CustomEvent('mb-logout')));
+      body.querySelector('[data-me-login]')?.addEventListener('click', () => location.reload());
       body.querySelectorAll('[data-set]').forEach((el) => {
         el.onclick = () => openSettings(el.dataset.set);
         el.onkeydown = (ev) => {

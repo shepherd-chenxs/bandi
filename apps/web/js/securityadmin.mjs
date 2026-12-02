@@ -1,4 +1,7 @@
-/* securityadmin.mjs —— 设置 › 安全（2026-10-31，IAM §9 / §11.2 Phase 1 收尾）。
+/* securityadmin.mjs —— 设置 › 会话与审计（2026-10-31 建为「安全」，2026-12-02 改名）。
+ *
+ * 为什么改名：这页只有"我的会话"和"审计日志"，密码在「我的」、登录设备在壳里、
+ * 远程连接开关在「这台机器」—— 挂「安全」两个字，等于承诺了它没有的东西。
  *
  * 两块（2026-11-07 起：远程连接卡迁去「这台机器」页、原「网络访问」卡删掉，只剩这两个）：
  *   · **我的会话** —— 在哪些设备上登着（指纹 / 时间 / IP），「踢掉其它设备」一键收权；
@@ -19,7 +22,7 @@ import { confirmDo } from './machine.mjs';
 import { $, S } from './core.mjs';
 
 const head = (actions = '') =>
-  `<div class="detail-head head-row"><div class="head-title"><b>安全</b></div>${
+  `<div class="detail-head head-row"><div class="head-title"><b>会话与审计</b></div>${
     actions ? `<div class="head-actions">${actions}</div>` : ''
   }</div>`;
 
