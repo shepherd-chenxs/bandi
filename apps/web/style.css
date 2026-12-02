@@ -335,6 +335,17 @@ html.tb-shell .tb-brand {
 /* 图形标：favicon-32.png 就是 exe/浏览器标签页那枚。16px 在 36px 高的栏里留足呼吸感。 */
 html.tb-shell .tb-brand-ico { width: 16px; height: 16px; display: block; }
 html.tb-shell .tb-brand-zh { font-size: 12.5px; font-weight: 600; letter-spacing: 2px; color: var(--text); }
+/* 版本号（2026-12-02 用户："在左上角产品标题后面加上版本号"）：
+   紧跟「班底」的一枚角标 —— 字号比字标小一半、颜色压到 --dim、字距收回正常
+   （字标那两个字的 letter-spacing:2px 是为中文标题排的，数字跟着散开就散了）。
+   tabular-nums：v1.8.5 → v1.8.10 时数字等宽，换版不抖。hidden 时不占位。 */
+html.tb-shell .tb-brand-ver {
+  font-size: 10.5px; font-weight: 500; letter-spacing: 0.3px;
+  color: var(--dim); font-variant-numeric: tabular-nums;
+  margin-left: -3px; /* 父级 gap 7px 是给「图标↔班底」的，版本号要贴紧些 */
+  transform: translateY(0.5px); /* 视觉上跟 12.5px 的字标基线对齐 */
+}
+html.tb-shell .tb-brand-ver[hidden] { display: none; }
 /* 右上三颗：46px 通高直角（Windows 标题按钮的惯例），热区越大越好点。 */
 .tb-controls { margin-left: auto; display: flex; align-items: stretch; height: 100%; }
 .tb-btn { width: 46px; border: 0; padding: 0; margin: 0; border-radius: 0;

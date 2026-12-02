@@ -15,6 +15,7 @@
  * 各自 .catch 兜住，不影响页面其余功能（与 shell.mjs 的 setTheme 同一口径）。
  */
 import { toast } from './shell.mjs';
+import { api } from './ui.mjs';
 import { confirmDo } from './machine.mjs';
 /*
  * 升级这条链的两个入口（这里 + 「设置 › 关于」的版本行）共用 js/update.mjs 的状态
@@ -74,6 +75,30 @@ export function initTitlebar() {
   close.addEventListener('click', () => { tauriWin.close?.().catch?.(() => {}); });
 
   initUpdateBadge();
+  fillBrandVersion();
+}
+
+/* ------------------------------------------------------------ 字标旁的版本号 */
+
+/**
+ * 标题栏左上角「班底」后面那枚版本号（2026-12-02 用户："在左上角产品标题后面加上版本号"）。
+ *
+ * 数据只认 `/api/hello` 的 `version` —— 「设置 › 关于」「我的」页报的也是它
+ * （服务端读 `apps/desktop/version.json`；安装版读安装目录根上那份）。
+ * 三处必须同一个数，所以这里不自己拼 package.json，也不写死。
+ *
+ * 取不到（服务刚起 / 断网 / 老服务没有这字段）就**一直藏着**：标题栏不是报错的地方，
+ * 写「未知」比不写更吵。这不影响别的功能 —— 整个函数自己兜住。
+ */
+async function fillBrandVersion() {
+  const el = document.getElementById('tbBrandVer');
+  if (!el) return;
+  try {
+    const h = await api('/api/hello');
+    if (!h?.version) return;
+    el.textContent = `v${h.version}`;
+    el.hidden = false;
+  } catch { /* 静默：见上面 */ }
 }
 
 /* ------------------------------------------------------------ 有新版本 */
