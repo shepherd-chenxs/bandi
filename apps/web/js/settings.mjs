@@ -8,6 +8,8 @@ import { askText, confirmDo } from './machine.mjs';
 import { renderList, showView } from './contacts.mjs';
 import { setListTitle } from './flowpages.mjs';
 import { openCodeRepoPage, renderSkillCards } from './skills.mjs';
+/* 「关于」页版本行的「检查更新」（2026-12-02 v1.8.4）：与标题栏那颗共用同一份状态 */
+import { busy as updating, check, labelOf, onInfo, startUpgrade, snapshot } from './update.mjs';
 
 // 设置 › 安全（2026-10-31 IAM Phase 1）：我的会话 + 审计日志
 import { renderSecurity } from './securityadmin.mjs';
@@ -1253,6 +1255,25 @@ export async function renderAbout() {
   try {
     h = await api('/api/hello');
   } catch { /* 拉不到照常渲染：版本显示 —，别白屏 */ }
+
+  /*
+   * 要不要给「检查更新」这颗按钮（2026-12-02 v1.8.4，用户："加一个手动检查更新的按钮"）。
+   *
+   * 两条都要满足才显示：
+   *   ① **Windows** —— Release 里只挂 `bandi_<ver>_x64-setup.exe`，别的平台点了必然失败，
+   *      一个注定失败的入口比没有入口更糟。判据用服务端的 `os`（这台机器自己的系统，
+   *      不是看页面那台，见 server.mjs 的 helloPayload）；
+   *   ② **不是窄屏/手机** —— 手机上看的是同一台机器，在手机上点"更新"= 远程把主机上的
+   *      班底关掉重装，这件事不该用一个手指误触就能完成。判据与全站一致（mb-narrow
+   *      ↔ mobile.css 的 @media 900px）。
+   *
+   * 放在「关于」而不是标题栏的理由：版本号本来就画在这儿，"我是什么版本 / 有没有新版"
+   * 是同一句话的两半。标题栏那颗保持**通知**语义（有新版本才亮），这里这颗是**命令**
+   * （随时可点）—— 两者共用 js/update.mjs 的同一份状态，谁查到对方都知道。
+   */
+  const onPhone = document.body.classList.contains('mb-narrow');
+  const canUpdate = !onPhone && /^Windows/i.test(h?.os ?? '');
+
   $('settingsView').innerHTML = `
     ${headRow('<b>关于</b>')}
     <div class="detail-body">
@@ -1264,7 +1285,13 @@ export async function renderAbout() {
           </div>
           <div class="set-row">
             <span class="set-label">版本</span>
-            <div class="machine-data">${h?.version ? esc(`v${h.version}`) : '—'}</div>
+            <div class="about-ver">
+              <div class="about-ver-line">
+                <span class="machine-data">${h?.version ? esc(`v${h.version}`) : '—'}</span>
+                ${canUpdate ? '<button type="button" class="btn-sm" id="aboutCheck">检查更新</button>' : ''}
+              </div>
+              <p class="about-upd-note" id="aboutUpdNote" hidden></p>
+            </div>
           </div>
           <div class="set-row">
             <span class="set-label">这台机器</span>
@@ -1281,4 +1308,136 @@ export async function renderAbout() {
         </div>
       </section>
     </div>`;
+
+  if (canUpdate) wireAboutUpdate();
+}
+
+/* ------------------------------------------------- 关于页的「检查更新」 */
+
+/** 上次挂在这颗按钮上的退订函数 —— 进一次关于页重挂一次，别让订阅无限累积 */
+let aboutOffInfo = null;
+
+/**
+ * 「设置 › 关于 › 版本行」那颗「检查更新」（2026-12-02 v1.8.4）。
+ *
+ * 一颗按钮管两个动作，按 `found` 切换：
+ *   · 还没查到新版本 → 「检查更新」（点了 force 查一次）
+ *   · 查到有新版本   → 「更新到 vX.Y.Z」（点了走确认框 + 下载 + 校验 + 静默装）
+ *
+ * 三种结果**都要说话**，这是它和标题栏那颗最大的区别（那颗查不到是静默的）：
+ *   · 有新版 → 按钮变「更新到 vX」，行下一句"发现新版本 …"
+ *   · 已最新 → 行下"已是最新版本 vX"
+ *   · 查不到 → 行下警告色"检查失败…" + toast 具体原因
+ *     绝不能把"没查到"说成"已是最新"—— 用户接下来要做的事完全不同（服务端
+ *     update.mjs 的文件头也钉着这条）。
+ */
+function wireAboutUpdate() {
+  const btn = document.getElementById('aboutCheck');
+  const note = document.getElementById('aboutUpdNote');
+  if (!btn || !note) return;
+
+  let found = null;   // 最近一次「检查」的结果（不含自动轮询的）
+
+  const say = (text, tone = '') => {
+    note.hidden = !text;
+    note.textContent = text || '';
+    note.dataset.tone = tone;
+  };
+
+  const idleBtn = (text = '检查更新') => {
+    btn.disabled = false;
+    btn.classList.remove('primary');
+    btn.textContent = text;
+  };
+
+  const offerBtn = (info) => {
+    btn.disabled = false;
+    btn.classList.add('primary');
+    btn.textContent = `更新到 v${info.latest}`;
+  };
+
+  async function doCheck() {
+    if (updating()) return;
+    btn.disabled = true;
+    btn.classList.remove('primary');
+    btn.textContent = '检查中…';
+    say('');
+    try {
+      // 手动点**必须** force：服务端有 10 分钟缓存，不带就拿到十分钟前的结果，像按钮坏了
+      found = await check({ force: true });
+      if (found?.hasUpdate) {
+        offerBtn(found);
+        say(`发现新版本 v${found.latest}（当前 v${found.current ?? '?'}）`, 'ok');
+      } else {
+        idleBtn();
+        say(`已是最新版本${found?.current ? ` v${found.current}` : ''}`, '');
+      }
+    } catch (e) {
+      found = null;
+      idleBtn();
+      say('检查失败：取不到最新版本', 'warn');
+      toast(e?.message ?? '检查更新失败', 'error');
+    }
+  }
+
+  async function doApply() {
+    if (!found?.hasUpdate || updating()) return;
+    const ok = await confirmDo(
+      `发现新版本 v${found.latest}（你现在是 v${found.current ?? '?'}）。\n\n`
+      + '确认后会下载安装包、校验完整性，然后自动安装 —— 班底会**关闭并重启一次**。',
+      { title: '更新班底', ok: '立即更新', danger: false },
+    );
+    if (!ok) return;
+
+    /* busy 的置位/复位在 run() 里统一管（与标题栏那颗同一个闸） */
+    btn.disabled = true;
+    btn.textContent = '正在准备…';
+    try {
+      const s = await startUpgrade({
+        onState: (job) => {
+          const line = labelOf(job);
+          if (line) btn.textContent = line;
+        },
+      });
+      if (s?.state === 'installing') return; // 页面马上就要被安装器关掉，别再改回来
+      if (s?.state === 'downloaded') {
+        toast(`安装包已下载：${s.file}\n当前是源码运行，装新版请手动运行它`, 'ok');
+      } else if (s?.state === 'error') {
+        toast(s.error ?? '升级失败', 'error');
+      }
+      offerBtn(found);
+    } catch (e) {
+      toast(e?.message ?? '升级没能开始', 'error');
+      offerBtn(found);
+    }
+  }
+
+  btn.addEventListener('click', () => (found?.hasUpdate ? doApply() : doCheck()));
+
+  /*
+   * 与标题栏同源：标题栏（或上一轮自动检查）已经查到的新版本，进这一页就摆出来，
+   * 不用让人再点一次「检查更新」。
+   * 反向同理 —— 这里查到之后 publish 会把标题栏那颗也点亮（titlebar 的 onInfo）。
+   */
+  const known = snapshot();
+  if (known?.hasUpdate) {
+    found = known;
+    offerBtn(known);
+    say(`发现新版本 v${known.latest}（当前 v${known.current ?? '?'}）`, 'ok');
+  }
+
+  /* 按钮正在忙（检查中 / 升级中）就别覆盖它的文案 —— 自动检查撞进来时尤其明显 */
+  aboutOffInfo?.();
+  aboutOffInfo = onInfo((info) => {
+    if (btn.disabled) return;
+    if (info?.hasUpdate) {
+      found = info;
+      offerBtn(info);
+      say(`发现新版本 v${info.latest}（当前 v${info.current ?? '?'}）`, 'ok');
+    } else if (info) {
+      found = null;
+      idleBtn();
+      say(`已是最新版本${info.current ? ` v${info.current}` : ''}`, '');
+    }
+  });
 }
