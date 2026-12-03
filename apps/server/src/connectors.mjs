@@ -494,6 +494,38 @@ const PROBE_TTL = 60_000;
  *
  * 只做 stdio。http 那条要引第三方 MCP 客户端，先不做，如实报出来。
  */
+/**
+ * 结束一次探测拉起的进程。
+ *
+ * 探测是两级结构：`cmd.exe /c node <启动器>`，启动器再去 spawn 被探测的软件本身
+ * （宝螺、SSH 桥…）。Windows 上 `child.kill()` 只作用于**直接子进程**，孙进程会
+ * 活下来变成孤儿 —— 2026-12-03 的实报就是这样：宝螺那侧每次失败留下一个完整
+ * 窗口进程，用户机器上累积到 56 个，占内存还占着端口。
+ *
+ * 所以失败时用 `taskkill /T /F` 连整棵树一起收；成功时只轻轻收掉启动器，
+ * 因为被调用方按设计是常驻的（宝螺的 headless 服务就常驻在 8765）。
+ */
+function killChildTree(child, keepGrandchildren) {
+  if (!child?.pid) return;
+  if (!keepGrandchildren && process.platform === 'win32') {
+    try {
+      execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+        timeout: 5000,
+      });
+      return; // 整棵都收了，不用再 kill
+    } catch {
+      /* taskkill 被拦或进程已退 —— 退回下面那刀 */
+    }
+  }
+  try {
+    child.kill();
+  } catch {
+    /* 已经退了 */
+  }
+}
+
 export function probe(id, { timeoutMs = 20000 } = {}) {
   const e = get(id);
   if (!e) return Promise.resolve({ ok: false, error: '没有这条连接器' });
@@ -538,11 +570,13 @@ export function probe(id, { timeoutMs = 20000 } = {}) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      try {
-        child.kill();
-      } catch {
-        /* 已经退了 */
-      }
+      /* 收尾分两种，不要一律 child.kill()（2026-12-03 修）：
+         · 成功 —— 只收启动器（桥）本身。它拉起来的**服务进程要留着常驻**，
+           收掉就得每次重起；桥下次会先探端口，发现已在就直接复用。
+         · 失败 —— 连整棵进程树一起收。Windows 上 child.kill() 只管得到直接子进程
+           （cmd.exe），启动器再 spawn 出去的孙进程会变成孤儿：宝螺就是这么在用户
+           机器上堆到 56 个进程的 —— 每点一次「连接」多一个窗口，永不退出。 */
+      killChildTree(child, result.ok);
       if (result.ok) probeCache.set(id, { at: Date.now(), data: result });
       resolve({ ...result, command: `${l.command} ${l.args.join(' ')}`.trim() });
     };
