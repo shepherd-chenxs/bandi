@@ -261,6 +261,7 @@ Var AutoState
 Var BtnMin
 Var BtnClose
 Var CapFont
+Var VerLabel
 
 ; ---------------- 页面 ----------------
 Page custom MainPage MainPageLeave
@@ -768,6 +769,14 @@ Function MainPage
   SendMessage $BtnClose ${WM_SETFONT} $CapFont 0
   SetCtlColors $BtnClose "${CLR_DARK}" ""
   ${NSD_OnClick} $BtnClose BtnCloseClick
+
+  ; 左上角版本号（2026-12-03）：让用户安装时一眼确认手上的安装包是哪个版本。
+  ; 文本用 ${VERSION} 占位符，由 tauri bundle 从 tauri.conf.json 的 version 注入；
+  ; 必须建在头图（HeroBar）之前，nsDialogs 后创建的控件在底层，会被头图盖住。
+  nsDialogs::CreateControl STATIC "${WS_CHILD}|${WS_VISIBLE}" 0 10u 5u 80u 12u "v${VERSION}"
+  Pop $VerLabel
+  SendMessage $VerLabel ${WM_SETFONT} $BodyFont 0
+  SetCtlColors $VerLabel "${CLR_GRAY}" ""
 
   ; 头图背景（最后创建，位于最底层）；高度约为收起态画布的一半。
   ; 不再铺蓝色：透明露出对话框底色，整页统一浅色。
