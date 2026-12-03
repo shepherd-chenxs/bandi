@@ -3272,3 +3272,20 @@ auto，而是让描述框吃满 560px 里的剩余空间：`flex:1 1 auto; min-h
 
 `js/connectors.mjs`、`style-machine.css`、`catalog.mjs`、`catalog/connectors.json`、
 `apps/server/src/smoke-connectors.mjs` 动了，`sw.js` → v389。
+
+## v1.8.9 · 「检查更新」在壳里改走应用内更新器
+
+点「更新」不再弹命令行黑框、窗口也不再退到托盘 —— 桌面壳里的两个入口（标题栏那颗
+通知、关于页那颗命令）改调壳自己的 `update_check` / `update_install`，背后是
+`tauri-plugin-updater`（NSIS 的 `/S /UPDATE /R` 静默装完自己重开）。服务的接口那
+条老路只在浏览器/手机里用，且现在只查不装。
+
+- `js/update.mjs`：新增 `tauriInvoke()` / `onShellProgress()`；`check()` 与
+  `startUpgrade()` 先判有没有 Tauri IPC，有就走命令 + `bandi-update-progress` 事件，
+  没有才退回 `/api/update/*`。**对外契约不变**：`check()` 仍回
+  `{ hasUpdate, current, latest }`，`startUpgrade()` 仍按 downloading → installing
+  报状态，两个入口的渲染代码一行没改。
+- 壳里那个 Promise 在 Windows 上不会 resolve（插件起安装器后就退出进程）——
+  所以没有"装完再提示"的收尾，也不设超时兜底。
+
+`js/update.mjs` 动了，`sw.js` → v390。

@@ -12,23 +12,25 @@
  * 不返回 prerelease / draft，正好是"能给用户装的那一版"）。
  * 比的是数字段，`v1.7.10 > v1.7.9`（别用字符串比较）。
  *
- * ── 装的动作 ─────────────────────────────────────────────────
- * 下载 exe → 校验 SHA256（Release 里同时挂着 `SHA256SUMS-v<ver>.txt`；取不到这一段
- * 就照实说"未校验"，**不假装校验过**）→ 交给一个脱离本进程的 `bandi-upgrade.cmd`
- * 排队：关应用 → 等进程真的没了 → `setup.exe /S` → 无论如何把应用拉起来。
+ * ── 装的动作（v1.8.9 起不在这里了）─────────────────────────────
+ * 桌面端班底窗口里点的「更新」，走的是**壳自己的 tauri-plugin-updater**
+ * （apps/desktop/src/lib.rs 的 update_check / update_install，配置在
+ * tauri.conf.json 的 plugins.updater）：查 latest.json → 下载 → 校验 minisign
+ * 签名 → NSIS 静默装（`/S /UPDATE /R`）→ 安装器把应用重新拉起来。全程不碰 cmd。
  *
- * ⚠️ 2026-12-02 修过一次（v1.8.4）：原来直接 `spawn(exe, ['/S','/R'])`，指望
- * installer.nsi 里"Restart Manager 关应用 + `/R` 装完重启"那一套。实报结果是
- * **点了升级、窗口没了、再也没回来**，而且版本没变。两个原因叠在一起：
- *   ① 安装器要覆盖 `$INSTDIR\node.exe`，可控制面就是它 —— 壳被关掉之后 node 还要
- *      几秒才收完摊，安装器这时写 node.exe 直接失败；静默模式没人点错误框，于是
- *      装到一半就没了下文。
- *   ② `/R` 只在 `.onInstSuccess` 里认，装失败就走不到；即便装成功，实测也没重启。
- * 现在关谁、等多久、装完怎么起，全在下面的 `helperScript()` 里，不再依赖安装器。
+ * 这里原来那套"写一个 `bandi-upgrade.cmd`、detached 起它去关应用 → 静默装 →
+ * 拉起来"已整段删除（2026-12-03）。它带来的两个后果用户都实报过：
+ *   ① detached 起的 cmd 在 Windows 上照样新开控制台 —— 桌面上多一个黑框；
+ *   ② 脚本里 `taskkill`（不带 /F）的 WM_CLOSE 被壳的 CloseRequested 拦成
+ *      "藏到托盘"，进程没退，于是窗口跑去托盘、黑框挂着空转几十秒。
+ *
+ * 本模块现在只剩两件事：**查最新版**（GitHub Releases + 10 分钟缓存），以及
+ * 给源码检出**下载**安装包（`mode === 'source'` → `downloaded`，装的动作交给人）。
+ * 从浏览器/手机远程触发安装已停用：那会在那台机器的桌面上关掉一个正在用的程序。
  *
  * ⚠️ 版本真源与"当前运行的是哪一份"不一定一致：源码检出（`git pull` 开发中）里
  * version.json 往往比 latest release 新。那种情况 hasUpdate=false，不会出现按钮。
- * 反过来，源码检出时若确实落后，`mode` 是 `source`：包照下、校验照做，但**不静默装**
+ * 反过来，源码检出时若确实落后，`mode` 是 `source`：包照下、校验照做，但**不装**
  * —— 装的是 %LOCALAPPDATA% 里那份额外的班底，跟手头这份源码没关系，替用户装掉
  * 只会让人困惑（这一步要用户自己决定，见 status 里的 `downloaded`）。
  *
@@ -40,7 +42,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
 import { repoRoot, mirrorFirst } from './config.mjs';
 import { platformVersion } from './local-mode.mjs';
 
@@ -304,100 +305,6 @@ async function verifyPackage(file, sumsUrl, assetName) {
 /* ------------------------------------------------------------------ 执行 */
 
 /**
- * 升级助手的文件名。`%TEMP%\bandi-update\` 下，每次覆盖写 —— 不留多份，也
- * 不怕上一轮的残脚本被谁翻出来重复跑（内容每次一致，重复跑最多是再装一遍）。
- */
-const HELPER_NAME = 'bandi-upgrade.cmd';
-
-/**
- * 助手脚本。**只写 ASCII**：所有路径都走环境变量 —— Windows 的环境块是 UTF-16，
- * cmd 展开 `%VAR%` 不过代码页，中文用户名 / 中文安装目录都不会乱码；写死在文件里
- * 就一定会（这个坑在 .nsi 那边已经踩过一次，见 installer.nsi 的 INSTALLDIRNAME）。
- *
- * 四步，顺序不能换：
- *   1. `taskkill`（不带 /F）先给壳一个 WM_CLOSE —— 壳会自己收掉控制面、写干净
- *      service.json；带 /F 直接掐会让控制面变成孤儿，下一轮升级照样锁着 node.exe。
- *   2. 等 node 退出。锁文件的是这个 node（它就是 `$INSTDIR\node.exe`），不是壳；
- *      最多等 25 秒，还不走就 /F 掐掉 —— 再等下去用户只看到"没了"。
- *   3. `start /wait` 静默装。**不传 `/R`**：重启由第 4 步自己做，安装器那条路不可靠。
- *   4. 无论如何把应用拉起来。哪怕装失败（版本没变），也比"一扇不会再回来的窗口"强 ——
- *      用户至少能重试，而不是以为软件被自己搞坏了。
- *
- * 用 `ping -n 2` 而不是 `timeout`：detached 起的 cmd 没有控制台输入句柄，
- * `timeout` 会直接报 "Input redirection is not supported" 然后立刻返回，
- * 那样的等待是假的。
- *
- * 用 `findstr` 而不是 `find`：装了 Git for Windows 的机器上 `find` 是 GNU 版，
- * 参数语法完全不同（实测它会把 `/I` 当文件名去打开）—— 判活直接失效。
- * findstr 是 Windows 自带的，没有这个同名冲突。
- */
-function helperScript() {
-  return [
-    '@echo off',
-    'setlocal enableextensions',
-    /* 留一行足迹：下次再出"窗口没了"，看这个文件就知道卡在哪一步了 */
-    'echo [%DATE% %TIME%] upgrade helper start >> "%TEMP%\\bandi-update\\upgrade.log"',
-    'rem 1. close the app politely (WM_CLOSE): the shell stops the control plane itself',
-    'taskkill /IM "bandi-desktop.exe" >nul 2>&1',
-    'set /a n=0',
-    ':waitapp',
-    'ping -n 2 127.0.0.1 >nul',
-    'tasklist /FI "IMAGENAME eq bandi-desktop.exe" /NH 2>nul | findstr /I /C:"bandi-desktop.exe" >nul || goto appgone',
-    'set /a n+=1',
-    'if %n% lss 25 goto waitapp',
-    'taskkill /F /IM "bandi-desktop.exe" >nul 2>&1',
-    ':appgone',
-    'rem 2. wait for this node.exe to exit: it holds the file the installer must overwrite',
-    'set /a n=0',
-    ':waitnode',
-    'tasklist /FI "PID eq %BANDI_NODE_PID%" /NH 2>nul | findstr /I /C:"%BANDI_NODE_PID%" >nul || goto nodegone',
-    'ping -n 2 127.0.0.1 >nul',
-    'set /a n+=1',
-    'if %n% lss 25 goto waitnode',
-    'taskkill /F /PID %BANDI_NODE_PID% >nul 2>&1',
-    ':nodegone',
-    /*
-     * 再多等 3 秒：退出链是「壳 → shell.mjs → 这个控制面」，本进程先退，
-     * 跑 shell.mjs 的那个 node 还要收尾（STOP_GRACE 有 8 秒）。它同样锁着
-     * $INSTDIR\node.exe —— 少等这 3 秒，覆盖照样失败。
-     */
-    'ping -n 4 127.0.0.1 >nul',
-    'rem 3. silent install (no /R: restarting is step 4 and it is ours)',
-    'start "" /wait "%BANDI_SETUP%"',
-    'rem 4. always bring the app back, even if the install failed',
-    'if exist "%BANDI_APP%" start "" "%BANDI_APP%"',
-    'echo [%DATE% %TIME%] upgrade helper done >> "%TEMP%\\bandi-update\\upgrade.log"',
-    'endlocal',
-    '',
-  ].join('\r\n');
-}
-
-/**
- * 把助手脚本落盘并点着（detached，父进程马上就会退出，不能让它当父进程等）。
- *
- * 走 `cmd /c` 而不是直接 spawn setup：中间那几步"等两个进程都消失"需要
- * `tasklist` 轮询，只有脚本能表达；Node 这边等不了 —— 它自己就是被等的那个。
- */
-function spawnHelper(dir, setup) {
-  const script = path.join(dir, HELPER_NAME);
-  fs.writeFileSync(script, helperScript(), 'utf8');
-  const child = spawn('cmd.exe', ['/d', '/c', script], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-    env: {
-      ...process.env,
-      BANDI_SETUP: setup,
-      /* 安装布局里工作根就是安装目录：bandi-desktop.exe 跟 apps/ 并排 */
-      BANDI_APP: path.join(repoRoot, 'bandi-desktop.exe'),
-      BANDI_NODE_PID: String(process.pid),
-    },
-  });
-  child.unref();
-  return script;
-}
-
-/**
  * 开始升级。重复调用直接回当前状态（不会下两份）。
  *
  * 返回的是**当前状态**，不是最终结果：下载在后台跑，前端靠 /api/update/status 跟。
@@ -440,18 +347,30 @@ export async function startUpdate() {
         return;
       }
 
-      setJob({ state: 'installing' });
       /*
-       * 交给助手脚本（见上面的 helperScript / spawnHelper）。
+       * 只下载，**不再自己装**（v1.8.9 起）。
        *
-       * 这里**不再**自己 spawn 安装器，也不再传 `/R`：本进程马上要被关掉，
-       * 谁留下谁就是孤儿；而"关应用 → 等进程消失 → 装 → 拉起来"这四步必须由
-       * 一个不依赖本进程的旁观者来做，否则覆盖 node.exe 一定失败。
+       * 桌面端班底的窗口里点「更新」，走的是壳自己的 tauri-plugin-updater
+       * （apps/desktop/src/lib.rs 的 update_install）：下载 → 校验签名 → NSIS
+       * 静默装 → 自己重启，全程不经过 cmd。
        *
-       * 顺序是：脚本先起（detached，独立进程组），再由它来关我们这个壳 ——
-       * 所以它动手之前，自己不会被一起带走。
+       * 这里原来会写一个 `bandi-upgrade.cmd`，用 detached 的 cmd 去"关应用 →
+       * 等进程消失 → 装 → 拉起来"。两个后果用户都碰到了：detached 起的 cmd 会
+       * 露一个控制台黑框；脚本里的 `taskkill`（不带 /F）被壳的 CloseRequested
+       * 拦成"藏到托盘"，于是窗口跑去托盘、黑框挂着空转几十秒。整段已删。
+       *
+       * 因此现在这条 API 只剩两种正常结果：源码检出 → `downloaded`（把包下到
+       * 本地，装的动作交给人）；已安装 → `error` 并说明"请在班底窗口里更新"。
+       * 从浏览器/手机远程触发安装这件事，本来就不该给 —— 它会在那台机器的
+       * 桌面上凭空关掉一个正在用的程序。
        */
-      spawnHelper(dir, dest);
+      setJob({
+        state: 'error',
+        error:
+          '请在班底自己的窗口里点「更新」——它会在原地静默装好并自动重开。' +
+          '从网页/手机远程触发安装已停用。',
+        file: dest,
+      });
     } catch (err) {
       setJob({ state: 'error', error: err?.message ?? String(err) });
     }

@@ -251,7 +251,19 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             show_main_window(app);
         }))
-        .invoke_handler(tauri::generate_handler![pick_directory, pick_file])
+        /*
+         * 自身更新（v1.8.9）。配置在 tauri.conf.json 的 `plugins.updater`：
+         * 端点指 Release 上的 latest.json，公钥是 minisign 那把（发布时用私钥
+         * 给安装包签名，这里用它验）。安装走 NSIS 的 updater 模式：`/S /UPDATE /R`，
+         * 静默装、装完把应用重新拉起来 —— 见 installer.nsi 的 .onInstSuccess。
+         */
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![
+            pick_directory,
+            pick_file,
+            update_check,
+            update_install
+        ])
         .setup(|app| {
             // 起控制面（最多等 45 秒）。这段时间还没有窗口 —— 用户看到的是"程序正在启动"。
             //
@@ -945,6 +957,110 @@ fn open_in_system_browser(url: &str) {
         let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
         let _ = std::process::Command::new(opener).arg(url).spawn();
     }
+}
+
+/* ---------------------------------------------------------------- 自身更新 */
+
+/// 查一次有没有新版本。字段与服务端 `/api/update/check` **同名**（`hasUpdate` /
+/// `current` / `latest`）—— 前端两个入口（标题栏那颗通知、关于页那颗命令）因此
+/// 一行判断都不用改。
+///
+/// 2026-12-03 v1.8.9 换掉了自研的那条路。原来是：服务端下 26MB 的包、算 SHA256、
+/// 写一个 `bandi-upgrade.cmd`，再用 `cmd /d /c` detached 起它去"关应用 → 静默装 →
+/// 拉起来"。用户实际看到的是两个东西叠在一起：
+///   ① detached 起的 cmd 在 Windows 上照样新开一个控制台 —— 桌面上凭空多一个黑框；
+///   ② 脚本里 `taskkill`（不带 /F）发的 WM_CLOSE 被壳自己的 `CloseRequested` 拦成
+///      "藏到托盘"，进程根本没退，于是窗口跑去托盘、黑框挂着空转几十秒才被 /F 掐。
+/// 插件把"下载 → 校验签名 → 静默装 NSIS → 自己重启"整条收在 Rust 里，全程不碰
+/// cmd，也就不存在控制台窗口。
+#[tauri::command]
+async fn update_check(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    use tauri_plugin_updater::UpdaterExt;
+
+    let current = app.package_info().version.to_string();
+    let updater = app.updater().map_err(|e| format!("更新器没准备好：{e}"))?;
+    // 查不到**照实报错**，不说成"已是最新"：服务端那条也钉着这句话，用户接下来
+    // 要做的事完全不同（一个该查网络，一个什么都不用做）。
+    let found = updater.check().await.map_err(|e| format!("查不到最新版本：{e}"))?;
+
+    Ok(match found {
+        Some(update) => serde_json::json!({
+            "hasUpdate": true,
+            "current": current,
+            "latest": update.version.to_string(),
+            "notes": update.body,
+        }),
+        None => serde_json::json!({ "hasUpdate": false, "current": current }),
+    })
+}
+
+/// 下载并装上。**这是最后一句会执行到的话**：Windows 上 `install()` 会起安装器然后
+/// `std::process::exit(0)`，进程就此结束 —— 前端不要等它的返回值来收尾，窗口会被
+/// 安装器关掉、装完自己回来。
+///
+/// 进度用事件 `bandi-update-progress` 往外发（{ got, total, pct, installing }）：
+/// 命令是 await 着的，不能靠返回值刷进度条。
+#[tauri::command]
+async fn update_install(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use tauri::Emitter;
+    use tauri_plugin_updater::UpdaterExt;
+
+    let updater = app.updater().map_err(|e| format!("更新器没准备好：{e}"))?;
+    let Some(update) = updater.check().await.map_err(|e| format!("查不到最新版本：{e}"))?
+    else {
+        return Err("已经是最新版本，没有可装的更新".to_string());
+    };
+    let latest = update.version.to_string();
+
+    let got = AtomicU64::new(0);
+    let emitter = app.clone();
+    let bytes = update
+        .download(
+            move |chunk, total| {
+                let n = got.fetch_add(chunk as u64, Ordering::Relaxed) + chunk as u64;
+                let pct = total
+                    .filter(|t| *t > 0)
+                    .map(|t| (n.saturating_mul(100) / t).min(100) as u32);
+                let _ = emitter.emit(
+                    "bandi-update-progress",
+                    serde_json::json!({ "got": n, "total": total, "pct": pct }),
+                );
+            },
+            || {},
+        )
+        .await
+        .map_err(|e| format!("下载安装包失败：{e}"))?;
+
+    let _ = app.emit(
+        "bandi-update-progress",
+        serde_json::json!({ "pct": 100, "installing": true }),
+    );
+
+    /*
+     * 先把自己的摊子收了**再**装，顺序不能反。
+     *
+     * 安装器要覆盖 `$INSTDIR\node.exe`，而控制面就是它 —— 那个 node 是 shell.mjs 起的
+     * 子进程，本进程一 `exit` 就成孤儿，安装器静默覆盖会直接失败（v1.8.2 那次"点了升级
+     * 版本没变"就是这么来的）。`shell::stop()` 的做法跟正常退出一样：关 stdin 让
+     * shell.mjs 自己收掉它起的控制面，最多等 STOP_GRACE（8 秒）再掐。
+     *
+     * 收完之后页面就连不上服务了（页面本身就是它发的），所以顺手把窗口藏掉 ——
+     * 用户看到的是"窗口收起 → 静默装 → 新版自己回来"，而不是一屏断线的错误。
+     */
+    shell::stop();
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.hide();
+    }
+
+    update.install(bytes).map_err(|e| format!("安装失败：{e}"))?;
+
+    // 走到这儿说明不是 Windows（那边 install 里已经 exit 了，这行永远到不了）。
+    // 别的平台装完自己重开；`Ok` 只是为了让返回类型闭合，前端拿不到它。
+    #[cfg(not(windows))]
+    app.restart();
+    #[allow(unreachable_code)]
+    Ok(serde_json::json!({ "installing": true, "latest": latest }))
 }
 
 /// 返回：选中的绝对路径；用户取消返回 `None`；出问题返回 `Err`（前端会退回页内浏览）。

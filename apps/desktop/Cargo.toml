@@ -36,6 +36,12 @@ serde_json = "1"
 # 插件必须注册在 Builder 的**第一位**，否则窗口会先建出来再被拦。
 tauri-plugin-single-instance = "2"
 
+# 自动更新（2026-12-03 v1.8.9）：原来自己写 `bandi-upgrade.cmd` 关应用 → 静默装 → 拉起来，
+# 后果是 detached 起的 cmd 会露一个控制台黑框，而 `taskkill`（不带 /F）又被壳的
+# CloseRequested 拦成"藏到托盘"，于是黑框挂着、窗口跑到托盘、空转几十秒。
+# 插件走 NSIS 的 updater 模式：下载 → 校验签名 → 静默装 → 自己重启，全程不经过 cmd。
+tauri-plugin-updater = "2"
+
 # Windows 专用 Win32 调用（见 src/lib.rs，启动防闪 + 原生目录选择框）：
 #   · `pre_stage_geometry` —— 隐藏期用 SetWindowPos 把窗口撑到工作区，让 WebView2 提前按最终尺寸画完；
 #   · `fix_restore_size`  —— 露脸后用 SetWindowPlacement 把「双击还原」的尺寸写回 1024×688；

@@ -121,8 +121,22 @@ jobs:
       - name: 摊运行时与许可文本到 runtime/
         run: node apps/desktop/stage-runtime.mjs
 
+      - name: 确认签名密钥在（没有它打出来的包，应用内更新器一律拒装）
+        shell: pwsh
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if (-not $env:KEY) {
+            throw '缺 secrets.TAURI_SIGNING_PRIVATE_KEY —— 应用内更新靠 minisign 验签，没签名密钥的包装上去会被拒。生成见 docs 里的发布说明（tauri signer generate）。'
+          }
+
       - name: 出安装包
         working-directory: apps/desktop
+        env:
+          # 只在这里用一次：tauri build 会给安装包出 `.exe.sig`（createUpdaterArtifacts）。
+          # 密码留空也行 —— 密钥在生成时设了密码才需要 TAURI_SIGNING_PRIVATE_KEY_PASSWORD。
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx --yes @tauri-apps/cli@2.12.6 build --bundles nsis
 
       - name: 规范成 ASCII 资产名（GitHub 会把中文资产名吃掉，2026-10-16 实测：班底_ → _）
@@ -133,12 +147,20 @@ jobs:
           if (-not $exe) { throw "没找到安装包：$dir" }
           $out = Join-Path $dir "bandi_${{ steps.ver.outputs.version }}_x64-setup.exe"
           Copy-Item $exe.FullName $out -Force
+          # 更新器的签名必须跟着**改名后的那份**走：latest.json 里的 url 指的就是它，
+          # 名字对不上就等于没签（插件会报 "signature not found"）。
+          $sig = "$($exe.FullName).sig"
+          if (-not (Test-Path $sig)) { throw "安装包旁边没有 .sig —— createUpdaterArtifacts 没生效或没带 TAURI_SIGNING_PRIVATE_KEY" }
+          Copy-Item $sig "$out.sig" -Force
+          Get-ChildItem $dir -Filter 'bandi_*' | Select-Object Name, Length
 
       - name: 交产物给 publish
         uses: actions/upload-artifact@v4
         with:
           name: windows-package
-          path: apps/desktop/target/release/bundle/nsis/bandi_*_x64-setup.exe
+          path: |
+            apps/desktop/target/release/bundle/nsis/bandi_*_x64-setup.exe
+            apps/desktop/target/release/bundle/nsis/bandi_*_x64-setup.exe.sig
           if-no-files-found: error
 
   linux-package:
@@ -195,9 +217,34 @@ jobs:
           cd pkg
           v='${{ steps.ver.outputs.version }}'
           [[ -f "bandi_${v}_x64-setup.exe" ]] || { echo "缺 Windows 安装包（bandi_${v}_x64-setup.exe）"; exit 1; }
+          [[ -f "bandi_${v}_x64-setup.exe.sig" ]] || { echo "缺签名（bandi_${v}_x64-setup.exe.sig）—— 应用内更新会拒装"; exit 1; }
           [[ -f "bandi-linux-x64-v${v}.tar.gz" ]] || { echo "缺 Linux 离线包（bandi-linux-x64-v${v}.tar.gz）"; exit 1; }
           sha256sum "bandi_${v}_x64-setup.exe" "bandi-linux-x64-v${v}.tar.gz" > "SHA256SUMS-v${v}.txt"
           cat "SHA256SUMS-v${v}.txt"
+
+      - name: 生成 latest.json（应用内更新器的唯一入口）
+        # tauri-plugin-updater 拿这个文件比版本、取 url 和签名。
+        # 端点固定成 /releases/latest/download/latest.json（见 tauri.conf.json）——
+        # 所以这个文件名**不能改**，且每次发版都得挂到最新那个 Release 上。
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd pkg
+          v='${{ steps.ver.outputs.version }}'
+          V="$v" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" node -e '
+            const fs = require("fs");
+            const v = process.env.V;
+            const sig = fs.readFileSync(`bandi_${v}_x64-setup.exe.sig`, "utf8").trim();
+            const url = `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/v${v}/bandi_${v}_x64-setup.exe`;
+            const manifest = {
+              version: v,
+              notes: `班底 ${v}`,
+              pub_date: new Date().toISOString(),
+              platforms: { "windows-x86_64": { signature: sig, url } },
+            };
+            fs.writeFileSync("latest.json", JSON.stringify(manifest, null, 2));
+            console.log(fs.readFileSync("latest.json", "utf8"));
+          '
 
       - name: 清掉这个 Release 上不在名单里的旧资产
         shell: pwsh
@@ -206,7 +253,7 @@ jobs:
         run: |
           $v = '${{ steps.ver.outputs.version }}'
           $tag = "v$v"
-          $keep = @("bandi_${v}_x64-setup.exe", "bandi-linux-x64-v$v.tar.gz", "SHA256SUMS-v$v.txt")
+          $keep = @("bandi_${v}_x64-setup.exe", "bandi_${v}_x64-setup.exe.sig", "bandi-linux-x64-v$v.tar.gz", "SHA256SUMS-v$v.txt", "latest.json")
           try {
             $rel = Invoke-RestMethod "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" `
               -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; 'User-Agent' = 'bandi-ci' }
@@ -245,5 +292,7 @@ jobs:
               Linux 侧请用上面的 SHA256 核对下载完整性。
           files: |
             pkg/bandi_*_x64-setup.exe
+            pkg/bandi_*_x64-setup.exe.sig
             pkg/bandi-linux-x64-*.tar.gz
             pkg/SHA256SUMS-*.txt
+            pkg/latest.json
