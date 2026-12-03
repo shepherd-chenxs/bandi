@@ -74,7 +74,7 @@
     "args": ["${repo}/apps/server/mcp/bandi-baoluo.mjs"],
     "check": { "command": "node", "args": ["${repo}/apps/server/mcp/bandi-baoluo.mjs", "--check"] },
     "download": { "label": "宝螺桌面版", "url": "https://github.com/shepherd-chenxs/baoluo/releases/latest" },
-    "note": "宝螺为独立安装的桌面软件，本连接器仅负责调用。安装于默认目录时无需额外配置；如安装在自定义目录，请将环境变量 BAOLUO_MCP_ELECTRON 指向 Baoluo.exe 的完整路径。"
+    "note": "宝螺为独立安装的桌面软件，本连接器仅负责调用。装完即可用 —— 无论装在默认目录还是自定义目录，班底都会自动找到；只有免安装的绿色版才需要在编辑这条连接器时加一条环境变量 BAOLUO_MCP_ELECTRON，指向 Baoluo.exe。"
   },
   {
     "id": "echo-local",

@@ -7,10 +7,13 @@
  * 随班底分发的登记，不能把某台机器的绝对路径写进去 —— 这一层只做一件事：
  * 在本机找到宝螺的 headless 桥，然后把 stdio 原样转给它。
  *
- * 找的顺序（先显式、后约定）：
+ * 找的顺序（先显式、后系统、再约定）：
  *   BAOLUO_MCP_BRIDGE   直接指 bridge.cjs（非常规安装/救急）
  *   BAOLUO_MCP_ELECTRON 指 Baoluo.exe，桥路径由它推出来
  *   BAOLUO_DIR          指宝螺源码/解包目录（开发机，**显式指定才用**）
+ *   **注册表显示图标**（2026-12-03 加）：安装器会把安装位置写进系统卸载项（DisplayIcon
+ *                       指向 `<安装目录>\Baoluo.exe`），用户选了自定义目录写的也是
+ *                       真实落点 —— 所以「装在 D 盘某个怪目录」不再需要用户配任何东西
  *   常见安装目录         `%LOCALAPPDATA%\Programs\{宝螺,Baoluo}`、Program Files 下同名目录
  *
  * 只认**安装版**（2026-12-01 用户拍板）：不再自动去找"和班底并排的 baoluo 源码检出"，
@@ -27,7 +30,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 
 const isFile = (p) => {
   try {
@@ -44,14 +47,80 @@ const pkgBridge = (dir) => path.join(dir, 'resources', 'app.asar.unpacked', 'dis
 const devExe = (dir) => path.join(dir, 'node_modules', 'electron', 'dist', 'electron.exe');
 const devBridge = (dir) => path.join(dir, 'dist', 'headless', 'bridge.cjs');
 
-/** 安装器默认落点（用户改过目录时靠上面三个环境变量兜） */
+/**
+ * 从 Windows「卸载」注册表里捞宝螺的安装目录（其他平台返回空）。
+ *
+ * 为什么读这里：宝螺是**独立安装**的桌面软件，装在哪由它自己的安装器决定，而安装器
+ * 会把落点写进系统 —— 这是唯一既能覆盖「装在任意位置」、又不用要求用户配任何东西的线索。
+ *
+ * 只认两个**固定英文值名**，不按 DisplayName 匹配（那是「宝螺 1.4.1」，中文 + 版本号，
+ * 而 reg.exe 的输出编码随控制台代码页走，中文 Windows 是 GBK，匹配中文等于自找编码麻烦）：
+ *   DisplayIcon      electron-builder 系列必写，形如 `C:\...\Baoluo.exe,0`（,0 是图标序号）
+ *   InstallLocation  有的安装器写、有的不写 —— **宝螺 1.4.1 实测这一项是空的**，
+ *                    所以它只能当补充，不能当主力
+ *
+ * 三个根都扫：HKCU（宝螺默认 currentUser 装法）、HKLM 的 64 位与 32 位视图。
+ * 解出来的路径**一律还要过文件存在性验证**（见 pairs()）：编码猜错、值解出乱码、
+ * 空值，都会因为 `Baoluo.exe` 不存在而落选，不会误认成装好了。
+ */
+function registryDirs() {
+  if (process.platform !== 'win32') return [];
+  const roots = [
+    'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+    'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+    'HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+  ];
+  const dirs = [];
+  for (const root of roots) {
+    for (const name of ['DisplayIcon', 'InstallLocation']) {
+      const re = new RegExp(`^\\s*${name}\\s+REG_(?:EXPAND_)?SZ\\s+(.+?)\\s*$`);
+      for (const line of regLines(root, name)) {
+        const m = re.exec(line);
+        if (!m) continue;
+        const raw = m[1]
+          .trim()
+          .replace(/^"|"$/g, '') // 有的安装器把整条值加了引号
+          .replace(/,\s*-?\d+$/, ''); // DisplayIcon 的图标序号：`...\Baoluo.exe,0`
+        if (!raw) continue; // InstallLocation 可能是空字符串
+        const dir = /\.exe$/i.test(raw) ? path.dirname(raw) : raw;
+        if (dir && !dirs.includes(dir)) dirs.push(dir);
+      }
+    }
+  }
+  return dirs;
+}
+
+/** 跑一次 reg query，按 GBK 解出文本行；失败（键不存在/无权限/被拦）就当没有 */
+function regLines(root, name) {
+  let out;
+  try {
+    out = execFileSync('reg', ['query', root, '/s', '/v', name], {
+      encoding: 'buffer',
+      windowsHide: true,
+      timeout: 5000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+  } catch {
+    return [];
+  }
+  try {
+    return new TextDecoder('gbk').decode(out).split(/\r?\n/);
+  } catch {
+    return out.toString('utf8').split(/\r?\n/); // 极老的 Node 没有 gbk 解码器
+  }
+}
+
+/** 安装器默认落点；排在注册表后面，兜「注册表被清理过」的情况 */
 function installedDirs() {
   const bases = [
     process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs'),
     process.env.ProgramFiles,
     process.env['ProgramFiles(x86)'],
   ].filter(Boolean);
-  return bases.flatMap((base) => ['宝螺', 'Baoluo'].map((n) => path.join(base, n)));
+  return [
+    ...registryDirs(),
+    ...bases.flatMap((base) => ['宝螺', 'Baoluo'].map((n) => path.join(base, n))),
+  ];
 }
 
 /** 候选 { exe, bridge }，按可信度排序；调用方取第一对两个文件都在的 */
@@ -82,7 +151,8 @@ function pairs() {
 const found = pairs().find(({ exe, bridge }) => isFile(exe) && isFile(bridge));
 if (!found) {
   process.stderr.write(
-    '没找到宝螺（Baoluo）—— 先装宝螺桌面版；装在非默认位置就设 BAOLUO_MCP_ELECTRON 指到 Baoluo.exe。\n',
+    '没找到宝螺（Baoluo）—— 先装宝螺桌面版；装在默认或自定义目录都会自动找到。\n' +
+      '只有免安装的绿色版才需要给这条连接器加环境变量 BAOLUO_MCP_ELECTRON，指到 Baoluo.exe。\n',
   );
   process.exit(1);
 }
