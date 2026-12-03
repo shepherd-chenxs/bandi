@@ -15,8 +15,41 @@
  *
  * 业务口径（查哪个仓库、怎么选安装包、SHA256、静默装、源码检出只下不装）**全在服务端
  * apps/server/src/update.mjs**，这里只做浏览器侧接线，一条判断都不重复实现。
+ *
+ * ── 2026-12-03 v1.8.9：在壳里改走应用内更新器 ─────────────────────
+ * 服务端那条"下载 → 写 bandi-upgrade.cmd → detached cmd 关应用 → 静默装 → 拉起来"
+ * 在桌面上会弹一个控制台黑框，还会把窗口赶进托盘（详见 update.mjs 服务端那份的注释）。
+ * 所以：**在桌面壳里**（有 Tauri IPC）改调壳自己的命令 update_check / update_install
+ * （tauri-plugin-updater，配置在 tauri.conf.json 的 plugins.updater，全程不碰 cmd）；
+ * 浏览器 / 手机没有 IPC，仍然走服务端接口 —— 那边现在只查不装。
+ *
+ * 两条路的**对外契约完全一致**：check() 回 { hasUpdate, current, latest }，
+ * startUpgrade() 按 downloading → installing 报状态。两个入口（标题栏 / 关于页）
+ * 不用改一行判断。
  */
 import { api, post } from './ui.mjs';
+
+/**
+ * 壳里的 IPC 调用器（浏览器里返回 null）。
+ *
+ * 页面是从 http://127.0.0.1:<port> 加载的"远程"来源，能力要过 ACL ——
+ * update_check / update_install 在 apps/desktop/permissions/update.toml 里显式开了。
+ */
+function tauriInvoke() {
+  const invoke = window.__TAURI_INTERNALS__?.invoke || window.__TAURI__?.core?.invoke;
+  return typeof invoke === 'function' ? invoke : null;
+}
+
+/** 订阅壳发来的下载进度（非壳 / 没有 event API 时返回一个空退订函数） */
+async function onShellProgress(fn) {
+  const listen = window.__TAURI__?.event?.listen;
+  if (typeof listen !== 'function') return () => {};
+  try {
+    return await listen('bandi-update-progress', (e) => fn(e?.payload ?? {}));
+  } catch {
+    return () => {};
+  }
+}
 
 /** 最近一次检查结果（null = 还没查过）。两个入口读同一份。 */
 let info = null;
@@ -72,6 +105,16 @@ export function busy() {
  * 说错会让人以为网络问题不存在（服务端 update.mjs 也钉着这条）。
  */
 export async function check({ force = false } = {}) {
+  /*
+   * 壳里：插件自己保证"真的去查"（没有服务端那层 10 分钟缓存），`force` 在这里
+   * 只是为了两个入口共用同一个签名。
+   */
+  const invoke = tauriInvoke();
+  if (invoke) {
+    const r = await invoke('update_check', {});
+    publish(r);
+    return r;
+  }
   const r = await api(`/api/update/check${force ? '?force=1' : ''}`);
   publish(r);
   return r;
@@ -115,8 +158,48 @@ const DONE = new Set(['installing', 'downloaded', 'error', 'idle']);
  *   · 安装器已经把服务关掉了 → fetch 失败 → 继续等一下，页面本身马上也会没；
  *   · 状态一直是 idle → 服务重启了（新旧版本交替的瞬间）→ 按终态收。
  */
+/**
+ * 壳里的升级：交给 tauri-plugin-updater 的 update_install。
+ *
+ * ⚠️ 这个 Promise 在 Windows 上**不会 resolve** —— 插件起完安装器就 `exit(0)`，
+ * 页面跟着窗口一起没了。所以这里不写"装完再提示一句"的收尾，也不设超时兜底：
+ * 用户看到的是窗口消失几秒、然后新版本自己回来。resolve 只可能出现在"根本没装成"
+ * （检不到更新 / 下载校验失败）这种情况，那条路走 catch。
+ */
+async function startShellUpgrade(invoke, onState) {
+  upgrading = true;
+  let un = () => {};
+  try {
+    un = await onShellProgress((p) => {
+      if (p.installing) {
+        onState({ state: 'installing', pct: 100 });
+        return;
+      }
+      onState({ state: 'downloading', pct: p.pct ?? null, got: p.got, total: p.total });
+    });
+    const r = await invoke('update_install', {});
+    const done = { state: 'installing', pct: 100, ...(r ?? {}) };
+    onState(done);
+    return done;
+  } catch (err) {
+    const failed = { state: 'error', error: err?.message ?? String(err) };
+    onState(failed);
+    return failed;
+  } finally {
+    upgrading = false;
+    try {
+      un();
+    } catch {
+      /* 进程都要没了，退订失败无所谓 */
+    }
+  }
+}
+
 export async function startUpgrade({ onState = () => {} } = {}) {
   if (upgrading) return null;
+  // 壳里：应用内更新器（不碰 cmd，不会有黑框）。浏览器/手机：服务端那条老路。
+  const invoke = tauriInvoke();
+  if (invoke) return startShellUpgrade(invoke, onState);
   upgrading = true;
   const started = Date.now();
   try {

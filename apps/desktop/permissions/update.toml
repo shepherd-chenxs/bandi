@@ -1,0 +1,18 @@
+# 自身更新命令的 ACL（v1.8.9）。
+#
+# 和 pick-dir.toml / pick-file.toml 同一条理由：页面是从 http://127.0.0.1:<port>
+# 加载的「远程」来源，自定义命令一律先过 ACL —— 少一条就是
+# `Command update_check not allowed by ACL`。
+#
+# 命令本体见 apps/desktop/src/lib.rs 的 update_check / update_install。
+# 两个都只允许在壳里调；浏览器里没有这两个命令（前端会退回服务端那条老路）。
+
+[[permission]]
+identifier = "allow-update-check"
+description = "允许页面查一次自身版本有没有更新（update_check）。走 tauri-plugin-updater，不经过 cmd —— 旧的自研脚本会弹控制台黑框，v1.8.9 换掉了。"
+commands.allow = ["update_check"]
+
+[[permission]]
+identifier = "allow-update-install"
+description = "允许页面下载并静默安装新版本（update_install）。装完由安装器把应用重新拉起来，本进程在安装前就退出（Windows）。"
+commands.allow = ["update_install"]
