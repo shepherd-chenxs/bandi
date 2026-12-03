@@ -25,6 +25,20 @@ function substitute(text) {
     .replace(/\$\{cwd\}/g, repoRoot);
 }
 
+/**
+ * 前置软件的下载指引（2026-12-03，可选）。
+ *
+ * 宝螺这类连接器背后是**独立安装的桌面软件**：账本里装了一条，不代表本机有它。
+ * 界面在「本机还没装」时把这条给用户看 —— 只给官方下载链接，不做安装按钮
+ * （这里是连接器，替另一款软件装东西会喧宾夺主）。没有合法链接就当没写。
+ */
+function normalizeDownload(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const url = String(raw.url ?? '').trim();
+  if (!/^https?:\/\//.test(url)) return null;
+  return { label: String(raw.label ?? '').trim(), url };
+}
+
 /** 上一次读清单失败的原因（读不到就说读不到，不让界面显示成"清单是空的"） */
 let readError = null;
 
@@ -70,6 +84,8 @@ export function listCatalog() {
           }
         : null,
       note: String(e.note ?? ''),
+      /* 前置软件的官方下载口（2026-12-03，可选）：界面只在"本机还没装"时用 */
+      download: normalizeDownload(e.download),
     }))
     .sort((a, b) => a.category.localeCompare(b.category) || a.label.localeCompare(b.label));
 }

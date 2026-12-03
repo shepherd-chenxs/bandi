@@ -1323,7 +1323,8 @@ FunctionEnd
 ; Uninstaller Pages
 ; 1. Confirm uninstall page
 ;
-; 「要不要连数据一起删」现在就是这一页底部的**一个勾选框 + 一行说明**（2026-11-29）。
+; 「要不要连数据一起删」现在就是这一页底部的**一个勾选框**（2026-11-29）；
+; 勾选框下面原有一行灰字说明（"数字员工、会话……"），2026-12-02 用户要求去掉。
 ; 上一版是 Section 开头的 MessageBox：点过「卸载」先挨一记系统弹窗，答完才看见进度页；
 ; 而且弹窗不属于页面，截图里看不出有这回事，也没法回头看上一页写了什么。
 ;   · 默认**不勾** —— 库、令牌、插件配置比程序文件贵，误删回不来；
@@ -1334,7 +1335,6 @@ FunctionEnd
 ; 只往 MUI 现成的确认页上挂控件、不自己 PageEx：页眉标题、说明文字、底部品牌条
 ; 都是 MUI 给的，重建一遍既容易和安装器那套自绘打架，也白丢本地化。
 Var UnCleanChk
-Var UnCleanDesc
 Var UnCleanDataState
 
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ConfirmShow
@@ -1342,12 +1342,15 @@ Var UnCleanDataState
 !define MUI_PAGE_CUSTOMFUNCTION_PRE un.SkipIfPassive
 !insertmacro MUI_UNPAGE_CONFIRM
 
-; 勾选框和说明行挂在确认页的**内层对话框**（#32770）上 —— 直接挂 $HWNDPARENT
+; 勾选框挂在确认页的**内层对话框**（#32770）上 —— 直接挂 $HWNDPARENT
 ; 会被页面盖住（官方模板也是 FindWindow 取内层）。
-; 纵向不写死 y：以页面自带「卸载目录」输入框（控件 1000）的底边为基准往下排 ——
-; 说明文字（1006）下面还有这一行，锚到说明文字会正好压在路径上（2026-12-02 修）。
-; 字体大小、DPI、多语言换行都能自适应；横向铺满客户区，长文案不被右边界裁掉。
-; 说明行是 STATIC（不参与 Tab），灰字压在白底上，读起来像注解而不是第二句问话。
+; 「卸载目录」那一行原本是标准页面里的编辑框（控件 1000）—— 带着输入框的边框，
+; 用户还点得进去。2026-12-02 用户要求"不要输入框、也不要编辑"：量完它的位置和
+; 高度后把编辑框藏掉，原地放一个 STATIC 显示 $INSTDIR，看起来就是一行普通文字。
+; 勾选框仍以这个编辑框的底边为基准往下排；行高也取它的高度 —— 对话框是按当前
+; DPI 与字体排的版，写死 20 在 200% 缩放下只有实际字高的一半（2026-12-02 截图）。
+; 拿不到编辑框时退回说明文字（1006）/96 DPI 的老值（正常页面不会走到）。
+; 横向铺满客户区，勾选框的长文案不被右边界裁掉。
 Function un.ConfirmShow
   Push $0
   Push $1
@@ -1357,16 +1360,30 @@ Function un.ConfirmShow
   Push $5
   Push $6
   Push $7
+  Push $8
+  Push $9
   Push $R0
+  Push $R1
+  Push $R2
+  Push $R3
+  Push $R4
+  Push $R5
+  Push $R6
+  Push $R7
+  Push $R8
+  Push $R9
   FindWindow $1 "#32770" "" $HWNDPARENT
   System::Alloc 16
   Pop $0
-  ; 客户区：$6 = 宽（两个控件都按整行宽建，文案再长也只是自己换行），$R0 = 高（兜底用）
+  ; 客户区：$6 = 宽（勾选框按整行宽建，文案再长也只是自己换行），$R0 = 高（兜底用）
   System::Call 'user32::GetClientRect(p r1, p r0)'
   System::Call '*$0(i .r2, i .r3, i .r4, i .r5)'
   IntOp $6 $4 - $2
   IntOp $R0 $5 - $3
-  ; 页面自带「卸载目录」输入框（控件 1000）的底边，换算成内层对话框的客户坐标。
+  ; 行高与间距的兜底：96 DPI 下的老值
+  StrCpy $R1 20
+  StrCpy $R2 12
+  ; 页面自带「卸载目录」编辑框（控件 1000）的位置，换算成内层对话框的客户坐标。
   ; 拿不到这个控件时退回说明文字（1006），不至于整页没锚点。
   System::Call 'user32::GetDlgItem(p r1, i 1000) i .r7'
   ${If} $7 == 0
@@ -1377,26 +1394,77 @@ Function un.ConfirmShow
   System::Call 'user32::MapWindowPoints(p 0, p r1, p r0, i 2)'
   System::Call '*$0(i .r2, i .r3, i .r4, i .r5)'
   System::Free $0
-  IntOp $3 $5 + 12        ; 勾选框 y：路径行下面留一点间距，避免两行字贴在一起
-  ; 兜底：确认页比预期矮时（路径行已经贴着底边）把两行顶上来，
-  ; 宁可少一点留白，也不能让勾选框掉出客户区 —— 那是唯一能表达"要删数据"的地方。
-  IntOp $4 $R0 - 48
+  ; 字体跟页面一致，不另造字号 —— 这些控件是页面的一部分，不是嵌进去的另一个界面
+  SendMessage $HWNDPARENT ${WM_GETFONT} 0 0 $0
+  ${If} $7 != 0
+    ; 行高与间距跟编辑框的版走 —— 随 DPI/字体一起变
+    IntOp $R1 $5 - $3
+    IntOp $R2 $R1 / 2
+    ; 藏掉编辑框，原地放一行不可编辑的普通文字
+    System::Call 'user32::ShowWindow(p r7, i 0)'
+    ; 量一下「卸载目录:」这五个字有多宽：路径紧挨着它放，
+    ; 不再保留编辑框左边那一大截空白（2026-12-02 用户要求收小间隙）
+    System::Call 'gdi32::CreateCompatibleDC(p 0) p .r8'
+    System::Call 'gdi32::SelectObject(p r8, p r0) p .r9'
+    System::Alloc 8
+    Pop $R5
+    System::Call 'gdi32::GetTextExtentPoint32W(p r8, w "卸载目录:", i 5, p r15)'
+    System::Call '*$R5(i .r16)'
+    System::Call 'gdi32::SelectObject(p r8, p r9)'
+    System::Call 'gdi32::DeleteDC(p r8)'
+    System::Free $R5
+    IntOp $R3 $R1 / 4        ; 标签与路径之间的间隙
+    IntOp $R3 $R6 + $R3      ; 路径 x = 标签文字宽 + 间隙
+    ${If} $R6 == 0           ; 量不到就退回编辑框左边（正常页面量得到）
+      IntOp $R4 $R1 / 8
+      IntOp $R3 $2 + $R4
+    ${EndIf}
+    IntOp $R4 $4 - $R3       ; 可用宽度一直铺到编辑框原来的右边界
+    StrCpy $R8 $R3           ; 记一下路径起点，后面要拿它裁标签底板
+    System::Call 'user32::CreateWindowEx(i 0, w "${__NSD_Label_CLASS}", w "$INSTDIR", i ${__NSD_Label_STYLE}|${SS_CENTERIMAGE}|${SS_PATHELLIPSIS}, i r13, i r3, i r14, i r11, p r1, i 0, i 0, i 0) i .s'
+    Pop $R3
+    ; 「卸载目录:」标签的底板原来一直铺到编辑框左边，会把路径开头一截盖住
+    ; （创建顺序靠后不代表 z 序在上面）。把它的宽度裁到路径起点为止（2026-12-02）
+    System::Call 'user32::GetDlgItem(p r1, i 1029) p .r17'
+    ${If} $R7 != 0
+      System::Alloc 16
+      Pop $R9
+      System::Call 'user32::GetWindowRect(p r17, p r19)'
+      System::Call 'user32::MapWindowPoints(p 0, p r1, p r19, i 2)'
+      System::Call '*$R9(i .r2, i .r3, i .r4, i .r15)'
+      System::Free $R9
+      IntOp $R9 $R8 - $2       ; 新宽度 = 路径起点 - 标签左边
+      IntOp $R5 $R5 - $3       ; 高度不变
+      System::Call 'user32::SetWindowPos(p r17, p 0, i r2, i r3, i r19, i r15, i 0x14)'
+    ${EndIf}
+    SendMessage $R3 ${WM_SETFONT} $0 1
+    SetCtlColors $R3 "0x000000" ""
+  ${EndIf}
+  IntOp $3 $5 + $R2        ; 勾选框 y：路径行下面留一点间距
+  ; 兜底：确认页比预期矮时把勾选框顶上来，
+  ; 宁可少一点留白，也不能让它掉出客户区 —— 那是唯一能表达"要删数据"的地方。
+  IntOp $4 $R0 - $R1
+  IntOp $4 $4 - 4
   ${If} $3 > $4
     StrCpy $3 $4
   ${EndIf}
-  IntOp $4 $3 + 28        ; 说明行 y
-  System::Call 'user32::CreateWindowEx(i 0, w "${__NSD_CheckBox_CLASS}", w "同时清理全部用户数据（完全卸载）", i ${__NSD_CheckBox_STYLE}, i 0, i r3, i r6, i 20, p r1, i 0, i 0, i 0) i .s'
+  System::Call 'user32::CreateWindowEx(i 0, w "${__NSD_CheckBox_CLASS}", w "同时清理全部用户数据（完全卸载）", i ${__NSD_CheckBox_STYLE}, i 0, i r3, i r6, i r11, p r1, i 0, i 0, i 0) i .s'
   Pop $UnCleanChk
-  System::Call 'user32::CreateWindowEx(i 0, w "${__NSD_Label_CLASS}", w "数字员工、会话、访问令牌与插件配置会被一并删除，不可恢复。", i ${__NSD_Label_STYLE}, i 0, i r4, i r6, i 16, p r1, i 0, i 0, i 0) i .s'
-  Pop $UnCleanDesc
-  ; 字体跟页面一致，不另造字号 —— 这两行是页面的一部分，不是嵌进去的另一个界面
-  SendMessage $HWNDPARENT ${WM_GETFONT} 0 0 $0
   SendMessage $UnCleanChk ${WM_SETFONT} $0 1
-  SendMessage $UnCleanDesc ${WM_SETFONT} $0 1
-  SetCtlColors $UnCleanDesc "0x8A9099" ""
   ; 每次进页都回到"不勾"，避免上一次的勾选状态跟着重进页面
   StrCpy $UnCleanDataState 0
+  Pop $R9
+  Pop $R8
+  Pop $R7
+  Pop $R6
+  Pop $R5
+  Pop $R4
+  Pop $R3
+  Pop $R2
+  Pop $R1
   Pop $R0
+  Pop $9
+  Pop $8
   Pop $7
   Pop $6
   Pop $5

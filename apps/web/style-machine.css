@@ -284,6 +284,15 @@ button.expert-fire:hover { color: var(--bad); border-color: var(--bad);
 #plgDlg .plg-desc { margin-top: 10px; }
 #plgDlg .plg-meta { margin-top: 5px; }
 #plgDlg .plg-req { margin-top: 8px; }
+/* 前置软件下载指引（2026-12-03）：宝螺这类连接器背后是独立安装的桌面端，账本开着
+   不代表本机有它。只在"本机还没装"时出现 —— 一条官方链接，不做安装按钮（这里是
+   连接器，替别的软件装东西会喧宾夺主）。信息块沿用本文件 2026-12-01 的口径：
+   底色分层、不描边，整块只留链接这一处品牌色。 */
+#plgDlg .plg-dl { margin-top: 12px; padding: 10px 12px; border-radius: 10px;
+  background: var(--chip); display: flex; align-items: center; gap: 12px; }
+#plgDlg .plg-dl-txt { flex: 1 1 auto; min-width: 0; font-size: 12.5px; line-height: 1.6; color: var(--label); }
+#plgDlg .plg-dl a { flex: none; font-size: 12.5px; color: var(--accent); text-decoration: none; white-space: nowrap; }
+#plgDlg .plg-dl a:hover { text-decoration: underline; }
 /* 动作条吸底（margin-top:auto）：内容短的也不悬在半空，长的被正文滚动区顶住不越界 */
 #plgDlg .dlg-actions { margin: 12px -20px -20px; margin-top: auto; padding: 13px 20px;
   background: var(--panel); border-top: 1px solid var(--line); justify-content: flex-end; }

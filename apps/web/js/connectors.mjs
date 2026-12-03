@@ -1183,7 +1183,24 @@ export function openPlgDetail(kind, id) {
         .map((r) => `${esc(r.key)}${r.present ? '' : '（当前环境里没有）'}`)
         .join('、')}</div>`
     : '';
-  const desc = (led ? publicCatalog().find((x) => x.id === c.id)?.description : c.description) ?? '';
+  /* 清单里的同一条：描述、说明、下载口都只写在清单里，账本 normalize 不落这些字段。
+     装了的那条也要回清单取 —— 只读 led 会拿到安装当时的旧文案（2026-12-03 改书面语后，
+     老用户看到的就是上一版）。 */
+  const cat = publicCatalog().find((x) => x.id === c.id) ?? null;
+  const desc = (led ? cat?.description : c.description) ?? '';
+  const note = (led ? cat?.note : c.note) ?? c.note ?? '';
+  /* 前置软件的下载指引（2026-12-03 用户："宝螺要专门去下载，连接器里应该给出下载指引"）。
+     只在**本机还没装**时出现：已装的（led 且 available）不再劝人下载。
+     只给一条链接、不做安装按钮 —— 这里是连接器，替另一款软件装东西会喧宾夺主。
+     本机缺软件时不再另贴启动器吐的原始报错：那句里全是路径和环境变量，对普通用户没意义。 */
+  const dl = cat?.download ?? c.download ?? null;
+  const needDl = !!dl && (led ? led.available === false : true);
+  const dlHtml = needDl
+    ? `<div class="plg-dl">
+        <div class="plg-dl-txt">本连接器需配合${esc(dl.label || '配套软件')}使用，请先在本机完成安装。</div>
+        <a href="${esc(dl.url)}" target="_blank" rel="noopener">下载${esc(dl.label || '')}</a>
+      </div>`
+    : '';
   let acts = '';
   let ledgerBits = '';
   if (led) {
@@ -1213,7 +1230,7 @@ export function openPlgDetail(kind, id) {
             ? `<div class="plg-warn">连不上：${esc(probe.error ?? '原因不明')}</div>`
             : '';
     ledgerBits = `
-      ${led.available === false ? `<div class="plg-warn">${esc(led.checkError || '本机没找到它 —— 先装好再打开开关。')}</div>` : ''}
+      ${led.available === false && !needDl ? `<div class="plg-warn">${esc(led.checkError || '本机没找到它 —— 先装好再打开开关。')}</div>` : ''}
       ${connStatus}
       ${nTools ? `<div class="plg-meta">${esc(toolsBrief(led.tools))}</div>` : ''}
       ${(led.warnings ?? []).map((w) => `<div class="plg-warn">${esc(w)}</div>`).join('')}
@@ -1231,7 +1248,8 @@ export function openPlgDetail(kind, id) {
     </div>
     ${desc ? `<div class="plg-desc">${esc(desc)}</div>` : ''}
     ${req}
-    ${c.note ? `<div class="plg-meta">${esc(c.note)}</div>` : ''}
+    ${dlHtml}
+    ${note ? `<div class="plg-meta">${esc(note)}</div>` : ''}
     ${ledgerBits}
     ${led ? '' : (c.warnings ?? []).map((w) => `<div class="plg-warn">${esc(w)}</div>`).join('')}
     <div class="dlg-actions">${acts}</div>

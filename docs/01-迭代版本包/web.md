@@ -3249,3 +3249,26 @@ auto，而是让描述框吃满 560px 里的剩余空间：`flex:1 1 auto; min-h
   仍只在桌面画，手机不补第二份。
 
 `js/connectors.mjs`、`js/machine.mjs`、`style-machine.css` 动了，`sw.js` → v388。
+
+## v389（2026-12-03）宝螺连接器：详情卡给下载指引，文案改书面语
+
+用户：「班底连接宝螺，要专门去下载宝螺才可以」—— 连接器账本里开着，不等于本机装了
+桌面端。此前详情卡在本机缺软件时只把启动器吐的原始报错贴出来（一句路径 + 环境变量），
+普通人看完仍不知道该去哪儿装。同时定下**不做安装按钮**：
+
+> 结论是不应当。因为这里是连接器，做宝螺的安装按钮会喧宾夺主，所以只要给出一个链接就好。
+
+- 清单（`catalog/connectors.json`）给宝螺补 `download` 字段（label + 官方
+  releases/latest 地址）；`catalog.mjs` 的 `normalizeDownload` 只放行 http(s) 链接，
+  没写或写坏就当没有 —— 界面不靠 `id === 'baoluo'` 认人，以后别的连接器也能用。
+- 连接器详情（`connectors.mjs`）：**本机还没装**时（清单里没装，或账本有但
+  `available:false`），描述下面出现一块浅底下载指引 + 「下载宝螺桌面版」链接；
+  装好之后自动消失。有指引时不再另贴启动器 stderr —— 那句对用户没意义。
+- 装了的那条也回清单取 `description` / `note` / `download`（账本 normalize 不落这些
+  字段），老账本因此能直接看到改后的文案，不用重装。
+- 宝螺条目的描述与说明改**书面语**（原句「做短视频的全链路：抓素材…要先装宝螺桌面版」）。
+- `smoke-connectors` 加一条：清单里宝螺必须带 https 的 `download` —— 守住 normalizeDownload
+  的字段不静默丢。
+
+`js/connectors.mjs`、`style-machine.css`、`catalog.mjs`、`catalog/connectors.json`、
+`apps/server/src/smoke-connectors.mjs` 动了，`sw.js` → v389。

@@ -79,6 +79,10 @@ try {
   check('清单里至少 5 条', (cat.body?.catalog ?? []).length >= 5, String((cat.body?.catalog ?? []).length));
   check('清单条目带 installed 标志', cat.body?.catalog?.every((c) => 'installed' in c));
   check('清单条目都写清了来源', cat.body?.catalog?.every((c) => c.source?.ref));
+  /* 2026-12-03：宝螺背后是独立安装的桌面端，清单要带一条官方下载指引，详情卡才有东西可给。
+     这条守着 catalog.mjs 的 normalizeDownload —— 字段名写错/被过滤掉时这里先红。 */
+  const bdl = cat.body?.catalog?.find((c) => c.id === 'baoluo')?.download;
+  check('宝螺清单带官方下载指引', /^https:\/\//.test(bdl?.url ?? '') && !!bdl?.label, JSON.stringify(bdl ?? null));
 
   console.log('\n② 从清单装一条（本机回声）');
   const inst = await post('/api/connectors', { from: 'echo-local' });
