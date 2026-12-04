@@ -72,17 +72,28 @@
 .seg button:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px; }
 
-/* 等宽小字的"地址类"值（本机信息卡 实例标识 / 服务地址）：淡色，窄屏时任意断行不截断 */
-.machine-addr { font-family: ui-monospace, monospace;
-  font-size: 12px; color: var(--dim);
-  overflow-wrap: anywhere; }
-/* 本机信息卡值列字号（2026-10-23 两轮）：原先 .machine-data 吃 body 的 14px、.machine-addr 是 12px mono 灰，
-   同一列 14/12 还一深一浅。第一轮统一成 13px（跟 .set-label 同档）后用户第二次拍板：
+/* 本机信息卡值列字号（2026-10-23 两轮）：原先 .machine-data 吃 body 的 14px，同列深浅不一。
+   第一轮统一成 13px（跟 .set-label 同档）后用户第二次拍板：
    **值要比标签小一档**才好看 —— 标签 13px 是"这一行是什么"，值 12px 是内容本身，小一号主次才分明。
-   等宽字只留给「实例标识 / 服务地址」这类要成串复制的值，颜色仍回正文。 */
+   2026-12-04：实例标识 / 服务地址两行撤掉，等宽 .machine-addr 规则随之删除。 */
 .set-row .machine-data { font-size: 12px; }
 .set-row .machine-data .sub { font-size: 12px; color: var(--dim); }
-.set-row .machine-addr { font-size: 12px; color: var(--text); }
+
+/* 本机信息卡 · 宝螺「关于」页式排版（2026-12-04 用户拍板）。
+   宝螺那张卡：标签左列固定宽、值紧跟其右、行间不画线 —— 跟全站 .set-box 的
+   「标签左 / 值顶右 / 每行一条分隔线」是两套语言。只挂在本机信息这一张卡
+   （.info-card），不动全站 .set-row。
+   只改卡内排版：卡外「本机信息 | 只读」标题按用户选择保留。 */
+.info-card { padding: 4px 16px; }
+.info-card .set-row {
+  display: flex; align-items: baseline; justify-content: flex-start;
+  gap: 14px; padding: 9px 0;
+}
+.info-card .set-row + .set-row { border-top: 0; }
+.info-card .set-label { flex: none; width: 68px; color: var(--dim); }
+.info-card .set-row .machine-data { flex: 1; min-width: 0; }
+/* 版本行的「检查更新」跟版本号贴在一起，不再顶到卡片右缘；结果那句话仍在下面一行 */
+.info-card .about-ver { align-items: flex-start; }
 
 /* 「本机信息 › 版本」行右侧的「检查更新」（2026-12-02 v1.8.4）：
    版本号与按钮并排，结果那句话掉在下面一行 —— 独立成 .set-row 会多画一条分隔线，

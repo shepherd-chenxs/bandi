@@ -1,7 +1,7 @@
 /* skills.mjs —— 技能、从 GitHub 挑仓库（放进弹窗里）、定时任务、从本地导入、技能 → 发给数字员工（反方向挂载）。
  * 2026-10-22 由 app.js（15537 行单文件）拆出，原生 ESM、无打包器；逻辑逐字搬运。 */
 import { esc, mdRender, personaCan, roleNameOf, savePlace, setRoute, toast } from './shell.mjs';
-import { ICON_BRANCH, ICON_CLOUD, ICON_EDIT, ICON_FOLDER, ICON_PLAY, ICON_SYNC, ICON_TAG, ICON_TRASH, api, createCombo, createDateTimePick, cut, failHtml, initial, openCtxMenu, post, wireDialogHead } from './ui.mjs';
+import { ICON_BRANCH, ICON_CLOUD, ICON_EDIT, ICON_FOLDER, ICON_PLAY, ICON_SYNC, ICON_TAG, ICON_TRASH, api, createCombo, createDateTimePick, cut, dtMin, failHtml, initial, openCtxMenu, post, wireDialogHead } from './ui.mjs';
 import { load, setNav } from './state.mjs';
 import { openSettings } from './settings.mjs';
 import { setListTitle } from './flowpages.mjs';
@@ -1171,8 +1171,9 @@ export async function renderGitRepos(root = $('pluginView')) {
   };
   const patrolPresets = () => (st.patrolPresets?.length ? st.patrolPresets : [{ id: 'off', label: '关闭' }]);
   /* 「上次巡检」只显示时间（2026-11-20 用户："这个文案去掉，这个属性只要显示时间就行了"）：
-     没跑过就空着，不再写「还没配节拍」「还没跑过」这类引导话术。 */
-  const patrolLastText = (p) => (p?.lastRunAt ? String(p.lastRunAt).replace('T', ' ').slice(0, 16) : '');
+     没跑过就空着，不再写「还没配节拍」「还没跑过」这类引导话术。
+     时间同样走 `dtMin`（2026-12-04：这儿的 lastRunAt 也是 UTC，切字符串会慢 8 小时）。 */
+  const patrolLastText = (p) => (p?.lastRunAt ? dtMin(p.lastRunAt) : '');
   const paintPatrolLast = (repo) => {
     const el = $('grPatrolLast');
     if (!el) return;
@@ -3070,7 +3071,9 @@ export async function renderSchedules() {
   // 列表里要写清"它到底要干什么、在哪个项目里干" —— 那句话由**动作自己**拼好下发（`lead`），
   // 卡片不再按字段名猜（加第二个通用动作时那段 if 就得重写）。
   const actionOf = (id) => (data.actions ?? []).find((a) => a.id === id);
-  const when = (iso) => (iso ? String(iso).replace('T', ' ').slice(0, 16) : '还没跑过');
+  /* 上次执行时间是 UTC 存的（`nowIso()`），必须过 `dtMin` 换成本机时区 ——
+     2026-12-04 用户实报「慢了 8 小时」，就是这里原来直接切字符串切出了 UTC 钟点。 */
+  const when = (iso) => dtMin(iso) || '还没跑过';
 
   const resultOf = (j) => {
     if (!j.lastStatus) return '<span class="dim">还没跑过</span>';
@@ -4218,7 +4221,8 @@ document.addEventListener('keydown', (e) => {
  */
 export function schOpenJobDetail(job, meta = {}) {
   const actions = meta.actions ?? [];
-  const whenStr = (iso) => String(iso).replace('T', ' ').slice(0, 16);
+  // 同上（列表卡那处）：UTC 存的时间要换本机时区再显示，别切字符串
+  const whenStr = (iso) => dtMin(iso) || '—';
 
   const bodyOf = (j, running = false) => {
     const lead = String(j.lead ?? '').trim();

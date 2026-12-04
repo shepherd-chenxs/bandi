@@ -28,6 +28,8 @@ export function createProjectTask({
   assigneeGroupId = null,
   // 协作子卡：挂在哪个主卡下（只允许一层）
   parentTaskId = null,
+  // 这张卡是哪条定时任务到点建的（2026-12-04）：只做来源显示，见 store/projects.mjs 的注释
+  scheduleId = null,
 }) {
   const ts = nowIso();
   const row = {
@@ -56,13 +58,14 @@ export function createProjectTask({
     // 团队协作 / 协作子卡（2026-11-09，见 store/projects.mjs 的 ensureColumn 注释）
     assigneeGroupId,
     parentTaskId,
+    scheduleId,
     createdAt: ts,
     updatedAt: ts,
   };
   db.prepare(
     `INSERT INTO project_tasks
-       (id, projectId, title, description, status, assigneePersonaId, assigneeUserId, conversationId, runId, source, externalKey, sourceKey, sourceRunId, flowTemplateId, flowRunId, createdBy, createdByUserId, creatorConvId, assigneeGroupId, parentTaskId, createdAt, updatedAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, projectId, title, description, status, assigneePersonaId, assigneeUserId, conversationId, runId, source, externalKey, sourceKey, sourceRunId, flowTemplateId, flowRunId, createdBy, createdByUserId, creatorConvId, assigneeGroupId, parentTaskId, scheduleId, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     row.id,
     row.projectId,
@@ -84,6 +87,7 @@ export function createProjectTask({
     row.creatorConvId,
     row.assigneeGroupId,
     row.parentTaskId,
+    row.scheduleId,
     row.createdAt,
     row.updatedAt,
   );

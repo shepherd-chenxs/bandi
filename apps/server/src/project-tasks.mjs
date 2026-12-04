@@ -314,6 +314,14 @@ function manualRows(t) {
   const assistant = group?.assistantPersonaId ? store.getPersona(group.assistantPersonaId) : null;
   // 协作子卡：挂在哪张主卡下（只一层；子卡不会再拆）
   const parent = t.parentTaskId ? store.getProjectTask(t.parentTaskId) : null;
+  /*
+   * 创建人（2026-12-04 用户："在创建时间前面加一列创建人"）：卡上只存 id ——
+   * 人在看板/评论区建卡记 `createdByUserId`，员工（PM 拆子卡、群助手）自建记 `createdBy`（persona）。
+   * 两者同时有（员工会话里由真人点的那一下）按**人优先**：把人点到的那一下算作者，
+   * 员工只是代写。名字现读，删号后回落 null（前端写 —），不追改历史卡 —— 跟执行人同一口径。
+   */
+  const creatorUser = t.createdByUserId ? store.getUser(t.createdByUserId) : null;
+  const creatorPersona = t.createdBy ? store.getPersona(t.createdBy) : null;
   const source = t.source ?? 'manual';
   /*
    * 「选了流程、还没发起」的卡（「想法」列建的那种）与"实例已经不在了"的孤儿卡，
@@ -349,6 +357,10 @@ function manualRows(t) {
      */
     created_by: t.createdBy ?? null,
     created_by_user_id: t.createdByUserId ?? null,
+    // 「创建人」列要显示的名字（人优先，见上面 creatorUser/creatorPersona 的注释）；
+    // creator_id 留给以后按创建人筛，口径跟 assignee_id 一致（真人带 `u:` 前缀）
+    creator: store.displayNameOf(creatorUser) || creatorPersona?.name || null,
+    creator_id: t.createdByUserId ? `u:${t.createdByUserId}` : (t.createdBy ?? null),
     at: stamp(t.updatedAt),
     created: stamp(t.createdAt),
     note: clip(
@@ -372,6 +384,11 @@ function manualRows(t) {
     pr: t.prRepo && t.prNumber ? { repo: t.prRepo, number: t.prNumber, state: t.prState ?? null, title: t.prTitle ?? null } : null,
     conversation_id: t.conversationId,
     run_id: t.runId,
+    // 定时来源（2026-12-04）：目前只有「团队协作」那种定时任务会建卡（每次触发一张）。
+    // 名字**现读**，任务被删了就回落 null —— 列表上那枚「定时」标仍留着（`schedule_id` 在），
+    // 只把悬停里的名字说成"定时任务已删"，不假装它还在。
+    schedule_id: t.scheduleId ?? null,
+    schedule_name: t.scheduleId ? (store.getSchedule(t.scheduleId)?.name ?? null) : null,
   };
 }
 

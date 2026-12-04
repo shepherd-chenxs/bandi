@@ -269,7 +269,7 @@ pub fn run() {
             //
             // 安装包里那份 Node 从**资源目录**拿：`bundle.resources` 把 `binaries/node.exe`
             // 放成了资源，Windows 上它就在 exe 旁边。拿不到也不致命 —— shell::find_node
-            // 还有便携布局与 PATH 两条退路（开发机上就是走那两条）。
+            // 还会找便携/开发布局的随包 Node；找不到就明确报错，绝不用 PATH 上的 node。
             let packaged = app
                 .path()
                 .resolve("node.exe", tauri::path::BaseDirectory::Resource)
@@ -399,7 +399,7 @@ pub fn run() {
                  */
                 .initialization_script(LOGIN_WINDOW_CHROME)
                 /*
-                 * **先藏起来，等页面画完再露脸。**
+                 * **release 先藏起来，等页面画完再露脸；debug 建窗即显示。**
                  *
                  * 窗口一创建就可见的话，从创建到 WebView 画出第一帧之间的那一小段，
                  * 露出来的是**窗口/WebView 自己的底色**，浅色主题下就是一道黑边（用户实报）。
@@ -407,7 +407,9 @@ pub fn run() {
                  * 藏起来的代价是"启动时多等一瞬才出窗"，但这段时间窗口根本不存在，
                  * 用户看到的是双击后正常的那点延迟，不会有任何闪烁。
                  */
-                .visible(false)
+                /* debug 构建直接显示：调试壳要保证双击必定出窗，不能把可见性押在
+                   WebView2 的导航/首帧事件上；release 仍走「藏到首帧再露脸」防闪。 */
+                .visible(cfg!(debug_assertions))
                 /*
                  * 页面种类 = 文档标题（登录页和面板的 URL 都是 `/`，见 LOGIN_DOC_TITLE 的注释）。
                  * 这里只记 PAGE_MODE，**不动窗口** —— 导航还在进行时切形态会把上一个页面

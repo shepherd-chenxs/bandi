@@ -150,6 +150,19 @@
     </svg>
     <span>消息</span>
   </button>
+  <!-- 任务（2026-12-04 用户："把任务做到侧边栏。因为这个功能高频使用"）：
+       它原来是工作台里的一块磁贴，每次都要先进工作台再点一下 —— 高频页面不该有这一跳。
+       升成**一级栏**（nav = 'tasks'，整页看板，左栏由 body.no-list 收起），紧跟消息。
+       工作台里那块磁贴**保留**：手机上 rail 是隐藏的，宫格是唯一入口（见 projects.mjs 的说明）。 -->
+  <button class="nav-btn" data-nav="tasks">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="4" y="4.4" width="16" height="15.6" rx="2.4" />
+      <path d="M8.2 9.6l1.5 1.5 2.8-2.8" />
+      <path d="M8.2 15.4l1.5 1.5 2.8-2.8" />
+      <path d="M15 10.4h2.2M15 16.2h2.2" />
+    </svg>
+    <span>任务</span>
+  </button>
   <button class="nav-btn" data-nav="contacts">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
       <circle cx="9" cy="8.2" r="3.3" />

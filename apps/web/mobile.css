@@ -1218,6 +1218,10 @@
      孤零零一颗圆环挂在输入框左下角。 */
   #dPermMount,
   #dModelMount,
+  /* 任务卡讨论抽屉里那两颗（权限 2026-12-04 / 模型）：跟对话页同一把手尺子 —— 窄屏收起，
+     抽屉的输入卡本来就只放得下 ＋ / 档位 / 发送 */
+  #tcPermMount,
+  #tcModelMount,
   .cring { display: none; }
 
   /* 桌面 .att-wrap 是 relative（当 popover 的定位基准）。手机档必须撤掉 ——
@@ -4962,8 +4966,11 @@ body.kb-new-open .mb-tabbar { display: none; }   /* 进创建页隐底部 tab，
    顶上那条 hairline 分隔线一并收掉：圆角上拉通条直线会戳出角去。 */
 .tc-page.tc-m .tc-sheet.expanded .tc-composer {
   border-radius: 16px 16px 0 0;
-  /* 按钮区加高（2026-11-06 用户）：卡外那行 36px 的 ＋/三颗/发送，底部再留 10 */
-  padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  /* 按钮区加高（2026-11-06 用户）：卡外那行 36px 的 ＋/发送，底部再留 10。
+     2026-12-04 档位三颗去掉后，这行的高度得由 padding 自己撑起来 ——
+     原来那 36px 是三颗的 margin-top:8 + height:36 顶出来的，chip 一没，
+     绝对定位的 ＋/发送就会压在卡片底边上 */
+  padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
   /* 键盘同色（2026-11-06 用户「输入卡要和键盘一个颜色」）：整个输入区（卡 + 卡外
      那块摆三颗/发送的区域）都染成 --mb-kb，跟系统键盘面板接缝处不分你我 ——
      原来卡是 --mb-fill 浅灰、脚下 composer 是半透明玻璃，压在白键盘上就是三截色。 */
@@ -4990,12 +4997,10 @@ body.kb-new-open .mb-tabbar { display: none; }   /* 进创建页隐底部 tab，
 }
 .tc-page.tc-m .tc-sheet.expanded .tc-composer::before { display: none; }
 
-/* ── 档位三颗（2026-11-06 用户口径：键盘唤起后，便签/讨论/执行摊平，摆在**输入卡外面**
-      —— 卡片底边与键盘之间那条区域，见 composerBlock 的结构）──
- * 桌面和手机单行态都还是「讨论 ▾」那套下拉（一颗 chip 带 ▾、点开三行说明）；
- * 只有抽屉**展开态**（键盘起来、屏幕本来就挤）才摊平成一行三颗：一眼看见、
- * 一点就切，不用在键盘上方再弹一层菜单。 */
-.tc-mode-chips { display: none; }                    /* 默认不上场（桌面也在这一档） */
+/* ── 卡外按钮行（2026-11-06 用户口径：键盘唤起后 ＋ 与发送搬到**输入卡外面**，
+      摆在卡片底边与键盘之间那条区域）──
+ * 2026-12-04：原来这一行还摆着「便签/讨论/执行」三颗，按用户要求整体去掉；
+ * 现在只剩左端 ＋、右端发送，中间留空。 */
 /* 卡内那条 sendbar 在展开态不再占位（2026-11-06 用户：＋ 也拿出去）：
    ＋ 和发送都绝对定位到卡外那行，下拉已藏 —— 里面什么都不剩，高度归零，
    免得卡底多出一截空条（绝对定位子元素不受父级高度影响，overflow 保持 visible）。 */
@@ -5018,61 +5023,29 @@ body.kb-new-open .mb-tabbar { display: none; }   /* 进创建页隐底部 tab，
   line-height: 1;
 }
 .tc-sheet.expanded button.att-add:active { background: var(--mb-press, var(--active)); }
-.tc-sheet.expanded .tc-mode-chips {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 8px;                                   /* 与卡片底边留一口气，别贴着 */
-  padding-left: 54px;                                /* 让开左边的 ＋（10 + 36 + 8） */
-  padding-right: 100px;                              /* 让开右边的发送键 */
-}
-/* 键盘态里有三颗了，卡内那颗「讨论 ▾」收起来，免得同一个设置两个入口 */
-.tc-sheet.expanded .tc-mode-wrap { display: none; }
-/* 发送键也搬到卡外：同一行的右端（2026-11-06 用户：发送也拿出来，输入框下面靠右）。
-   用绝对定位而不是改 DOM —— 桌面/单行态还得吃卡内那颗，同一个节点两套位置最省事。
+/* 卡外这行现在只剩 ＋ 与发送（档位三颗已去掉），中间空出来；权限/模型两颗留在卡内工具栏，
+   展开态工具栏高度归零，所以在这里收掉，免得压到按钮行上 */
+.tc-sheet.expanded #tcPermMount,
+.tc-sheet.expanded #tcModelMount { display: none; }
+/* 两颗动作键（沟通 / 执行）也搬到卡外：同一行的右端（2026-11-06 用户：发送也拿出来，输入框下面靠右）。
+   用绝对定位而不是改 DOM —— 桌面/单行态还得吃卡内那两颗，同一组节点两套位置最省事。
    参照物是 .tc-composer（§7 里它本来就是 position:relative）；
-   bottom 与 composer 的底部 padding 同档，height 与三颗齐平，看起来就是一行。 */
-.tc-sheet.expanded .tc-send {
+   bottom 与 composer 的底部 padding 同档，height 与 ＋ 齐平，看起来就是一行。 */
+.tc-sheet.expanded .tc-mode-btns {
   position: absolute;
   right: 10px;                                       /* 与 composer 左右 padding 对齐 */
   bottom: calc(10px + env(safe-area-inset-bottom, 0px));
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 36px;                                      /* 与 ＋、三颗同高（2026-11-06 按钮区加高） */
-  margin: 0;
-  padding: 0 18px;
-  border-radius: 99px;
-  font-size: 13.5px;
-  line-height: 1;
-}
-.tc-sheet.expanded .tc-mode-chips button {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
-  height: 36px;
-  padding: 0 13px;
-  border: 1px solid var(--mb-hairline, var(--line));
-  border-radius: 99px;
-  background: transparent;
-  color: var(--mb-text-2, var(--dim));
-  font: inherit;
-  font-size: 13px;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
+  margin: 0;
 }
-.tc-sheet.expanded .tc-mode-chips button:active { background: var(--mb-press, var(--active)); }
-/* 选中那颗：淡蓝底 + 边，文字回到正文色（不抢发送键的位置） */
-.tc-sheet.expanded .tc-mode-chips button.on {
-  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  color: var(--mb-text, var(--text));
+.tc-sheet.expanded .tc-mode-btn {
+  height: 36px;                                      /* 与 ＋ 同高（2026-11-06 按钮区加高） */
+  padding: 0 18px;
+  border-radius: 99px;                               /* 手机这一行全是圆按钮（＋ 就是圆），跟着圆 */
+  font-size: 13.5px;
 }
-/* 圆点按档位语义上色（便签=灰 / 讨论=蓝 / 执行=绿），未选中也看得懂哪个是哪个 */
-.tc-mode-chips .tc-mode-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dim); }
-.tc-mode-chips [data-chip='discuss'] .tc-mode-dot { background: var(--accent); }
-.tc-mode-chips [data-chip='execute'] .tc-mode-dot { background: var(--ok); }
 /* 键盘唤起（.expanded）时：顶边**钉住不动**，底边跟键盘（2026-11-06 用户口径：
    "键盘起来后抽屉不要往上去"）。原来面板是 height:78%，而 sheet 高度 = 可见视口，
    键盘一弹视口变矮、78% 跟着变矮，顶边就自己往上跳一格（≈0.22 × 键盘高）。

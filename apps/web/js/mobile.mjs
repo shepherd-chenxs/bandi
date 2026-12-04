@@ -448,6 +448,10 @@ function syncTabs() {
     const hit =
       activeNav === b.dataset.tab ||
       (b.dataset.tab === 'plugins' && activeNav === 'workflows') ||
+      // 「任务」是桌面 rail 上的一级栏（2026-12-04），手机上没有这一格：
+      // 停在任务页时亮「工作台」—— 那边宫格里有同一块磁贴，不算错认来源；
+      // 不亮的话窄屏上五个 tab 全灰，看着像"哪儿都没选中"。
+      (b.dataset.tab === 'plugins' && activeNav === 'tasks') ||
       // 设置页是「我的」的下一级（2026-11-01）：停在设置上时 tab 仍亮「我的」。
       // 不然手机上从「我的」点进设置后，底部 tab 一个都不亮 —— 看着像"哪儿都没选中"。
       // 信箱（2026-11-11 起入口在「我的」页）同理：它现在是「我的」的下一级，

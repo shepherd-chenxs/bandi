@@ -1,10 +1,10 @@
 /* settings.mjs —— 设置、我的。
  * 2026-10-22 由 app.js（15537 行单文件）拆出，原生 ESM、无打包器；逻辑逐字搬运。
  * 2026-12-02：「关于」分节并入「这台机器」，本文件不再画那一页（DOM 在 connectors.mjs），
- *   但「检查更新 / 诊断」两处按钮的接线仍留在这里，由 mb-machine-wire 事件触发 ——
+ *   但「检查更新」按钮的接线仍留在这里，由 mb-machine-wire 事件触发 ——
  *   connectors.mjs 已被本文件 import，反过来 import 会成环。 */
 import { esc, setRoute, setTheme, toast } from './shell.mjs';
-import { api, copyPlainText, dt, failHtml, initial, post, showFail, wireDialogHead } from './ui.mjs';
+import { api, dt, failHtml, initial, post, showFail, wireDialogHead } from './ui.mjs';
 import { headRow, renderConnectors, renderExtensions, renderMachinePage, renderPlugins, renderRuntimePage } from './connectors.mjs';
 import { openRemotePage, setPluginRerender } from './experts.mjs';
 import { askText, confirmDo } from './machine.mjs';
@@ -920,9 +920,10 @@ export const SETTINGS_GROUPS = [
          ⚠️ 别再把这些入口加回来。 */
     ],
   },
-  /* 「关于」这一行 2026-12-02 撤掉了：版本 / 机器名 / 实例 / 服务地址 / 检查更新 /
-     诊断全部并进「这台机器」页（connectors.mjs renderDeviceList 的「本机信息」+
-     「维护与诊断」两节）。左栏不再有低频的第二个入口，机器的事只在一处说。 */
+  /* 「关于」这一行 2026-12-02 撤掉了：版本 / 机器名 / 实例 / 服务地址 / 检查更新
+     全部并进「这台机器」页（connectors.mjs renderDeviceList 的「本机信息」卡）。
+     左栏不再有低频的第二个入口，机器的事只在一处说。
+     2026-12-04：「维护与诊断」（日志目录 / 诊断信息）按用户拍板整节撤掉，别加回来。 */
 ];
 
 /*
@@ -1072,7 +1073,7 @@ export function openSettings(section) {
     ${headRow('<b>偏好设置</b>')}
     <div class="detail-body">
       <section class="set-sec">
-        <div class="set-head"><b>外观</b><span class="set-tag" title="只存在这台设备这个浏览器里">仅此屏幕</span></div>
+        <div class="set-head"><b>外观</b></div>
         <div class="set-box">
           <div class="set-row">
             <span class="set-label">主题</span>
@@ -1102,7 +1103,7 @@ export function openSettings(section) {
 /*
  * 服务端那两项偏好一起画（2026-12-01 晚；原来是只管回复风格的 loadReplyStyle）：
  *
- *   · 网络 › 国内镜像 —— 与「外观」同属"这台机器怎么用"，所以紧跟其后、tag 标「仅本机」。
+ *   · 网络 › 国内镜像 —— 与「外观」同属"这台机器怎么用"，所以紧跟其后。
  *     真源在 config.json 的 mirrorFirst，管住**所有出网下载**（外部件安装/更新/查版本、
  *     班底自身更新）。插件页头部那颗旧开关 2026-12-01 晚撤掉了：要进"设置 › 插件"
  *     才看得见，还管不到下安装包，且两处状态会打架。
@@ -1129,7 +1130,7 @@ async function loadPrefsExtras() {
     const on = data?.mirrorFirst === true;
     netHost.innerHTML = `
     <section class="set-sec">
-      <div class="set-head"><b>网络</b><span class="set-tag" title="对连到这台机器的所有客户端生效">整台机器</span></div>
+      <div class="set-head"><b>网络</b></div>
       <div class="set-box">
         <div class="set-row">
           <span class="set-label">国内镜像</span>
@@ -1262,51 +1263,13 @@ async function logout() {
  */
 document.addEventListener('mb-logout', () => void logout());
 
-/* 「关于」页已于 2026-12-02 撤掉 —— 版本 / 机器名 / 实例 / 服务地址 / 检查更新 /
-   诊断全部并进「设置 › 这台机器」（connectors.mjs 的 renderDeviceList）。这里不再有第二个宿主。
-   但那两处按钮的接线仍留在本文件下面：它们要 import update.mjs 与 ui.mjs，而
-   connectors.mjs 已被本文件 import，反向 import 会成环 —— 改由 mb-machine-wire 事件触发。 */
+/* 「关于」页已于 2026-12-02 撤掉 —— 版本 / 机器名 / 实例 / 服务地址 / 检查更新
+   全部并进「设置 › 这台机器」（connectors.mjs 的 renderDeviceList）。这里不再有第二个宿主。
+   「检查更新」的接线仍留在本文件下面：它要 import update.mjs 与 ui.mjs，而
+   connectors.mjs 已被本文件 import，反向 import 会成环 —— 改由 mb-machine-wire 事件触发。
+   2026-12-04：「维护与诊断」那两颗按钮（打开日志目录 / 复制诊断信息）随整节 UI 一起撤掉，
+   接线（原 wireMachineDiagnostics）也一并删除；服务端 /api/diagnostics* 接口保留。 */
 
-
-/**
- * 「这台机器 › 诊断」两颗按钮（2026-12-02 P2）。
- *
- * 复制：拿 `/api/diagnostics` 的 `text`（服务端拼好的那段），失败给一句人话 ——
- *   剪贴板被拒是常事（非安全上下文 / 用户拒绝权限），不能装作复制成功。
- * 打开日志目录：POST 一下让**服务端**去拉文件管理器（webview 里没有打开目录的 API）。
- *   服务不在本机时接口回 E2071，原话转给用户；按钮点一次置灰，避免连点开一堆窗口。
- */
-function wireMachineDiagnostics() {
-  const copyBtn = $('machineCopyDiag');
-  if (copyBtn) {
-    copyBtn.onclick = async () => {
-      copyBtn.disabled = true;
-      try {
-        const d = await api('/api/diagnostics');
-        const ok = await copyPlainText(d?.text ?? '');
-        toast(ok ? '诊断信息已复制' : '复制失败，请手动选中文本复制', ok ? 'ok' : 'error');
-      } catch (e) {
-        toast(e.message, 'error');
-      } finally {
-        copyBtn.disabled = false;
-      }
-    };
-  }
-  const openBtn = $('machineOpenLogs');
-  if (openBtn) {
-    openBtn.onclick = async () => {
-      openBtn.disabled = true;
-      try {
-        await api('/api/diagnostics/open', { method: 'POST' });
-      } catch (e) {
-        toast(e.message, 'error');
-      } finally {
-        /* 窗口已经拉起来了，按钮没必要一直灰着 —— 用户可能想再开一次看别的东西 */
-        setTimeout(() => { openBtn.disabled = false; }, 800);
-      }
-    };
-  }
-}
 
 /* --------------------------------------------- 「这台机器」页的「检查更新」 */
 
@@ -1372,7 +1335,13 @@ function wireMachineUpdate() {
       found = null;
       idleBtn();
       say('检查失败：取不到最新版本', 'warn');
-      toast(e?.message ?? '检查更新失败', 'error');
+      /*
+       * 2026-12-04：壳里（Tauri）失败时 reject 的是一段**字符串**（lib.rs update_check
+       * 的 map_err），不是 Error —— 只取 e.message 会拿到 undefined，超时 / HTTP 码
+       * 这些真正原因就丢了，界面上只剩"检查更新失败"这句默认文案。字符串照原样显示。
+       */
+      const why = typeof e === 'string' ? e : (e?.message ?? '');
+      toast(why || '检查更新失败', 'error');
     }
   }
 
@@ -1440,11 +1409,10 @@ function wireMachineUpdate() {
 
 /*
  * 「这台机器」页画完后的接线（2026-12-02）：connectors.mjs 只负责 DOM，画完派一个事件，
- * 这里把两颗按钮各自挂上。事件是本站既有的解环手法（mb-logout / mb-nav 同款）——
+ * 这里把「检查更新」挂上。事件是本站既有的解环手法（mb-logout / mb-nav 同款）——
  * settings.mjs 已经 import 了 connectors.mjs，反过来 import 必成环。
  * 每次重画都先退订旧的 onInfo（wireMachineUpdate 内部已做），避免订阅越攒越多。
  */
 document.addEventListener('mb-machine-wire', () => {
   if (document.getElementById('machineCheck')) wireMachineUpdate();
-  wireMachineDiagnostics();
 });
