@@ -169,6 +169,13 @@ try {
     method: 'POST', pathname: '/api/local/externals/import', source: 'network',
     principal: { kind: 'user' }, hasSecret: false,
   }).allow === true);
+
+  /* 移除是 2026-12-03 新加的（软件详情那颗按钮）—— 漏登记就是点下去回 E4090"没有这个接口"，
+     第一次就踩到了：只写了 local-policy，route-policy 忘了加。 */
+  console.log('\n⑦ 移除接口两处策略表都登记了（2026-12-03）');
+  check('route-policy 里有 POST /api/local/externals/remove',
+    findRoute('/api/local/externals/remove', 'POST')?.id === 'local.externals.remove');
+  check('local-policy 放行（本机）', loop('POST', '/api/local/externals/remove').allow === true);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

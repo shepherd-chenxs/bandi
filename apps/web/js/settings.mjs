@@ -5,7 +5,7 @@
  *   connectors.mjs 已被本文件 import，反过来 import 会成环。 */
 import { esc, setRoute, setTheme, toast } from './shell.mjs';
 import { api, copyPlainText, dt, failHtml, initial, post, showFail, wireDialogHead } from './ui.mjs';
-import { headRow, renderConnectors, renderExtensions, renderPlugins, renderRuntimes } from './connectors.mjs';
+import { headRow, renderConnectors, renderExtensions, renderMachinePage, renderPlugins, renderRuntimePage } from './connectors.mjs';
 import { openRemotePage, setPluginRerender } from './experts.mjs';
 import { askText, confirmDo } from './machine.mjs';
 import { renderList, showView } from './contacts.mjs';
@@ -381,8 +381,8 @@ export async function openMe() {
                  <button type="button" class="me-kv me-link" data-me-go="prefs">
                    <span class="me-k">偏好设置</span><span class="me-v me-v-dim">主题与外观</span><i class="me-chevron" aria-hidden="true">›</i>
                  </button>
-                 <button type="button" class="me-kv me-link" data-me-go="runtimes">
-                   <span class="me-k">这台机器</span><span class="me-v me-v-dim">版本 · 运行时 · 数据</span><i class="me-chevron" aria-hidden="true">›</i>
+                 <button type="button" class="me-kv me-link" data-me-go="machine">
+                   <span class="me-k">这台机器</span><span class="me-v me-v-dim">版本 · 系统 · 数据管理</span><i class="me-chevron" aria-hidden="true">›</i>
                  </button>
                  <button type="button" class="me-kv me-link" data-me-go="extensions">
                    <span class="me-k">扩展</span><span class="me-v me-v-dim">插件 · 连接器</span><i class="me-chevron" aria-hidden="true">›</i>
@@ -884,9 +884,20 @@ export const SETTINGS_GROUPS = [
       ['prefs', '偏好设置', '主题与外观', null, '外观 主题 深色 浅色 缓存 网络 镜像 代理'],
       /* 「这台机器」（2026-10-21 用户拍板：与「运行时」合并成一页）——
          2026-11-01 六改：模式卡搬到「手机连接」页（切档不用跨页），这页只剩设备 + 数据管理。
-         总机/分机角色已于 2026-11-09 随多机节点子系统删除；这里只留运行时与数据管理。 */
-      ['runtimes', '这台机器', '版本 · 运行时 · 数据管理', null,
-       '运行时 版本 系统 机器名 实例 服务地址 数据 备份 快照 导出 导入 远程连接 关于 检查更新 升级 诊断 日志 产品'],
+         总机/分机角色已于 2026-11-09 随多机节点子系统删除；这里只留本机信息与数据管理。
+         ⚠️ 2026-12-03 用户推翻"合并"：「把运行时单独拉出来作为设置的一个子菜单」——
+         这台机器只讲**机器的只读事实**（版本 / 系统 / 机器名 / 地址）与维护动作（日志 /
+         诊断 / 远程连接 / 数据备份）；运行时（装了哪些 agent CLI、接没接、什么版本）
+         自己一页，见下面 'runtimes'。key 从原来的 'runtimes' 让给运行时页，本页改用
+         'machine'（旧深链接 `section:'machine'` 语义正好一致）。 */
+      ['machine', '这台机器', '版本 · 系统 · 数据管理', null,
+       '版本 系统 机器名 实例 服务地址 数据 备份 快照 导出 导入 远程连接 关于 检查更新 升级 诊断 日志 产品'],
+      /* 「运行时」单列一节（2026-12-03 用户："把运行时单独拉出来作为设置的一个子菜单"）。
+         它原来夹在「这台机器」中间：翻机器信息被一排开关挡着，改运行时又要先滚过三块只读卡。
+         现在两者各说各的 —— 机器是"这台机器是什么"，运行时是"这台机器能干活的东西"。
+         聊天气泡里那句「设置 → 运行时」的链接（data-goto-runtimes）落的就是这一页。 */
+      ['runtimes', '运行时', '本机的 agent CLI', null,
+       '运行时 Claude Codex CLI 接入 识别 版本 模型 agent'],
     ],
   },
   {
@@ -928,9 +939,13 @@ export const SETTINGS_GROUPS = [
 /**
  * 当前身份能看到的设置分节（**平铺**）：openSettings 的兜底判断用这一份。
  * 登录即全权（2026-11-07），只有这一份清单 —— 手机设备那套受限子集随设备令牌退场。
+ *
+ * `includeHidden`（2026-12-03）：手机左栏隐藏的分节（NARROW_HIDDEN）**不是没权限**，
+ * 只是不列出来 —— 深链接仍要能打开。openSettings 用 includeHidden:true 做路由白名单，
+ * 否则聊天气泡里那句「设置 → 运行时」在手机上会被兜底甩到「偏好设置」。
  */
-export function settingsSections() {
-  return settingsGroups().flatMap((g) => g.items);
+export function settingsSections({ includeHidden = false } = {}) {
+  return settingsGroups({ includeHidden }).flatMap((g) => g.items);
 }
 
 /*
@@ -941,21 +956,24 @@ export function settingsSections() {
  * 必须在**同一份清单**里表达，而不是再维护第二套页面。
  *
  * 判据：重管理动作（坐电脑上做的事）。审计日志是管理员翻记录用的，手机上既不顺手
- * 也没有场景。运行时与数据备份不是整节隐藏，而是页内裁块（connectors.mjs 的
- * renderDeviceList 按窄屏跳过）—— 那两块的入口和数据都还在「这台机器」页里；
- * 「本机信息」只读卡手机照画，它只是信息，没有要动手的地方。
+ * 也没有场景。数据备份不是整节隐藏，而是页内裁块（connectors.mjs 的 renderDeviceList
+ * 按窄屏跳过）—— 它的入口和数据都还在「这台机器」页里；「本机信息」只读卡手机照画，
+ * 它只是信息，没有要动手的地方。
+ *
+ * 「运行时」2026-12-03 单列成页后也进这份名单：它是装/接/换版本的重管理，跟数据备份
+ * 同一档。深链接（聊天气泡的「设置 → 运行时」）照样能打开那页，只是手机左栏不多一行。
  */
-const NARROW_HIDDEN = new Set(['security']);
+const NARROW_HIDDEN = new Set(['security', 'runtimes']);
 
 /**
  * 左栏分组渲染用：`[{title, items}]`。
  * 组内顺序即左栏顺序，`settingsSections()` 就是把它拍平的，两份永远同源。
  * 窄屏在这里就滤好：调用方（contacts.mjs 的左栏 / openSettings 的兜底）都不用各自再判一次。
  */
-export function settingsGroups() {
+export function settingsGroups({ includeHidden = false } = {}) {
   if (!document.body.classList.contains('mb-narrow')) return SETTINGS_GROUPS;
   return SETTINGS_GROUPS
-    .map((g) => ({ ...g, items: g.items.filter(([k]) => !NARROW_HIDDEN.has(k)) }))
+    .map((g) => ({ ...g, items: g.items.filter(([k]) => includeHidden || !NARROW_HIDDEN.has(k)) }))
     .filter((g) => g.items.length);
 }
 
@@ -978,17 +996,19 @@ registerUp('settings', () => {
 });
 
 export function openSettings(section) {
-  /* 旧路由兼容：合并前「这台机器」是独立分节 'machine'（保存的位置可能还指着它） */
-  if (section === 'machine') section = 'runtimes';
+  /* 旧路由兼容（2026-12-03 反转）：以前「这台机器」的 key 是 'runtimes'（它当年就是
+     运行时页），运行时拆出去之后 'runtimes' 归**运行时页**，这台机器改用 'machine'。
+     老版本存下的 `section:'machine'` 语义正好一致，不用转。 */
   /*
    * 旧路由兼容：「关于」2026-12-02 起整页并入「这台机器」（左栏不再有这一行）。
    * 两处都要转：显式传进来的深链接，以及刷新后从 S.settingsSection 恢复出来的旧值
    * —— 只转前者的话，老用户一刷新就会被下面的 allowed 兜底甩到「偏好设置」。
+   * 2026-12-03：目标从 'runtimes' 改成 'machine' —— 版本 / 机器名 / 诊断都在那页。
    */
-  if (section === 'about') section = 'runtimes';
-  if (S.settingsSection === 'about') S.settingsSection = 'runtimes';
+  if (section === 'about') section = 'machine';
+  if (S.settingsSection === 'about') S.settingsSection = 'machine';
   /* 旧路由兼容：「数据管理」2026-10-29 起是「这台机器」页底部的一个区，不再是分节 */
-  if (section === 'backup') section = 'runtimes';
+  if (section === 'backup') section = 'machine';
   /*
    * 旧路由兼容：「插件」「连接器」2026-12-02 起是「扩展」页的两段（P1）——
    * 老深链接、存下的 S.settingsSection、别处残留的调用都先落到段上再进页，
@@ -1012,7 +1032,7 @@ export function openSettings(section) {
    * openSettings('skills') 都可能指到**当前身份碰不到**的分节。设备形态不收敛的话，
    * 会画出一个每行都 403 的设置页 —— 所以按 `settingsSections()` 兜到第一个可用分节。
    */
-  const allowed = settingsSections();
+  const allowed = settingsSections({ includeHidden: true });   // 手机隐藏 ≠ 打不开（见函数注释）
   const want = section || S.settingsSection || 'prefs';
   section = allowed.some(([k]) => k === want) ? want : allowed[0][0];
   setRoute('settings', { section });
@@ -1024,7 +1044,8 @@ export function openSettings(section) {
      等于把右边页面的标题挂在左边的列表头上，切换分节时左栏标题跟着跳，列表反而不像导航了。 */
   setListTitle('设置');
   renderList();
-  if (S.settingsSection === 'runtimes') return renderRuntimes();
+  if (S.settingsSection === 'machine') return renderMachinePage();
+  if (S.settingsSection === 'runtimes') return renderRuntimePage();
   if (S.settingsSection === 'extensions') return renderExtensions();
   /* 老分节名仍兜底：深链接被 openSettings 转成 extensions 了，但 repaintExtensions 等
      内部调用可能还拿着旧的 S.settingsSection（例如从详情弹窗回来的那次重画） */

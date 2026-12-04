@@ -39,9 +39,20 @@ function normalizeDownload(raw) {
   return { label: String(raw.label ?? '').trim(), url };
 }
 
+/**
+ * 「它有一个本机桌面窗口可以打开」（2026-12-03，可选）。
+ *
+ * 宝螺这类连接器背后是一款**独立安装的桌面软件**：接了它的 MCP 之后，用户还会想
+ * 直接打开那个软件自己的界面去配置。声明了这一条的连接器，详情里才给「打开面板」按钮
+ * —— 不是所有连接器都有窗口（echo / filesystem 这些只有进程）。
+ */
+function normalizeApp(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  return { label: String(raw.label ?? '').trim() || '打开面板' };
+}
+
 /** 上一次读清单失败的原因（读不到就说读不到，不让界面显示成"清单是空的"） */
 let readError = null;
-
 export function catalogError() {
   return readError;
 }
@@ -86,6 +97,8 @@ export function listCatalog() {
       note: String(e.note ?? ''),
       /* 前置软件的官方下载口（2026-12-03，可选）：界面只在"本机还没装"时用 */
       download: normalizeDownload(e.download),
+      /* 它自己的桌面窗口（2026-12-03，可选）：详情里据此给「打开面板」 */
+      app: normalizeApp(e.app),
     }))
     .sort((a, b) => a.category.localeCompare(b.category) || a.label.localeCompare(b.label));
 }

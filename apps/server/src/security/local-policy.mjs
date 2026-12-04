@@ -47,6 +47,8 @@ export const LOCAL_POLICY = [
   { method: 'PUT', path: '/api/local/externals/enabled', principals: ['user'], secret: 'never' },
   { method: 'POST', path: '/api/local/externals/start', principals: ['user'], secret: 'never' },
   { method: 'POST', path: '/api/local/externals/stop', principals: ['user'], secret: 'never' },
+  // 移除（2026-12-03）：删的是**程序目录**，数据目录留着 —— 与 start/stop 同一档
+  { method: 'POST', path: '/api/local/externals/remove', principals: ['user'], secret: 'never' },
   // 导入本地包（2026-11-29）：body 是 zip 原始字节，id 走 query（见 routes/local.mjs 那条注释）
   { method: 'POST', path: '/api/local/externals/import', principals: ['user'], secret: 'never' },
   { method: 'GET', path: '/api/local/backups', principals: ['user'], secret: 'never' },

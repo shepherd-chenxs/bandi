@@ -94,12 +94,38 @@ try {
   const probe = await post('/api/connectors/echo-local/probe');
   check('探测成功', probe.body?.ok === true, probe.body?.error ?? '');
   check('拿回了工具名单且含 echo', (probe.body?.tools ?? []).includes('echo'), JSON.stringify(probe.body?.tools ?? []));
+  // 2026-12-03：详情里要列"能做哪些事"，只记名字不够 —— 每条得带一句人话
+  const echoDoc = (probe.body?.toolDocs ?? []).find((d) => d?.name === 'echo');
+  check('每条工具带一句话（详情能列出来）', !!echoDoc?.desc, JSON.stringify(echoDoc ?? null));
 
   console.log('\n④ 停用 / 再启用');
   const off = await patch('/api/connectors/echo-local', { enabled: false });
   check('停用成功', off.status === 200 && off.body.connector.enabled === false);
   const on = await patch('/api/connectors/echo-local', { enabled: true });
   check('启用成功', on.status === 200 && on.body.connector.enabled === true);
+
+  /* 2026-12-03：用户拨开开关要看的是"现在通不通" —— PATCH 带 probe:true 必须**绕开探针缓存**
+     真连一次，并把结论随响应回去。上面刚探过（缓存是热的），没这段代码的话这里拿不到 probe。 */
+  console.log('\n④b 拨开开关时直接实探（不读缓存，结论随响应回来）');
+  await patch('/api/connectors/echo-local', { enabled: false });
+  const onProbe = await patch('/api/connectors/echo-local', { enabled: true, probe: true });
+  check('响应带回连接结论', onProbe.body?.probe?.ok === true, onProbe.body?.probe?.ok ? '' : (onProbe.body?.probe?.error ?? '没有 probe 字段'));
+  check('结论里有工具名单（说明真连过）', (onProbe.body?.probe?.tools ?? []).includes('echo'), JSON.stringify(onProbe.body?.probe?.tools ?? []));
+
+  console.log('\n④c 连不上的不许留在「开」（服务端自己回滚）');
+  /* 一条必然握不上手的：进程起来就退出。用户口径是"连不上就不能打开"，
+     光靠前端拨开关不够 —— 账本里也不该剩下"开着却永远连不上"的记录。 */
+  await post('/api/connectors', {
+    id: 'always-dead',
+    transport: 'stdio',
+    command: process.execPath,
+    args: ['-e', 'process.exit(1)'],
+  });
+  const dead = await patch('/api/connectors/always-dead', { enabled: true, probe: true });
+  check('探不通时 enabled 被回滚成 false', dead.body?.enabled === false && dead.body?.rolledBack === true, JSON.stringify({ enabled: dead.body?.enabled, rolledBack: dead.body?.rolledBack }));
+  const deadRead = (await api('/api/connectors')).body.connectors.find((c) => c.id === 'always-dead');
+  check('账本里也没留下 open 状态', deadRead?.enabled === false, String(deadRead?.enabled));
+  await api('/api/connectors/always-dead', { method: 'DELETE' });
 
   console.log('\n⑤ 手工装一条引用不存在环境变量的（应被提前拦下）');
   const bad = await post('/api/connectors', {

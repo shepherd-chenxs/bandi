@@ -59,6 +59,8 @@ import * as shellLogout from './security/shell-logout.mjs';
 // 只读 `<数据目录>/hub.json`：登录页据此显示中枢域名与设备名。中枢地址永远有值
 // （内置默认），这里不存在"没配中枢"的分支。
 import { DEFAULT_HUB_URL, hubBaseUrl, readHubConfig } from './hub/config.mjs';
+// 平台版本号（apps/desktop/version.json）：登录窗标题栏左上角显示它（替代原 BANDI 字标）。
+import { platformVersion } from './local-mode.mjs';
 
 export { isLoopbackHost };
 
@@ -911,6 +913,9 @@ function hubOf(auth) {
 function loginHubPage({ hub, error = null, username = '', mobile = false, csrf = '' }) {
   // hub 现在没有落点：品牌区只留标 + 「登录班底」，「登录 xxx 上的账号」那行副标题已删。
   // 形参留着是为了调用方（renderHubLoginPage / guard）不用跟着改 —— 要恢复那行，用它就是。
+  // 标题栏左上角的字标：原来是 BANDI（2026-12-03 用户："这个去掉，改成版本号"），
+  // 现在显示安装包版本（读不到就不显示，不编一个）。
+  const ver = platformVersion();
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -1111,7 +1116,8 @@ function loginHubPage({ hub, error = null, username = '', mobile = false, csrf =
   .tb-brand-ico { width: 16px; height: 16px; align-self: center; display: block;
                   transform: translateY(-1.75px); }
   .tb-brand-zh { font-size: 12.5px; font-weight: 600; letter-spacing: 2px; color: var(--text); }
-  .tb-brand-en { font-size: 9px; font-weight: 500; letter-spacing: 3px; color: var(--dim); }
+  /* 这格现在是版本号（v1.9.0），不再是 BANDI 字标：3px 的字距是给字标的，版本号收回来 */
+  .tb-brand-en { font-size: 9px; font-weight: 500; letter-spacing: 0.5px; color: var(--dim); }
   .tb-controls { margin-left: auto; display: flex; align-items: stretch; height: 100%; }
   /* 通用 button 规则（登录按钮）在上面 —— .tb-btn 的类选择器优先级更高，
      逐条覆盖高度/圆角/外边距/底色，别让标题按钮长成一颗蓝色主按钮。 */
@@ -1137,10 +1143,10 @@ function loginHubPage({ hub, error = null, username = '', mobile = false, csrf =
     以 is_resizable() == false 挡掉。
   -->
   <header id="titlebar" data-tauri-drag-region="deep">
-    <div class="tb-brand" aria-label="班底 BANDI">
+    <div class="tb-brand" aria-label="班底${ver ? ` v${esc(ver)}` : ''}">
       <img class="tb-brand-ico" src="/icons/favicon-32.png" alt="" width="16" height="16" />
       <span class="tb-brand-zh">班底</span>
-      <span class="tb-brand-en">BANDI</span>
+      <span class="tb-brand-en">${ver ? `v${esc(ver)}` : ''}</span>
     </div>
     <div class="tb-controls">
       <button type="button" class="tb-btn" id="tbMin" aria-label="最小化" title="最小化">

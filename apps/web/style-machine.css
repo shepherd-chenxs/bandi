@@ -185,8 +185,26 @@ button.expert-fire:hover { color: var(--bad); border-color: var(--bad);
    那时正文里塞着启动命令、运行时、工具名、凭据键一大堆技术行，撑得住。这些行按
    「用户是不懂技术的普通人」删掉后，连接器详情只剩三四行，460 的盒子空出三分之二 ——
    一片大白看着像没加载完。改成内容自适应：短的贴内容、长的被 max-height 兜住（正文自己滚）。
-   min-height 保住「别缩成一个窄条」的下限。 */
-#plgDlg[open] { width: 560px; height: fit-content; min-height: 230px; max-height: 86vh; }
+   min-height 保住「别缩成一个窄条」的下限。
+
+   2026-12-03 用户："详情卡高度增加" —— 下限 230 → 340。那条「宝螺为独立安装的桌面软件…」
+   的说明删掉之后，没装/没连上的连接器详情只剩描述 + 下载指引 + 一排按钮，230 的盒子
+   上下顶得太紧，像被压扁。高度仍随内容伸缩，超长（比如列出十几个工具）照旧由
+   max-height 兜住、正文内部滚。
+
+   ---- 2026-12-03 二次（用户："页面UI对应调整，现在底部一片空白"）----
+   两个毛病一起犯：① 下限挂错了元素（见下条注释）；② 薄内容被撑到 340 之后，正文只占
+   上面一半，空出来的全堆在按钮上方 —— 盒子里 40% 是空气。这一版：
+     · 下限落到 **form** 上（dialog 只留 fit-content），动作条才会真的钉到底；
+     · 下限从 340 收到 **300**：340 是"只把盒子撑高"那版留下的数，薄内容（描述 + 下载
+       指引 + 一颗按钮）在里面浮着；300 配上下面的居中，视觉上更饱满，也不至于挤；
+     · 正文改 flex 列，首块 margin-top:auto / 末块 margin-bottom:auto —— 多出来的高度
+       被上下分掉，内容竖直居中，不再"底下空一片"。 */
+#plgDlg[open] { width: 560px; height: fit-content; max-height: 86vh; }
+/* 下限必须挂在 **form** 上，不能挂 dialog（2026-12-03 用户："现在底部一片空白"）：
+   dialog 是 `fit-content`，给它 min-height 只把盒子撑高，form 仍是内容高 —— 多出来的空白
+   落在 form 之下，动作条被顶在中间、下面留一大块。挂到 form 上 body（flex:1）才会吃掉
+   多余高度，动作条被 margin-top:auto 钉到底。 */
 /* 软件详情（.is-ext）内容更厚：眉题 + 产品头、说明、网关、动作条 —— 230 的盒子显得扁，
    单独抬到 356（2026-12-01 用户先要"这个窗口高度增加"→300，同日改成 356："窗口高度增加一些"
    —— 300 那版头尾贴得太紧，正文只剩一行说明+一颗网关胶囊，盒子像被压扁）。其他两种详情维持原下限。
@@ -226,11 +244,14 @@ button.expert-fire:hover { color: var(--bad); border-color: var(--bad);
    这里不再跟任何人"成对出现"，单独一颗也干净。 */
 #plgDlg.is-ext .sw-gw { margin-top: 16px; border: 0; border-radius: 10px;
                         background: var(--chip); padding: 9px 12px; }
-/* 更新结果（2026-12-01 用户："发现新版本文案显示在左下角"）：从正文那条大横幅
-   降级成底栏左侧的一行小字 —— 徽标 + 版本对比，跟右边那排动作同一条基线。
-   margin-right:auto 把它顶到最左；太长就省略号收尾，绝不挤走右边按钮。 */
-#plgDlg.is-ext .dlg-actions .sw-upd { margin: 0 auto 0 0; padding: 0; border: 0; background: none;
+/* 底栏左半边：2026-12-03 起先是「移除」（删除类动作靠左，离主操作远），
+   右边那组才是「打开管理页 / 打开官网」。原来的 margin-right:auto 顶左那套随「已是最新」
+   那行文案一起退场 —— 现在由 .dlg-act-right 的 margin-left:auto 顶住右侧按钮组。 */
+#plgDlg.is-ext .dlg-actions .sw-upd { margin: 0; padding: 0; border: 0; background: none;
   border-radius: 0; display: flex; align-items: center; gap: 6px; min-height: 20px; min-width: 0; }
+/* 右侧/左侧动作组：`.dlg-act-right` 顶到最右（左边那格留给「移除」这类删除动作）。
+   原来这条只在 is-ext（软件详情）里，2026-12-03 连接器详情也要用，提成通用 —— 两处复用一条。 */
+.dlg-actions .dlg-act-right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
 /* ⚠️ 必须显式关掉 display：[hidden] 是 UA 的 display:none，压不过 .sw-upd 的 display:flex
    （同特异性、作者样式在后），不写这条空槽会一直占着一行 */
 #plgDlg.is-ext .dlg-actions .sw-upd[hidden] { display: none; }
@@ -273,16 +294,40 @@ button.expert-fire:hover { color: var(--bad); border-color: var(--bad);
                                  opacity: .7; cursor: default; }
 /* 标题条（.dlg-head）自带 padding-bottom 6px，form 顶部不再加 —— 不然 6+16+14 三层叠下来，
    卡标题离弹窗头上 36px，一大块空（2026-10-25 用户："详情卡标题和上面的间隙很大"） */
-#plgDlg > form { padding-top: 0; height: 100%; display: flex; flex-direction: column; }
+/* 最小高度 262px（2026-12-03 由 300 下调）：详情里「接过 N 个工具」那行撤掉后，300 的底
+   在"装了且连接正常"这个最短状态下会在动作条上方留出四十来像素空档，看着像没填满。262 正好
+   让这类短内容贴着动作条；真正长内容（没装、报错两行）照旧自然撑高，不吃这个下限。 */
+#plgDlg > form { padding-top: 0; height: 100%; min-height: 262px; display: flex; flex-direction: column; }
 #plgDlg > form > .dlg-head { position: static; flex: 0 0 auto; }
+/* 正文区：顶到标题下面，**不竖直居中**。
+   2026-12-03 当天先试过"多出来的高度上下摊平、内容居中"，用户当场圈出标题与产品头之间
+   那道缝："这个间隙太大，减小" —— 居中会把空隙的一半推到标题下方，看着像标题和内容
+   断了联系。改成顶部贴内容：多余的几十像素留在动作条上方（贴着分隔线，读作内边距），
+   内容与标题保持紧凑。 */
 #plgDlgBody { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 #plgDlgTitle { font-size: 15px; }
 .plg-d-head { display: flex; gap: 12px; align-items: flex-start; margin: 8px 0 2px; }
 .plg-d-head .plg-ico { width: 38px; height: 38px; border-radius: 10px; }
 .plg-d-head .plg-ico svg { width: 20px; height: 20px; }
+/* 详情头最右那颗启停开关（2026-12-03 用户："详情卡也放个开关"）：与名称同一行、顶对齐，
+   不跟着"名称+标签"两行居中 —— 居中的话它会掉到两行之间，看着像标签的一部分。 */
+/* 产品头：图标、名称、开关一条线**竖直居中**（2026-12-03 用户："产品标题应该往下一些，
+   竖直居中"）。标签行搬出去之后，这一行只剩下图标（38px）+ 一行名称（15px），顶对齐会让
+   名称贴着头行上沿、看着像浮起来的；居中才跟图标合成一个整体。 */
+#plgDlg .plg-d-head { align-items: center; }
+/* 开关跟着居中，不再单独顶对齐（顶部对齐是"名称+标签两行"时期的写法，已作废） */
+#plgDlg .plg-d-head > .switch { align-self: center; margin-top: 0; }
+/* 标签行从产品头里**拿出来单独一行**（2026-12-03 用户："这一行放标题下面"，并给了卡片作参照）：
+   卡片就是"图标+名称+开关"一行、下面再来一排标签。塞在 `.plg-d-who` 里时它贴着图标右下的
+   空当，读起来像图标的一部分；单独成行才跟卡片对齐。左齐内容边（图标左沿），间距 10px。 */
+#plgDlgBody > .plg-tags { margin-top: 10px; }
 .plg-d-who { flex: 1; min-width: 0; }
 #plgDlg .plg-desc { margin-top: 10px; }
 #plgDlg .plg-meta { margin-top: 5px; }
+/* 连接结论走过三代，样式都随组件一起撤了（2026-12-03 晚）：
+     ① 整行句子 + 右端「重新检测」→ ② 结论收进 .plg-tags 的一枚标签、按钮挪到名称右边
+     → ③ 按钮也撤（用户："去掉重新检测按钮"），检测入口只剩头部那颗开关（拨开即真探）。
+   plg-conn-line / plg-recheck 两套样式已无引用，删掉免得下次误以为还有这号组件。 */
 #plgDlg .plg-req { margin-top: 8px; }
 /* 前置软件下载指引（2026-12-03）：宝螺这类连接器背后是独立安装的桌面端，账本开着
    不代表本机有它。只在"本机还没装"时出现 —— 一条官方链接，不做安装按钮（这里是

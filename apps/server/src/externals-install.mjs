@@ -31,7 +31,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { dataDir } from './config.mjs';
-import { EXTERNALS, entryIn, installedDir, latestVersions } from './externals.mjs';
+import { EXTERNALS, dataDirOf, entryIn, installedDir, latestVersions } from './externals.mjs';
 
 const extRoot = () => path.join(dataDir, 'externals');
 
@@ -52,8 +52,11 @@ function urlsFor(dist, preferMirror = false) {
   return preferMirror ? [...mirrored, direct] : [direct, ...mirrored];
 }
 
-async function downloadOne(url, dest, onBytes) {
-  const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+async function downloadOne(url, dest, onBytes, signal = null) {
+  /* 用户点「取消」时 signal 会被 abort —— fetch 立刻抛，循环退出（见 download 里那句判断）。
+     超时和取消合并成一个 signal，两条路都走同一处中断。 */
+  const timeout = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
+  const res = await fetch(url, { redirect: 'follow', signal: signal ? AbortSignal.any([timeout, signal]) : timeout });
   if (!res.ok || !res.body) throw new Error(`HTTP ${res.status} ${res.statusText}`);
   const total = Number(res.headers.get('content-length') ?? 0) || 0;
   const out = fs.createWriteStream(dest);
@@ -70,7 +73,7 @@ async function downloadOne(url, dest, onBytes) {
   return got;
 }
 
-async function download(dist, dest, log, preferMirror = false) {
+async function download(dist, dest, log, preferMirror = false, signal = null) {
   /*
    * 不是 http(s) 的一律当**本地文件**（绝对路径、`file://`、内网共享盘）。
    * 为什么留这条：包发 Release 之前总得能试；内网分发也不必先架个 HTTP 服务。
@@ -95,9 +98,11 @@ async function download(dist, dest, log, preferMirror = false) {
           lastPct = pct;
           log(`  ${pct}%  ${(got / 1048576).toFixed(1)} MB / ${(total / 1048576).toFixed(1)} MB\n`);
         }
-      });
+      }, signal);
       return { url, bytes };
     } catch (err) {
+      /* 取消不是"这条不通"：别把它记进失败清单、更别转去试下一条镜像 */
+      if (signal?.aborted) throw new Error('已取消安装');
       fails.push(`${url} → ${err?.message ?? err}`);
       log(`  这条不通：${err?.message ?? err}\n`);
     }
@@ -384,7 +389,7 @@ async function installedTag(id, url, preferMirror) {
  *
  * `log` 是任务输出的写入口（`store.appendNodeTaskOutput` 那一层）；不给就静音。
  */
-export async function installDist(id, dist, { log = () => {}, preferMirror = false } = {}) {
+export async function installDist(id, dist, { log = () => {}, preferMirror = false, signal = null } = {}) {
   const e = EXTERNALS[id];
   if (!e?.manage) throw new Error(`这个外部件不支持安装：${id}`);
   if (!dist?.url) throw new Error('这张表里没写它的下载地址');
@@ -392,8 +397,11 @@ export async function installDist(id, dist, { log = () => {}, preferMirror = fal
   const zip = path.join(extRoot(), `.download-${id}-${crypto.randomBytes(4).toString('hex')}.zip`);
   fs.mkdirSync(extRoot(), { recursive: true });
   try {
-    const got = await download(dist, zip, log, preferMirror);
+    const got = await download(dist, zip, log, preferMirror, signal);
     log('\n');
+    /* 下载完、解压前再看一眼：解压是同步的一段 CPU 活，中途停不下来，
+       所以在它还**没开始**的时候拦住（取消要让人立刻看到结果，不能等解压完）。 */
+    if (signal?.aborted) throw new Error('已取消安装');
     const r = await installFromZip(id, zip, { log, source: got.url, requires: dist.requires ?? null });
     /* 记 release tag（就是界面上的版本号来源）—— 写在安装目录里，整目录替换时跟着走 */
     try {
@@ -456,4 +464,61 @@ export async function importZipBuffer(id, buf, { log = () => {}, fileName = '' }
     // 空了就顺手收掉目录；还有别人的就不动（rmdir 只删空目录，非空会抛，忽略）
     try { fs.rmdirSync(dir); } catch { /* 非空 / 不存在：都不用管 */ }
   }
+}
+
+/**
+ * 把这台机器上装的**程序**删掉（数据目录留着）。2026-12-03 软件详情里那颗「移除」走这条。
+ *
+ * ── 为什么数据留着 ─────────────────────────────────────────────
+ * 账号池、通道、用量都在 `externals/<id>-data`（见 externals.mjs 的 dataDirOf）。用户移除
+ * 软件多半只是"先不装它"，把配置一起删掉是不可逆的 —— 跟安装时"整目录替换、数据不受影响"
+ * 是同一条口径。要连数据一起删是另一件事（得让人明确勾选），不在这里顺手做。
+ *
+ * ── 怎么删 ────────────────────────────────────────────────────
+ * 先改名再删（跟安装时替换旧目录同一招）：Windows 上它被某个进程当成工作目录时，
+ * `rmSync` 会 EPERM/EBUSY，而改名只要根目录没被锁；改成 `.removed-*` 后就算删不掉也
+ * 不影响"已经没装"（`resolveManageDir` 只看 `externals/<id>` 有没有入口）。
+ *
+ * 调之前**必须先停进程**（调用方负责，`externalsRun.stop`）。这里不 kill 任何东西 ——
+ * 那可能是用户自己开的，他正拿它调别的客户端（installFromZip 上面那条注释同口径）。
+ */
+export function removeInstalled(id, { log = () => {} } = {}) {
+  const e = EXTERNALS[id];
+  if (!e?.manage) throw new Error(`这个外部件不支持移除：${id}`);
+  const dir = installedDir(id);
+
+  /* 上次删剩的壳（改名成了、删失败）顺手清一遍 —— 不在这儿做它们会一直占着盘 */
+  try {
+    for (const name of fs.readdirSync(extRoot())) {
+      if (name.startsWith(`${id}.removed-`) || name.startsWith(`.staging-${id}-`)) {
+        try { fs.rmSync(path.join(extRoot(), name), { recursive: true, force: true }); } catch { /* 还被占着，下次再说 */ }
+      }
+    }
+  } catch { /* 连 externals 目录都没有 = 什么都没装过 */ }
+
+  if (!fs.existsSync(dir)) throw new Error(`${e.label}没装在这台机器上`);
+
+  const stamp = crypto.randomBytes(4).toString('hex');
+  const bin = `${dir}.removed-${stamp}`;
+  let moved = false;
+  try {
+    fs.renameSync(dir, bin);
+    moved = true;
+  } catch { /* 根目录被某个进程占着 —— 退回整目录删 */ }
+
+  if (moved) {
+    try {
+      fs.rmSync(bin, { recursive: true, force: true });
+    } catch {
+      log(`程序目录已改名到 ${bin}，但删不干净（被占用）—— 界面已经认为它没装了，下次移除会再清\n`);
+    }
+  } else {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch (err) {
+      throw new Error(`删不掉 ${dir}：${err?.message ?? err} —— 它多半还在跑，先把进程关掉再试`);
+    }
+  }
+  log(`已删程序目录 ${dir}\n`);
+  return { ok: true, dir, dataDir: dataDirOf(id) };
 }

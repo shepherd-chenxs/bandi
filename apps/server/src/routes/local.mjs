@@ -10,12 +10,12 @@ import { sendJson, fail, readBody, readRawBody } from '../http.mjs';
 import { dataDir, dbPath } from '../config.mjs';
 import * as store from '../store.mjs';
 import * as externals from '../externals.mjs';
-import { bookMirrorFirst, setBookMirrorFirst } from '../externals-book.mjs';
+import { bookMirrorFirst, readBook, setBookMirrorFirst, writeBook } from '../externals-book.mjs';
 // 「可托管」外部件的开关与起停（2026-11-29，词元驿站第一例）。口径见该文件头：
 // 开 = 班底启动时拉起 / 关 = 不拉 / 崩了不管
 import * as externalsRun from '../externals-run.mjs';
 // 「导入本地包」：用户自己选的 zip → 解压 → 记账（与下载那条共用解压/校验，见文件头）
-import { importZipBuffer } from '../externals-install.mjs';
+import { importZipBuffer, removeInstalled } from '../externals-install.mjs';
 import * as localMode from '../local-mode.mjs';
 // 本机接口的**接口级授权**（2026-10-31 IAM §8.5 / 姊妹文档 v5）：声明式、默认拒绝
 import { authorizeLocal } from '../security/local-policy.mjs';
@@ -247,6 +247,7 @@ export async function handleLocal(req, res, url) {
       '/api/local/externals/start': 'start',
       '/api/local/externals/stop': 'stop',
       '/api/local/externals/import': 'import',
+      '/api/local/externals/remove': 'remove',
     }[url.pathname];
     if (extAct) {
       /*
@@ -295,6 +296,30 @@ export async function handleLocal(req, res, url) {
       if (extAct === 'stop' && req.method === 'POST') {
         const r = await externalsRun.stop(extId);
         return sendJson(res, 200, { ...r, managed: await externalsRun.states() }), true;
+      }
+      /* 移除（2026-12-03 用户："加一个移除按钮"）：先停、再删**程序目录**，数据目录留着
+         （账号池 / 通道 / 用量，重装回来还能用 —— 见 externals-install.mjs 的 removeInstalled）。
+         停不下来就别硬删：不是班底起的那个进程删不动文件，报出来比卡住强。 */
+      if (extAct === 'remove' && (req.method === 'POST' || req.method === 'DELETE')) {
+        const stopped = await externalsRun.stop(extId);
+        if (stopped.running) {
+          return fail(res, 409, 'E1129', stopped.error || `${extId} 还在跑 —— 先把它停掉再移除`), true;
+        }
+        try {
+          const r = removeInstalled(extId, { log: (s) => console.log(`[本机] ${String(s).trim()}`) });
+          /* 账本里的开关一并关掉：不留"已启用、但没装"的僵尸状态（下次启动还会白拉一次） */
+          const bk = readBook();
+          if (bk[extId]) {
+            bk[extId] = { ...bk[extId], enabled: false };
+            writeBook(bk);
+          }
+          console.log(`[本机] 移除外部件 ${extId}：${r.dir}（数据留着：${r.dataDir}）`);
+          return sendJson(res, 200, { ok: true, ...r, managed: await externalsRun.states() }), true;
+        } catch (err) {
+          const msg = String(err?.message ?? err);
+          console.log(`[本机] 移除外部件 ${extId} 失败：${msg}`);
+          return fail(res, 409, 'E1129', `移除没成功：${msg}`), true;
+        }
       }
       return fail(res, 405, 'E1129', `这个接口不支持 ${req.method}`), true;
     }

@@ -150,10 +150,7 @@ function pairs() {
 
 const found = pairs().find(({ exe, bridge }) => isFile(exe) && isFile(bridge));
 if (!found) {
-  process.stderr.write(
-    '没找到宝螺（Baoluo）—— 先装宝螺桌面版；装在默认或自定义目录都会自动找到。\n' +
-      '只有免安装的绿色版才需要给这条连接器加环境变量 BAOLUO_MCP_ELECTRON，指到 Baoluo.exe。\n',
-  );
+  process.stderr.write('没找到宝螺（Baoluo）—— 先装宝螺桌面版，装完即可用。\n');
   process.exit(1);
 }
 if (process.argv.includes('--check')) {

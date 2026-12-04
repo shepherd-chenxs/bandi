@@ -128,6 +128,13 @@ function normalize(id, raw = {}) {
     /* 实探到的工具名（2026-11-22）：卡片第三行要说明"接过来什么能力"，靠它。
        只由 probe 写回（setTools），用户配置里写不进来 —— 它是事实，不是声明。 */
     tools: Array.isArray(raw.tools) ? raw.tools.map(String).filter(Boolean) : [],
+    /* 每个工具的一句话（2026-12-03）：`tools` 只有英文工具名，界面不能把它们摆给用户看；
+       详情里要"列出来这 13 件事是什么"，靠 probe 时一并记下的 description。 */
+    toolDocs: Array.isArray(raw.toolDocs)
+      ? raw.toolDocs
+          .filter((d) => d && typeof d === 'object' && d.name)
+          .map((d) => ({ name: String(d.name), desc: String(d.desc ?? '').slice(0, 200) }))
+      : [],
     /* 内置（2026-10-26）：出厂自带的连接器 —— 不进推荐清单、卸不掉（403）。
        走 normalize 是为了 saveEntry 合并时把标记保住（current 里带着就丢不了）。 */
     builtin: raw.builtin === true,
@@ -187,12 +194,15 @@ const availCache = new Map(); // id -> { at, fp, result }
  * 没有声明 `check` 的连接器永远算可用 —— 老账本一条都不用改。
  * 有声明就跑那条命令，**退出码 0 才算有**；失败把 stderr 的最后一句话留给界面。
  */
-export function available(entry) {
+export function available(entry, { fresh = false } = {}) {
   const c = entry?.check;
   if (!c) return { ok: true };
   const fp = JSON.stringify(c);
   const hit = availCache.get(entry.id);
-  if (hit && hit.fp === fp && Date.now() - hit.at < AVAIL_TTL) return hit.result;
+  /* `fresh`（2026-12-03）：**用户刚装了软件**、或者刚拨开关，要他此刻的真相。
+     60 秒缓存只该省掉"进页/重画"那种没人主动发问的检查 —— 用它去回答
+     "我刚装完，怎么还是未连接"，用户只会以为班底没长眼。 */
+  if (!fresh && hit && hit.fp === fp && Date.now() - hit.at < AVAIL_TTL) return hit.result;
 
   let result;
   try {
@@ -215,9 +225,126 @@ export function available(entry) {
   return result;
 }
 
+/**
+ * 打开它的**本机桌面窗口**（2026-12-03，宝螺第一例）。
+ *
+ * 连接器背后可能是一款独立安装的桌面软件（宝螺）。用户在详情里点「打开面板」，
+ * 要的是"把那个软件的窗口叫出来"，**不是**再起一个 MCP 桥进程（那是无界面的）。
+ *
+ * 怎么找程序：跑它声明的 `check`（宝螺那条 `node bandi-baoluo.mjs --check` 的用途
+ * 正是打印程序绝对路径），取最后一行。找不到就照实说，不猜路径。
+ *
+ * 起法：`detached` + `unref`，stdio 全忽略 —— 窗口是**它自己的**，班底退出/重启不该
+ * 把它带走。**不带任何参数**：带上 bridge 参数就变成 MCP 桥（无窗口），正好是要避开的那条路。
+ */
+/**
+ * 这台机器上**已经有它的窗口**了吗（2026-12-03 实测教训）。
+ *
+ * 宝螺这种 Electron 打包版没有单实例锁：直接 spawn 第二个 exe，会真的叠出第二个窗口
+ * （实测点了「打开面板」，任务管理器里多出一个 9308 + 三个子进程，两个「宝螺」窗口）。
+ * 用户按的是"把窗口叫出来"，不是"再开一个"。所以起之前先看有没有**可见的**窗口。
+ *
+ * 判据用 .NET 的 `MainWindowHandle`（2026-12-03 第二次修，见下），不再靠窗口标题：
+ *   ① 第一版读 `tasklist /V` 的 Window Title，认为没窗口时那列是 `N/A`。
+ *   ② 实际中文 Windows 写的是「**暂缺**」—— 于是"只有后台服务进程"被当成"窗口开着"，
+ *      用户点了「打开面板」只收到一句"已经开着，去任务栏找"，可任务栏里根本没有它
+ *      （2026-12-03 19:28 用户截图："他说宝螺开着，哪里开着了"）。实测那三个进程
+ *      `MainWindowHandle` 全是 0，`tasklist` 三行标题全是「暂缺」。
+ *   ③ 现在只认 MainWindowHandle ≠ 0：隐藏/离屏窗口（宝螺 --service 那个抖音窗口）不算，
+ *      最小化的窗口算（它确实在那儿，叫到前面就行）。跟系统语言无关。
+ * 拿不到结论（PowerShell 被拦/没有）就回落到 tasklist，并把各语言版的"无标题"都排除；
+ * 两边都失败就当没开，照旧 spawn —— 宁可多重开一个，也别让"点了没反应"。
+ */
+function hasVisibleWindow(exePath) {
+  if (process.platform !== 'win32') return false;
+  const file = path.basename(String(exePath ?? ''));
+  if (!file) return false;
+  const name = file.replace(/\.exe$/i, '').replace(/[^\w.-]/g, '');   // 塞进 PowerShell 单引号串，先洗一遍
+  if (!name) return false;
+  try {
+    const out = execFileSync('powershell', [
+      '-NoProfile', '-NonInteractive', '-Command',
+      `@(Get-Process -Name '${name}' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }).Count`,
+    ], {
+      timeout: 6000,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf8',
+    });
+    const n = Number(String(out).trim());
+    if (Number.isFinite(n)) return n > 0;
+  } catch { /* 走下面的 tasklist 兜底 */ }
+  try {
+    const out = execFileSync('tasklist', ['/FI', `IMAGENAME eq ${file}`, '/V', '/FO', 'CSV', '/NH'], {
+      timeout: 4000,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf8',
+    });
+    /* CSV 列序：Image Name, PID, Session Name, Session#, Mem Usage, Status,
+       User Name, CPU Time, Window Title —— 标题在第 9 列（索引 8）。
+       "没有标题"的写法随语言变：英文 N/A、中文「暂缺」、繁体「不適用」…… 统一当空。 */
+    const NO_TITLE = /^(n\/a|暂缺|不適用|不适用|-)$/i;
+    return String(out).split(/\r?\n/).some((line) => {
+      const cols = line.match(/"([^"]*)"/g) ?? [];
+      const title = (cols[8] ?? '').replace(/"/g, '').trim();
+      return title && !NO_TITLE.test(title);
+    });
+  } catch {
+    return false;
+  }
+}
+
+export async function openDesktopApp(entry) {
+  const c = entry?.check;
+  if (!c?.command) return { error: '这条连接器没写清它的程序在哪，打不开' };
+  let out = '';
+  try {
+    const l = launcher(c);
+    out = execFileSync(l.command, l.args, {
+      timeout: c.timeoutMs ?? 8000,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: process.env,
+      encoding: 'utf8',
+    });
+  } catch {
+    return { error: '这台电脑上没找到它 —— 先装好再打开' };
+  }
+  const exe = String(out ?? '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean).pop() ?? '';
+  if (!exe || !fs.existsSync(exe)) return { error: '没找到它的程序文件 —— 可能已经被卸掉了' };
+  /* 已经开着就别再 spawn（它没有单实例锁，会叠出第二个窗口）—— 让它自己出来就好 */
+  if (hasVisibleWindow(exe)) return { ok: true, already: true };
+  /* 起的这一下要**把 Electron 的"节点模式"开关洗掉**（2026-12-03 实测）：
+     若父进程环境里有 `ELECTRON_RUN_AS_NODE=1`（在 Electron 宿主里跑 node、或从某些 IDE/
+     调试器里起的班底，都会有），spawn 出去的 Baoluo.exe 会把自己当普通 node 跑，
+     读完命令行就静默退出 —— 任务管理器里看不到新进程，窗口更是没有，而我们还回"打开了"。
+     `NODE_OPTIONS` 一并去掉：打包版 Electron 不认那些选项，会在 stderr 刷一句警告。
+     这三个变量对"启动别人家的 GUI"没有意义，删掉最干净。 */
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  delete env.ELECTRON_NO_ATTACH_CONSOLE;
+  delete env.NODE_OPTIONS;
+  try {
+    const child = spawn(exe, [], { detached: true, stdio: 'ignore', windowsHide: false, env });
+    child.on('error', () => { /* 起不来的话，下面那轮确认会照实报 */ });
+    child.unref();
+  } catch (err) {
+    return { error: `打不开：${err?.message ?? err}` };
+  }
+  /* 起来之后**确认一眼窗口真的在**（2026-12-03 用户："他说宝螺开着，哪里开着了"）。
+     这一步是"别撒谎"的兜底：spawn 成功只代表进程派发出去了 —— 上面那条 ELECTRON_RUN_AS_NODE
+     的坑就是"派发成功、窗口没有、我们还回打开了"。等最多 4 秒（Electron 首帧通常 1–2 秒），
+     看得到带窗口的进程才回 ok；看不到就说没起来，让人知道该去看安全软件/重装。 */
+  for (let i = 0; i < 8; i += 1) {
+    await new Promise((r) => setTimeout(r, 500));
+    if (hasVisibleWindow(exe)) return { ok: true, opened: true };
+  }
+  return { error: '进程起来了，但没看到窗口 —— 可能被安全软件拦了，或它自己退了；再点一次看看' };
+}
+
 /** 新增或改一条。返回 { connector } 或 { error, warnings } */
-export function saveEntry(id, patch = {}) {
-  if (!isValidId(id)) return { error: '名字只能用字母、数字、下划线、连字符，1–32 位' };
+export function saveEntry(id, patch = {}) {  if (!isValidId(id)) return { error: '名字只能用字母、数字、下划线、连字符，1–32 位' };
 
   const current = get(id);
   const merged = normalize(id, { ...(current ?? {}), ...patch, id });
@@ -243,12 +370,15 @@ export function setEnabled(id, enabled) {
  * 按 patch 重算一遍；这里只是记一个事实，不该有能力改动配置。
  * 卡片第三行「简述接过来的能力」就吃这个（旧的 note 是手写的，会过期）。
  */
-export function setTools(id, tools) {
+export function setTools(id, tools, toolDocs = []) {
   const saved = readSaved();
   if (!saved[id]) return { ok: false };
   saved[id].tools = Array.isArray(tools) ? tools.map(String).filter(Boolean) : [];
+  saved[id].toolDocs = (Array.isArray(toolDocs) ? toolDocs : [])
+    .filter((d) => d && d.name)
+    .map((d) => ({ name: String(d.name), desc: String(d.desc ?? '').slice(0, 200) }));
   writeSaved(saved);
-  return { ok: true, tools: saved[id].tools };
+  return { ok: true, tools: saved[id].tools, toolDocs: saved[id].toolDocs };
 }
 
 
@@ -286,6 +416,8 @@ export function publicList() {
       runtimes: e.runtimes,
       failOnStartup: e.failOnStartup,
       tools: e.tools,
+      // 每个工具的一句话（2026-12-03）：详情里列"能做哪些事"，只给件数等于没说
+      toolDocs: e.toolDocs,
       /* 本机到底有没有它（2026-12-01）：没装时界面要照实说，别让用户对着空卡猜 */
       available: av.ok,
       checkError: av.ok ? '' : (av.reason ?? ''),
@@ -494,19 +626,58 @@ const PROBE_TTL = 60_000;
  *
  * 只做 stdio。http 那条要引第三方 MCP 客户端，先不做，如实报出来。
  */
-export function probe(id, { timeoutMs = 20000 } = {}) {
+/**
+ * 结束一次探测拉起的进程。
+ *
+ * 探测是两级结构：`cmd.exe /c node <启动器>`，启动器再去 spawn 被探测的软件本身
+ * （宝螺、SSH 桥…）。Windows 上 `child.kill()` 只作用于**直接子进程**，孙进程会
+ * 活下来变成孤儿 —— 2026-12-03 的实报就是这样：宝螺那侧每次失败留下一个完整
+ * 窗口进程，用户机器上累积到 56 个，占内存还占着端口。
+ *
+ * 所以失败时用 `taskkill /T /F` 连整棵树一起收；成功时只轻轻收掉启动器，
+ * 因为被调用方按设计是常驻的（宝螺的 headless 服务就常驻在 8765）。
+ */
+function killChildTree(child, keepGrandchildren) {
+  if (!child?.pid) return;
+  if (!keepGrandchildren && process.platform === 'win32') {
+    try {
+      execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+        timeout: 5000,
+      });
+      return; // 整棵都收了，不用再 kill
+    } catch {
+      /* taskkill 被拦或进程已退 —— 退回下面那刀 */
+    }
+  }
+  try {
+    child.kill();
+  } catch {
+    /* 已经退了 */
+  }
+}
+
+export function probe(id, { timeoutMs = 20000, force = false } = {}) {
   const e = get(id);
   if (!e) return Promise.resolve({ ok: false, error: '没有这条连接器' });
   if (e.transport !== 'stdio') {
     return Promise.resolve({ ok: false, error: '只探得了 stdio 类型；http 类型的探测还没做' });
   }
-  /* 本机前置没通过（2026-12-01）：不用起进程，直接把原因给界面 —— 比干等 20 秒强 */
-  const av = available(e);
-  if (!av.ok) return Promise.resolve({ ok: false, error: av.reason || '本机没找到它' });
+  /* 本机前置没通过（2026-12-01）：不用起进程，直接把原因给界面 —— 比干等 20 秒强。
+     但**缓存说"没装"不算数**（2026-12-03）：用户装完软件回来，缓存里还压着一分钟前的
+     结论，拿它挡人就等于"装完还是不认"。所以命中失败结论时再 fresh 核一遍（跑一次
+     check，几十毫秒），核完结果自身会写回缓存，后面就一致了。`force` 更是直接 fresh。 */
+  let av = available(e, { fresh: force });
+  if (!av.ok && !force) av = available(e, { fresh: true });
+  if (!av.ok) return Promise.resolve({ ok: false, available: false, error: av.reason || '本机没找到它' });
   // 探针结果短缓存（2026-11-22）：连接器卡片要显示版本号后会反复探 —— 60s 内同一条
   // 直接回缓存，不重复拉起进程。只缓存成功；失败下次照常真探。
+  //
+  // `force`（2026-12-03）：**用户刚拨开开关**时必须真连一次 —— 他要的是"现在通不通"，
+  // 不是"一分钟前通不通"。缓存只该省掉进页/重画那类"没人主动发问"的探测。
   const hit = probeCache.get(id);
-  if (hit && Date.now() - hit.at < PROBE_TTL) return Promise.resolve(hit.data);
+  if (!force && hit && Date.now() - hit.at < PROBE_TTL) return Promise.resolve(hit.data);
 
   // 引用型凭据：从**本进程**的环境解析（子进程也是这么继承的）。缺了直接说，别等它起不来
   const env = { ...process.env };
@@ -538,11 +709,13 @@ export function probe(id, { timeoutMs = 20000 } = {}) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      try {
-        child.kill();
-      } catch {
-        /* 已经退了 */
-      }
+      /* 收尾分两种，不要一律 child.kill()（2026-12-03 修）：
+         · 成功 —— 只收启动器（桥）本身。它拉起来的**服务进程要留着常驻**，
+           收掉就得每次重起；桥下次会先探端口，发现已在就直接复用。
+         · 失败 —— 连整棵进程树一起收。Windows 上 child.kill() 只管得到直接子进程
+           （cmd.exe），启动器再 spawn 出去的孙进程会变成孤儿：宝螺就是这么在用户
+           机器上堆到 56 个进程的 —— 每点一次「连接」多一个窗口，永不退出。 */
+      killChildTree(child, result.ok);
       if (result.ok) probeCache.set(id, { at: Date.now(), data: result });
       resolve({ ...result, command: `${l.command} ${l.args.join(' ')}`.trim() });
     };
@@ -584,8 +757,17 @@ export function probe(id, { timeoutMs = 20000 } = {}) {
         } else if (msg.id === 1 && msg.error) {
           done({ ok: false, error: `握手被拒：${msg.error.message}` });
         } else if (msg.id === 2) {
-          const tools = (msg.result?.tools ?? []).map((t) => t.name);
-          done({ ok: true, tools, serverInfo: handshakeInfo });
+          const listed = Array.isArray(msg.result?.tools) ? msg.result.tools : [];
+          /* 名字 + 一句话（2026-12-03）：只记名字，界面就只能报"13 件事"，用户问"哪 13 件"没法答。
+             description 是连接器自己写的，照抄；截断只为别把整份说明书塞进账本。 */
+          const tools = listed.map((t) => String(t?.name ?? '')).filter(Boolean);
+          const toolDocs = listed
+            .filter((t) => t?.name)
+            .map((t) => ({ name: String(t.name), desc: String(t.description ?? '').replace(/\s+/g, ' ').trim().slice(0, 200) }));
+          /* 握上手 = 它确实在这台机器上：顺手把前置检查的缓存改成「有」，
+             免得下一次拉列表又回一句「没装」（那是 60s 前的旧结论，跟眼前的事实相反）。 */
+          if (e.check) availCache.set(e.id, { at: Date.now(), fp: JSON.stringify(e.check), result: { ok: true } });
+          done({ ok: true, available: true, tools, toolDocs, serverInfo: handshakeInfo });
         }
       }
     });

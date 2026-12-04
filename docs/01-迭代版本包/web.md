@@ -3289,3 +3289,204 @@ auto，而是让描述框吃满 560px 里的剩余空间：`flex:1 1 auto; min-h
   所以没有"装完再提示"的收尾，也不设超时兜底。
 
 `js/update.mjs` 动了，`sw.js` → v390。
+
+## 2026-12-03 连接器卡：状态标签只说「已连接 / 未连接」
+
+用户："启用停用这个状态标签不该保留，保留是不是已连接未连接 —— 开关已经看得出来启用停用了。
+打开开关的时候，它不去读缓存，直接去测一下是不是连通的。"
+
+- `js/connectors.mjs` 的 `plgConnCardHTML`：卡上那枚标签永远是 **已连接 / 未连接** 两态
+  （停用 → 灰色「未连接」，title 说明是开关关着；没装 → 红色「未连接」，title 说明本机没装）；
+  不再另印「已停用」，也不再拿「没装」当状态文案 —— 开关本身已经表达了启停。
+- 开关**拨开**时带 `probe: true`：服务端 `PATCH /api/connectors/:id` 收到就 `probe(id, { force: true })`
+  真连一次（绕开 60s 探针缓存），结论随响应回来，界面立刻写「已连接 / 未连接」；
+  期间标签先显示「检测中…」。拨关清掉上次结论（断开了不该还挂「已连接」）。
+- 进页 / 重画那一轮仍是原来的后台探测 + 缓存 —— 那条逻辑没问题，不动。
+- `sw.js` → v391（`js/connectors.mjs` 动了）。
+
+### 追加（同日）：13 件事 → 13 个工具，并把清单列出来
+
+用户看详情卡："你把这 13 件事列出来啊。有 13 件事吗？你是不是文案写错了？"
+
+- 数字没错，口径错了：13 是**工具个数**，其中 `job_status` / `job_list` / `job_cancel` /
+  `list_capabilities` 是查作业/取消这类管理工具，宝螺自己对外只说「能干 9 件事」。
+  `toolsBrief` 改成「接过 N 个工具」，不再说"件事"。
+- 探针多记一份 `toolDocs`（`{name, desc}`，desc 取 MCP `tools/list` 的 description，
+  截 200 字）；账本 `normalize` / `setTools` / `publicList` 同步带上。
+- 详情卡把清单逐条列出来（每行取 description 的第一句，原始工具名只进 `title`）；
+  卡片第三行仍只报件数。
+- 没装（`available === false`）时不摆工具清单 —— 连都连不上，说"接过 13 个工具"等于吹牛。
+- 清单里宝螺那句「宝螺为独立安装的桌面软件，装完即可用（默认目录或自定义目录都能自动找到）」删掉
+  （用户："这个文案去掉"）。详情里的说明**只认清单**：清单删了就不再回落账本里安装当时抄下的旧文案。
+- 连接器详情窗 `#plgDlg` 最小高度 230 → 340（用户："详情卡高度增加"）——
+  删掉那句说明后，没装/没连上的详情只剩描述 + 下载指引 + 一排按钮，230 上下顶得太紧。
+- `sw.js` → v395。
+
+### 同日再改：底部空白（用户："页面UI对应调整，现在底部一片空白"）
+
+340 只是把 dialog 撑高了，form 还是内容高 —— 多出来的空白落在 form 之下，
+动作条被顶在中间、下面空一大截。两处一起改（`style-machine.css`）：
+
+- 最小高度从 `#plgDlg[open]`（dialog）挪到 `#plgDlg > form`：dialog 留 `fit-content`，
+  body（flex:1）才吃得到多余高度，动作条被 `margin-top:auto` 钉到底。
+- 下限 340 → **300**：340 是"撑盒子"那版的数，薄内容在里面浮着；300 + 居中更饱满。
+- 正文 `#plgDlgBody` 改 flex 列，首块 `margin-top:auto`、末块 `margin-bottom:auto`，
+  多出来的高度上下摊平、内容竖直居中。用 auto 边距而不是 `justify-content:center` ——
+  内容超高（十几个工具）时后者会把顶部推出滚动区，auto 边距在空间不足时自动算 0。
+- `sw.js` → v396。
+
+### 同日三改：详情里那 13 条清单撤掉（用户："把那 13 条清单去掉"）
+
+- `js/connectors.mjs` 的 `openPlgDetail('conn')`：不再铺 `toolDocs` 那串逐行清单，
+  只留一句「接过 N 个工具」（`toolsBrief`，末尾的冒号一并去掉）。
+- 前端随之不再回写 `c.toolDocs`（两处 probe 回写只剩 `c.tools`）；
+  账本里仍记着工具名与说明 —— 排障时用，界面不再展示。
+- `js/connjson.mjs` 的 `toolsBrief` 注释同步：只报件数，别再往详情里塞清单。
+- `sw.js` → v397。
+
+### 同日四改：正文不再竖直居中（用户圈图："这个间隙太大，减小"）
+
+上一条的"首块 margin-top:auto / 末块 margin-bottom:auto"会把多余高度的一半分到标题下方，
+标题跟产品头断开一截。改成**正文顶到标题下**（`#plgDlgBody` 回归普通块级滚动），
+多余的几十像素留在动作条上方，贴着分隔线读作内边距。
+
+- 删掉 `#plgDlgBody { display:flex }` 与两条 auto 边距规则。
+- 最终竖向：标题条 20px 上 / 6px 下 → 产品头 8px → 正文 → 动作条。
+- `sw.js` → v398。
+
+### 同日五改：卡上两枚「未连接」（用户截图："重复"）
+
+- 根因：「本机没装」那一支画的「未连接」忘了挂 `data-connstatus`，后台探测失败后
+  `querySelector('[data-connstatus]')` 摘不到它，于是又追加一枚 —— 卡上并排两枚。
+- 修：那一支补上 `data-connstatus="bad"`；后台补标签前改成把带该属性的**全部**清掉。
+- 顺带：`probeConnVersions` 跳过 `available === false` 的连接器 —— 本机都没装，
+  探一次只是白拉一个进程。
+- `sw.js` → v399。
+
+### 2026-12-03 软件卡：右上角「取消」+ 安装进度只占一行
+
+用户截的是「插件 › 公开」里一张装到一半的卡："这地方加个去掉按钮。底部的安装状态展示一行就行。"
+按钮语义当场确认：**取消这次安装**。
+
+- 卡片（`js/connectors.mjs` `swCardHTML`）：`busy` 时右上角不再是空的，给一颗「取消」
+  （`.ext-cancel`，灰字无底色，跟「更新」同高）。点了 `DELETE /api/install/tasks/:id`，
+  重画后卡片退回「没装」。
+- 进度一行：新增 `tailBrief()` —— 把输出末行里的网址整段掐掉（原来那行是
+  `下载（1/2）： https://gh-proxy.com/https://github.com/...`，又长又技术），
+  剩下的再超长用 `.plg-desc-1line` 省略号收尾。卡片、详情、轮询三处统一走它。
+- 服务端：`routes/localTasks.mjs` 加了 `ACTIVE`（taskId → 中断器）与 `cancelLocalTask()`，
+  `DELETE /api/install/tasks/:id` 走它。绿色包那条用 `AbortController` 中断下载
+  （`externals-install.mjs` 的 `installDist` 多收一个 `signal`，解压前再查一次 aborted）；
+  命令式那条 kill 进程 + Windows `taskkill /T` 收子进程。收尾状态记 `cancelled`。
+- `publicNodeTask().done` 认 `cancelled`（少认这一种，界面会永远当它"还在跑"）。
+- `security/route-policy.mjs` 登记 `localTasks.cancel`。
+- `sw.js` → v400。
+
+### 2026-12-03 软件详情：底栏「已是最新版本」撤掉，换成「移除」
+
+用户圈住左下角那行「✓ 已是最新版本（v1.3.0）」："这个去掉，加一个移除按钮。"
+
+- **撤掉「已是最新」**（`js/connectors.mjs` 的 `paintLatest`）：查到没有新版就不在底栏留字。
+  头部「更新」灰着 + 产品名右边版本胶囊已经说明它是新的。点「检查更新」查完确实是最新时
+  改弹一句 toast 作回执（否则点完什么都没变，像没点上）。**「发现新版本」那条照旧留着**。
+- **「移除」按钮**：底栏最左（删除类动作靠左、离主操作远），`.danger`，仅装了的才给。
+  确认框写明"程序删掉、账号通道这些数据留在本机，重装回来还能接着用"。
+- 底栏结构改成：`移除 | 更新结果 | .dlg-act-right(打开管理页 / 打开官网)`，
+  右侧那组用 `margin-left:auto` 顶住；`.sw-upd` 去掉原来的 `margin-right:auto`。
+- 服务端新增 `POST /api/local/externals/remove`（`routes/local.mjs` + `security/local-policy.mjs`）：
+  先 `externalsRun.stop`（不是班底起的进程会拒绝，报"先自己停掉"），再
+  `externals-install.mjs` 的 `removeInstalled` —— 先改名成 `.removed-*` 再删（Windows 上被当
+  工作目录时 rm 会 EBUSY，改名只要根没被锁），删不掉也不影响"已经没装"（`resolveManageDir`
+  只看 `externals/<id>`）；顺手清上次剩的 `.removed-*` / `.staging-*`。账本里那条开关置 false。
+- **数据目录 `externals/<id>-data` 不动**：账号池、通道、用量都在那儿，删了不可逆。
+- `sw.js` → v401。
+
+#### 追加：检查更新时底栏不再重复一句
+
+用户截图：头部按钮已变「检查中…」，底栏还写着「正在检查更新…」—— 同一件事说两遍。
+
+- `js/connectors.mjs` 的 `runCheck`：不再往 `[data-ext-upd-result]` 写这行转圈文案，
+  只把**上一次的结论**收起来（别让旧的「发现新版本」挂着），结果出来交给 `paintLatest` 画。
+- `sw.js` → v402。
+
+### 2026-12-03 连接器详情：移除靠左，右边加「打开面板」
+
+用户："这个按钮放左边，右边加一个按钮：打开面板。点击之后可以打开宝螺的桌面窗口。"
+
+- **移除靠左**（`js/connectors.mjs` `openPlgDetail('conn')`）：底栏拆成 `actsLeft`（移除）
+  + `.dlg-act-right`（主操作）两段，右侧那组 `margin-left:auto` 顶住。删除类动作离主操作远一点。
+- **「打开面板」**：清单条目声明 `app`（宝螺加了 `"app": { "label": "打开面板" }`，
+  `catalog.mjs` 的 `normalizeApp` 归一）才显示 —— echo / filesystem 这些只有进程没有窗口，不给。
+  本机没装（`led.available === false`）就灰着。点了不关详情，起失败弹一句话。
+- **服务端 `POST /api/connectors/:id/open`**（`routes/connector.mjs` + `route-policy.mjs`
+  的 `connector.open`）：跑这条连接器声明的 `check` 拿程序绝对路径（宝螺那条 `--check`
+  本来就是干这个的），取最后一行 → 文件在 → `spawn(exe, [], {detached, stdio:'ignore'})`
+  **不带任何参数**（带 bridge 参数会变成无窗口的 MCP 桥，正好是要避开的那条路），
+  `unref` —— 窗口是它自己的，班底退出不带走它。找不到回 409 E1044，说人话。
+- `.dlg-act-right` 从 `#plgDlg.is-ext` 作用域提成通用规则（两处详情复用）。
+- `sw.js` → v403。
+
+### 2026-12-03 连接器「装完却不认」：检测链路重做 + 开关不过就拨回
+
+用户："我安装了宝螺，这个地方怎么去检测呢？我的想法是开关打开的时候先查是否安装宝螺、
+能否连上，如果连不上就不能打开。你觉得怎么样？"
+
+**为什么装完了还显示未连接**（三颗钉子，全是我自己钉的）：
+1. 服务端 `probe()` 里 `available(e)` 吃 60s 前置缓存 —— 装完再探，仍回"没找到"。
+2. 前端 `probeConnVersions` 有一条 `available === false 就不探`（当天早些为省一次进程加的），
+   它把路堵死：列表里的旧结论永不翻篇，于是永远不进探测队列、永远"未连接"。
+3. 详情里"连接结论"那一行在「没装 / 停用」时整行不打印，装完回来看不到任何东西、
+   也没有可按的地方 —— 只能靠刷新页面撞运气。
+
+**改法**
+- `connectors.mjs`：`available(entry, { fresh })`；`probe()` 在缓存说"没装"时**再核一遍**
+  （跑一次 check，几十毫秒），`force` 直接 fresh；握手成功顺手把前置缓存写成 `ok`，
+  并回 `available: true`。
+- `routes/connector.mjs`：`PATCH` 带 `probe: true` 且探不通时**服务端回滚** `enabled:false`
+  并回 `{ enabled:false, rolledBack:true, probe }` —— 不只靠前端拨开关，界面崩了账本也不留脏。
+- `js/connectors.mjs`：
+  - 删掉那条"没装就不探"；探针结果回写 `c.available`，卡片/详情立刻翻篇。
+  - 开关：探不通 → 明确区分「这台电脑上没找到它」和「没连上」两句，开关留在关的位置。
+  - 详情新增一行：`连接正常 · v1.4.2` / `连不上：原因` / `这台电脑上没找到它` / `已停用` / `还没检测过`，
+    右侧一颗**「重新检测」**（`[data-conn-recheck]`）—— 走 `POST /probe {force:true}`，
+    结果写回内存后**就地重开这张详情**（`openPlgDetail(kind,id)`，`dlg.open` 时不再 showModal）。
+  - 「打开面板」**不再因为没装而禁用**：它是补救路（把软件窗口叫出来），灰掉会成死结
+    （没启动 → 连不上 → 不能打开面板 → 永远连不上）。
+- `connectors.mjs` 的 `openDesktopApp` 加 `hasVisibleWindow()`：宝螺这种 Electron 打包版
+  **没有单实例锁**，实测点一次「打开面板」真的叠出第二个窗口（多一个 9308 + 3 个子进程）。
+  起之前用 `tasklist /FI IMAGENAME eq X.exe /V /FO CSV` 看 Window Title 列，有标题就回
+  `{ ok:true, already:true }`，界面说"已经开着，去任务栏叫到前面"。
+- 冒烟新增 ④c：装一条必然握不上手的（`node -e process.exit(1)`），`PATCH{enabled:true,probe:true}`
+  必须回 `enabled:false + rolledBack:true`，且账本里也是 false。
+- `sw.js` → v404。
+
+#### 追加：状态对不上（用户截图：toast"连上了"，卡上"检测中…"、详情"还没检测过"）
+
+根因是我在「重新检测」成功那一支写了 `delete S.connProbe[id]` —— 等于把"连上了"记成
+"没有结论"。这套渲染里 **没有结论 = 检测中 / 还没检测过**，于是三处各说各话。
+
+- 成功改成 `S.connProbe[id] = { ok: true }`（跟探针队列一致），版本与工具件数照旧回写。
+- 卡片那枚「检测中…」改成**有据才说**：只有真发起了探测（新标记 `S.connProbing[id]`，
+  `probeConnVersions` 发起时置、`.finally` 摘）才显示；否则就是「未连接」，
+  title 写"还没检测过 —— 打开开关或点详情里的「重新检测」"。这样任何一条探测不回来，
+  也不会永远转圈。
+- `sw.js` → v405。
+
+#### 追加：运行时从「这台机器」拆出来，成为独立分节（2026-12-03 用户："把运行时单独拉出来作为设置的一个子菜单"）
+
+「运行时」（装了哪些 agent CLI、接没接、什么版本）原来夹在「这台机器」页中间，处在
+「远程连接」和「数据管理」之间 —— 翻机器信息要被一排开关挡，改运行时又要先滚过三块只读卡。
+两件事本来不是一类：**机器是"这台机器是什么"，运行时是"它现在能干什么活"**。
+
+- 左栏「本机」组：`偏好设置 / 这台机器 / 运行时`。分节 key 也理顺了：`machine` = 这台机器，
+  `runtimes` = 运行时（这个名字以前是"这台机器"占着的，因为它当年就是运行时页）。
+  聊天气泡里那句「设置 → 运行时」的链接（`data-goto-runtimes`）现在正好落在运行时页。
+- 「这台机器」页只留机器的只读事实与维护动作：本机信息 / 维护与诊断 / 远程连接 / 数据管理。
+  页面不再拉 `/api/devices`（只服务运行时那一块），少一次请求、少一处失败分支。
+- 运行时页 = `connectors.mjs` 的 `renderRuntimePage()`，整节仍是 `machine.mjs` 的
+  `paintLocalRuntimes`（识别 / 开关 / 增删 / 就地重画全在里面，一行逻辑没重写）。
+- 手机左栏不列「运行时」（`NARROW_HIDDEN`，与数据备份同档的重管理）；但**隐藏 ≠ 打不开**：
+  `settingsSections({ includeHidden: true })` 做路由白名单，深链接照样能进那页，不会被兜底
+  甩回「偏好设置」。
+- 旧路由：`about` / `backup` 改指向 `machine`（版本、诊断、数据备份都在那页）。
+- `sw.js` → v415。

@@ -59,7 +59,9 @@ export function bookMirrorFirst() {
     writeMirrorFirst(true);
     return true;
   }
-  return false;
+  // 2026-12-03：国内镜像默认开启（新装 / 新用户从此处进来；老用户在 config.json 里
+  // 已存显式 true/false 的走上面 pref !== null 那行，不受影响）。
+  return true;
 }
 
 export function setBookMirrorFirst(on) {

@@ -119,6 +119,20 @@ const CONN_COLORS = {
   'echo-local': '#12a5b0',      // 青蓝 —— 声呐
   baoluo: '#d64545',            // 珊瑚红 —— 媒体全链路
 };
+
+/**
+ * 安装进度那一行：服务端的输出末行常常是
+ * `下载（1/2）： https://gh-proxy.com/https://github.com/shepherd-chenxs/...` ——
+ * 后半截网址对用户没用，还会把卡撑成两行。这里把它掐掉，只留"做到第几步"。
+ * （2026-12-03 用户："底部的安装状态展示一行就行"）
+ */
+function tailBrief(t) {
+  return taskTail(t)
+    .replace(/https?:\/\/\S+/g, '')   // 网址整段去掉
+    .replace(/[：:]\s*$/, '')         // 网址去掉后只剩一个冒号，一并收掉
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 const CAT_COLORS = {
   开发: '#4285f4', 生产力: '#d29922', 运维: '#1a7f64', 个人: '#bf3989',
   panel: '#8250df', connector: '#f0883e', 软件: '#2da44e',
@@ -530,19 +544,28 @@ export function plgConnCardHTML(c) {
   const desc = publicCatalog().find((x) => x.id === c.id)?.description || c.note || toolsBrief(c.tools) || (c.transport === 'streamable-http' ? '连到远端服务的连接器' : '装在这台电脑上的连接器');
   /* 连接状态（2026-12-01 用户："这个是联通的吗？我看不出来啊"）：
      开关开着不等于连得上，得把结论直接写在卡上，别让人从版本号去猜。
-     探针结果在 S.connProbe（后台 probeConnVersions 写进来）。 */
+     探针结果在 S.connProbe（后台 probeConnVersions 写进来）。
+     2026-12-03 用户："启用停用这个状态标签不该保留，保留是不是已连接未连接 —— 开关已经
+     看得出来启用停用了。" 所以这枚标签**只说连接**，永远是「已连接 / 未连接」两态；
+     开关关着就是未连接（灰色，title 说明是停用导致的），不再另印一枚「已停用」。 */
   const probe = S.connProbe?.[c.id];
   const status = !c.enabled
-    ? '<span class="set-tag">已停用</span>'
+    ? `<span class="set-tag" data-connstatus="off" title="已停用 —— 打开右上角开关才会去连">未连接</span>`
     : c.available === false
-      ? '<span class="set-tag" style="color:var(--bad);border-color:var(--bad)">没装</span>'
+      ? '<span class="set-tag" data-connstatus="bad" style="color:var(--bad);border-color:var(--bad)" title="这台电脑上没装它">未连接</span>'
       : c.transport !== 'stdio' || c.builtin
         ? ''
         : probe?.ok
           ? '<span class="set-tag" data-connstatus="ok" style="color:var(--ok);border-color:var(--ok)">已连接</span>'
           : probe
             ? `<span class="set-tag" data-connstatus="bad" style="color:var(--bad);border-color:var(--bad)" title="${esc(probe.error ?? '')}">未连接</span>`
-            : '<span class="set-tag" data-connstatus="waiting">检测中…</span>';
+            /* 「检测中…」必须**有据**（2026-12-03 用户截图："状态对不上"）。
+               原来只要没有结论就写「检测中…」，于是结论被误删/还没探的那一刻，卡片会
+               永远转圈，而详情却在说"还没检测过" —— 同一件事两个说法。
+               现在只有真的发起了探测（S.connProbing）才这么说；否则就是"还没测过 = 未连接"。 */
+            : S.connProbing?.[c.id]
+              ? '<span class="set-tag" data-connstatus="waiting">检测中…</span>'
+              : '<span class="set-tag" data-connstatus="bad" style="color:var(--bad);border-color:var(--bad)" title="还没检测过 —— 打开开关或点详情里的「重新检测」">未连接</span>';
   const tags = [
     `<span class="set-tag">${c.transport === 'stdio' ? '本机' : '云端'}</span>`,
     status,
@@ -696,9 +719,13 @@ function swCardHTML(e, probedList) {
   ]
     .filter(Boolean)
     .join('');
-  /* 在装的时候，说明文字那行**就地变成进度**（输出末行），跟「这台机器」页同一套玩法 */
+  /* 在装的时候，说明文字那行**就地变成进度**（输出末行），跟「这台机器」页同一套玩法。
+     进度只占**一行**（2026-12-03 用户："底部的安装状态展示一行就行"）：网址被 tailBrief
+     掐掉，剩下的再超长就省略号收尾，不再把卡撑成两行。 */
   const desc = busy
-    ? `<span data-ext-tail="${esc(e.id)}">${esc(t.running ? `安装中… ${taskTail(t)}` : `排队中… ${taskTail(t) || '（等这台机器空出手）'}`)}</span>`
+    ? `<span class="plg-desc-1line" data-ext-tail="${esc(e.id)}">${esc(
+        t.running ? `安装中… ${tailBrief(t)}`.trim() : `排队中… ${tailBrief(t) || '（等这台机器空出手）'}`,
+      )}</span>`
     : esc(e.note);
   /* 卡右上角：没装给安装钮；装过的可托管那条给「启用」开关（2026-11-29 用户："卡片上加一个开关"，
      之后又说"这个按钮改成启用禁用……跟 edge 里的拓展插件那样"）。
@@ -707,11 +734,19 @@ function swCardHTML(e, probedList) {
   const updateBtn = hasUpdate && !busy
     ? `<button class="btn-sm ext-upd" data-ext-update="${esc(e.id)}">更新</button>`
     : '';
-  const tail = !installed && !busy
-    ? ibtn(`data-ext-install="${esc(e.id)}"`)
-    : installed && m
-      ? `${updateBtn}<label class="switch sm ext-sw" title="启用"><input type="checkbox" data-ext-sw="${esc(e.id)}"${m.enabled ? ' checked' : ''} /><span></span></label>`
-      : updateBtn;
+  /* 正在装的时候，右上角给一颗「取消」（2026-12-03 用户圈着右上角："这地方加个去掉按钮"，
+     选定语义 = 取消这次安装）。原来这个位置空着 —— 装到一半（尤其卡在下载）谁也停不下来，
+     只能等 15 分钟超时。取消后任务记 cancelled，卡片退回"没装"，安装钮重新出现。 */
+  const cancelBtn = busy && t?.id
+    ? `<button class="btn-sm ext-cancel" data-ext-cancel="${esc(t.id)}" title="取消这次安装">取消</button>`
+    : '';
+  const tail = busy
+    ? cancelBtn
+    : !installed
+      ? ibtn(`data-ext-install="${esc(e.id)}"`)
+      : installed && m
+        ? `${updateBtn}<label class="switch sm ext-sw" title="启用"><input type="checkbox" data-ext-sw="${esc(e.id)}"${m.enabled ? ' checked' : ''} /><span></span></label>`
+        : updateBtn;
   return `<div class="plg-card plg-card-click sw-card" data-plgview="ext:${esc(e.id)}" title="点击看详情">
     <div class="sw-head">
       <div class="plg-ico${e.icon ? ' plg-ico-img' : ''}"${e.icon ? '' : ` style="--ico-c:${CAT_COLORS.软件}"`}>${e.icon ? `<img src="${esc(e.icon)}" alt="" />` : PLG_ICONS.软件}</div>
@@ -933,7 +968,7 @@ export function openPlgDetail(kind, id) {
     const t = S.extSoftware?.tasks?.[id] ?? null;
     const busy = !p?.installed && !!t && !t.done;
     if (busy) {
-      bits.push(`<div class="plg-meta" data-ext-tail="${esc(id)}">${t.running ? '安装中…' : '排队中…'} ${esc(taskTail(t))}</div>`);
+      bits.push(`<div class="plg-meta plg-desc-1line" data-ext-tail="${esc(id)}">${t.running ? '安装中…' : '排队中…'} ${esc(tailBrief(t))}</div>`);
     } else if (t?.status === 'failed') {
       bits.push(`<div class="plg-warn">上次安装没成：${esc(taskTail(t) || t.output?.slice(-200) || '（没有输出）')}</div>`);
     } else if (t?.status === 'done' && !p?.installed) {
@@ -1031,10 +1066,11 @@ export function openPlgDetail(kind, id) {
             + `<span class="sw-upd-txt">发现新版本 <b>v${esc(String(latest))}</b>`
             + `${busyUpd ? '<span class="sw-upd-cur">· 正在更新中…</span>' : ''}</span>`;
         } else {
-          slot.hidden = false;
-          slot.className = 'sw-upd sw-upd-ok';
-          slot.innerHTML = `<span class="sw-upd-badge">✓</span>`
-            + `<span class="sw-upd-txt">已是最新版本${p?.version ? `（v${esc(String(p.version))}）` : ''}</span>`;
+          /* 「✓ 已是最新版本（v1.3.0）」不再常驻底栏（2026-12-03 用户圈图：\"这个去掉\"）——
+             头部那颗「更新」灰着、产品名右边的版本胶囊已经在说"它是新的"，这行只是噪声。
+             底栏那块地方让给「移除」。 */
+          slot.hidden = true;
+          slot.innerHTML = '';
         }
       }
       if (!headTools) return;
@@ -1054,17 +1090,24 @@ export function openPlgDetail(kind, id) {
       btn.disabled = true;
       const old = btn.textContent;
       btn.textContent = '检查中…';
+      /* 底栏不再同步写一句「正在检查更新…」（2026-12-03 用户截图："重复了，下面的去掉"）——
+         转圈已经在这颗按钮上（检查中…），底栏再写一遍是同一件事说两遍。
+         这里只把**上一次的结论**收起来（别让旧的"发现新版本"挂着），结果出来再由 paintLatest 画。 */
       const slot = form.querySelector('[data-ext-upd-result]');
       if (slot) {
-        slot.hidden = false;
-        slot.className = 'sw-upd';
-        slot.innerHTML = '<span class="sw-upd-txt">正在检查更新…</span>';
+        slot.hidden = true;
+        slot.innerHTML = '';
       }
       try {
         const r = await api('/api/local/externals/updates?force=1');
         S.extLatest = r?.updates ?? {};
         const latest = S.extLatest[id] ?? null;
         paintLatest(latest);
+        /* 底栏那行"已是最新"撤掉之后，点「检查更新」查完若是新的，得有一句回执 ——
+           否则转了一圈、什么都没变，看着像没点上。 */
+        if (latest && cmpVer(latest, p?.version) <= 0) {
+          toast(`已是最新版本${p?.version ? `（v${p.version}）` : ''}`);
+        }
         /* 卡墙重画：卡片上的「更新」按钮跟着这次结果出现/消失（弹窗开着，重画的是它背后的列表） */
         if (latest && cmpVer(latest, p?.version) > 0) await repaintExtensions();
       } catch (err) {
@@ -1103,10 +1146,14 @@ export function openPlgDetail(kind, id) {
       ${bits.join('')}
       ${warn}
       <div class="dlg-actions">
-        ${/* 更新结果落到底栏左侧（2026-12-01 用户："发现新版本文案显示在左下角"）——
-             不再占正文一整条横幅；margin-right:auto 顶住右边那排动作 */''}
+        ${/* 左下角换人（2026-12-03 用户："这个去掉，加一个移除按钮"）：
+             原来常驻的「✓ 已是最新版本」撤掉，位置让给「移除」—— 删除类动作靠左、离主操作远点。
+             装了的才给；没装的没什么可移除的。 */''}
+        ${p?.installed ? `<button class="danger" data-dlg-act="ext-remove"${busyUpd ? ' disabled' : ''} title="${busyUpd ? '它正在更新 —— 等装完再移除' : '从这台机器上删掉它的程序（账号、通道这些数据留着）'}">移除</button>` : ''}
+        ${/* 更新结果落到底栏左半边（2026-12-01 用户："发现新版本文案显示在左下角"）——
+             只在**查到新版**时出现；「已是最新」不再占位（见 paintLatest）。 */''}
         <div class="sw-upd" data-ext-upd-result hidden></div>
-        ${acts}
+        <div class="dlg-act-right">${acts}</div>
       </div>
     `;
     const bar = body.querySelector('.dlg-actions');
@@ -1114,7 +1161,29 @@ export function openPlgDetail(kind, id) {
     bar?.querySelectorAll('[data-dlg-act]').forEach((el) => {
       el.onclick = async () => {
         const act = el.dataset.dlgAct;
-        if (act === 'ext-install') {
+        if (act === 'ext-remove') {
+          /* 移除 = 把这台机器上的**程序**删掉，数据目录（账号池、通道、用量）留着 ——
+             跟安装时"程序 / 数据分开"是同一条口径：重装回来还是原来那份配置。
+             服务端删之前会先停掉班底起的那个进程；不是班底起的会回一句"先自己停掉"。 */
+          const ok = await askConfirm({
+            title: `移除${e.label}`,
+            body: `将从这台机器上删掉${e.label}的程序。它的账号、通道这些数据留在本机，以后重新装上还能接着用。是否继续？`,
+            ok: '移除',
+            danger: true,
+          });
+          if (!ok) return;
+          el.disabled = true;
+          try {
+            await post('/api/local/externals/remove', { id });
+            dlg.close();
+            toast(`已移除${e.label}。`);
+            await repaintExtensions();
+            renderList();
+          } catch (err) {
+            el.disabled = false;
+            toast(err.message, 'error');
+          }
+        } else if (act === 'ext-install') {
           dlg.close();
           await installSoftware(id, null);
         } else if (act === 'ext-panel') {
@@ -1188,7 +1257,10 @@ export function openPlgDetail(kind, id) {
      老用户看到的就是上一版）。 */
   const cat = publicCatalog().find((x) => x.id === c.id) ?? null;
   const desc = (led ? cat?.description : c.description) ?? '';
-  const note = (led ? cat?.note : c.note) ?? c.note ?? '';
+  /* 说明只认清单（2026-12-03 用户："这句文案去掉"）：账本里的 note 是**安装当时**抄下来的
+     清单文案，清单删了它还在，老用户会一直看到上一版。所以有清单条目就以清单为准（没有就不显示），
+     只有清单里没有的个人连接器才回落到账本自己的 note。 */
+  const note = cat ? cat.note ?? '' : c.note ?? '';
   /* 前置软件的下载指引（2026-12-03 用户："宝螺要专门去下载，连接器里应该给出下载指引"）。
      只在**本机还没装**时出现：已装的（led 且 available）不再劝人下载。
      只给一条链接、不做安装按钮 —— 这里是连接器，替另一款软件装东西会喧宾夺主。
@@ -1202,13 +1274,29 @@ export function openPlgDetail(kind, id) {
       </div>`
     : '';
   let acts = '';
+  let actsLeft = '';
   let ledgerBits = '';
+  let headTitle = `<b>${esc(c.label)}</b>`;
+  let headTags = `<span class="set-tag">${c.transport === 'stdio' ? '本机' : '云端'}</span>`;
+  let headRight = '';   // 头部最右：连接器是个启停开关（2026-12-03 用户："详情卡也放个开关"）
   if (led) {
-    /* 装了的：弹窗里只剩移除。启停已上卡片右上角的开关（2026-11-22 用户：
+    /* 装了的：左边只剩移除。启停已上卡片右上角的开关（2026-11-22 用户：
        "里面的控制按钮可以去掉了"）—— 同一件事不再摆两处，免得一个入口改了另一个人不知道。
        文案用「移除」不用「卸载」（2026-12-01 用户："因为是连接器，用卸载这个词容易理解成
-       卸载软件"）—— 移除的只是这条接线记录，不删任何软件。 */
-    acts = `<button class="danger" data-dlg-act="uninstall">移除</button>`;
+       卸载软件"）—— 移除的只是这条接线记录，不删任何软件。
+       **2026-12-03 用户："这个按钮放左边"** —— 删除类动作靠左、离主操作远一点，
+       右边留给「打开面板」这类正向动作。 */
+    actsLeft = `<button class="danger" data-dlg-act="uninstall">移除</button>`;
+    /* 「打开面板」（2026-12-03 用户："右边加一个按钮：打开面板。点击之后可以打开宝螺的
+       桌面窗口"）：连接器背后是**独立安装的桌面软件**时，把那个软件自己的窗口叫出来。
+       只给清单里声明了 `app` 的连接器（echo / filesystem 这些只有进程，没有窗口）。
+       **不因为「没装」把它灰掉**（2026-12-03 改）：这按钮是**补救路**（把软件自己的窗口叫出来），
+       灰了就成死结 —— 没启动软件 → 连不上 → 不能打开面板 → 永远连不上。
+       没装的时候点它，服务端会回一句"这台电脑上没找到它"，界面照实转达。 */
+    const appLabel = cat?.app?.label ?? '';
+    acts = appLabel
+      ? `<button class="primary" data-dlg-act="open-app" title="${led.available === false ? '还没装它 —— 点了会把软件窗口叫出来（装好后才叫得动）' : '打开它自己的桌面窗口'}">${esc(appLabel)}</button>`
+      : '';
     /* **详情只说人话**（2026-11-22 用户："不要展示技术性或者路径这些，用户是不懂技术的普通人"）。
        原来这里铺了五行技术内部件，全撤：
          · 完整启动命令（`E:\...\electron.exe E:\...\bridge.cjs`）
@@ -1216,25 +1304,46 @@ export function openPlgDetail(kind, id) {
          · 工具原始名（`baoluo_parse_link`…，英文+下划线，对用户是乱码）
          · 凭据键名（`ELECTRON_RUN_AS_NODE（已写死）`）
          · source.kind（`local`，纯内部字段）
-       能力件数保留 —— 那是用户唯一关心的"它能干什么"。 */
-    const nTools = (led.tools ?? []).filter(Boolean).length;
-    /* 连接结论（2026-12-01 用户："这个是联通的吗？我看不出来啊"）：详情里也给一句，
-       和卡上的标签同一份数据（probeConnVersions 写的 S.connProbe）。 */
+       能力件数（"接过 13 个工具"）也撤了 —— 2026-12-03 用户："这个文案去掉"。件数对用户
+       不构成信息：知道 13 个和知道 3 个，都改变不了他"用不用它"的决定；工具名与说明仍留在
+       账本里排障用。 */
+    /* 2026-12-03 用户："你把那 13 条清单去掉" —— 详情里只报件数，不再逐条列工具。
+       那份清单（每条工具自己写的一句说明）是当天早些时候加的，摆出来之后详情被拉得
+       又长又碎，还都是"查作业/取消作业"这种管理工具。工具名与说明仍留在账本里排障用。 */
+    /* 状态从"整行句子"回收成标签（2026-12-03 用户："重新检测按钮放到宝螺标题右边，
+       已连接和版本标签放本机标签右边"）—— 详情头部跟卡片用同一套视线：
+         名称 + 重新检测
+         [本机][已连接][v1.4.2]
+       两处看到的是同一排东西，不用再在详情里认第二套说法。长原因（连不上的报错、
+       停用的缘由）退到 title，悬停才看，不再占正文一行。 */
     const probe = S.connProbe?.[led.id];
-    const connStatus =
-      !led.enabled || led.available === false
-        ? ''
+    const ver = S.connVersion?.[led.id];
+    const chipBad = (tip) => `<span class="set-tag" data-connstatus="bad" style="color:var(--bad);border-color:var(--bad)" title="${esc(tip)}">未连接</span>`;
+    const connChip = led.available === false
+      ? chipBad('这台电脑上没找到它')
+      : !led.enabled
+        ? '<span class="set-tag" data-connstatus="off" title="已停用 —— 打开开关或点名称右边的「重新检测」才会去连">未连接</span>'
         : probe?.ok
-          ? `<div class="plg-meta" style="color:var(--ok)">连接正常${S.connVersion?.[led.id] ? ` · v${esc(String(S.connVersion[led.id]))}` : ''}</div>`
+          ? '<span class="set-tag" data-connstatus="ok" style="color:var(--ok);border-color:var(--ok)">已连接</span>'
           : probe
-            ? `<div class="plg-warn">连不上：${esc(probe.error ?? '原因不明')}</div>`
-            : '';
-    ledgerBits = `
-      ${led.available === false && !needDl ? `<div class="plg-warn">${esc(led.checkError || '本机没找到它 —— 先装好再打开开关。')}</div>` : ''}
-      ${connStatus}
-      ${nTools ? `<div class="plg-meta">${esc(toolsBrief(led.tools))}</div>` : ''}
-      ${(led.warnings ?? []).map((w) => `<div class="plg-warn">${esc(w)}</div>`).join('')}
-      ${led.enabled ? '' : '<div class="plg-warn">已停用 —— 只是暂时没接给数字员工用；打开卡片右上角的开关就恢复。</div>'}`;
+            ? chipBad(probe.error ?? '连不上')
+            : S.connProbing?.[led.id]
+              ? '<span class="set-tag" data-connstatus="waiting">检测中…</span>'
+              : chipBad('还没检测过 —— 关掉再拨开开关就会真连一次');
+    /* 「重新检测」已撤（2026-12-03 用户："去掉重新检测按钮"）：它和开关是同一件事的两颗入口 ——
+       拨开开关本来就是绕开缓存真探一次（`probe:true`）。留两颗按钮只会让人挑。 */
+    headTitle = `<b>${esc(c.label)}</b>`;
+    headTags = [
+      `<span class="set-tag">${c.transport === 'stdio' ? '本机' : '云端'}</span>`,
+      connChip,
+      ver ? `<span class="set-tag" data-connver="1">v${esc(String(ver))}</span>` : '',
+    ].filter(Boolean).join('');
+    /* 开关（2026-12-03 用户："详情卡也放个开关"）：卡上那颗的镜像，语义完全一致 ——
+       拨开=真探一次、连不上就回弹；拨关=断开。同一份 `applyConnToggle`。 */
+    headRight = `<label class="switch sm" title="${led.enabled ? '启用中 —— 关掉就不再接线' : '已停用 —— 打开就重新接线'}">
+        <input type="checkbox" data-conn-toggle="${esc(led.id)}" ${led.enabled ? 'checked' : ''} /><span></span>
+      </label>`;
+    ledgerBits = `${(led.warnings ?? []).map((w) => `<div class="plg-warn">${esc(w)}</div>`).join('')}`;
   } else {
     acts = `<button class="primary" data-dlg-act="install">安装</button>`;
   }
@@ -1242,24 +1351,58 @@ export function openPlgDetail(kind, id) {
     <div class="plg-d-head">
       ${icoChip(plgIconFor(c), plgColorFor(c))}
       <div class="plg-d-who">
-        <div class="plg-title"><b>${esc(c.label)}</b></div>
-        <div class="plg-tags">${led && !led.enabled ? '<span class="set-tag">已停用</span>' : ''}<span class="set-tag">${c.transport === 'stdio' ? '本机' : '云端'}</span></div>
+        <div class="plg-title">${headTitle}</div>
       </div>
+      ${headRight}
     </div>
+    ${headTags ? `<div class="plg-tags">${headTags}</div>` : ''}
     ${desc ? `<div class="plg-desc">${esc(desc)}</div>` : ''}
     ${req}
     ${dlHtml}
     ${note ? `<div class="plg-meta">${esc(note)}</div>` : ''}
     ${ledgerBits}
     ${led ? '' : (c.warnings ?? []).map((w) => `<div class="plg-warn">${esc(w)}</div>`).join('')}
-    <div class="dlg-actions">${acts}</div>
+    <div class="dlg-actions">${actsLeft}${acts ? `<div class="dlg-act-right">${acts}</div>` : ''}</div>
   `;
+  /* 详情里那颗开关（2026-12-03 用户："详情卡也放个开关"）：跟卡上同一份逻辑，拨完就地重开
+     这张详情 —— 开关自身和标签（已连接/未连接/版本）都从最新结论重画，别停在旧状态上。 */
+  body.querySelectorAll('[data-conn-toggle]').forEach((el) => {
+    el.onchange = async () => {
+      const cid = el.dataset.connToggle;
+      /* 拨开先给「检测中…」：真探最长 20s，这段时间开关已经在上、标签还写着「未连接」，自相矛盾。 */
+      if (el.checked) {
+        const chip = body.querySelector('.plg-tags [data-connstatus]');
+        if (chip) chip.outerHTML = '<span class="set-tag" data-connstatus="waiting">检测中…</span>';
+      }
+      await applyConnToggle(el);
+      if (dlg.open) openPlgDetail(kind, cid);
+    };
+  });
+
   /* 同上：动作条搬进 form 后要在 bar 上查，不能在 body 上查（否则按钮没监听） */
   const bar = body.querySelector('.dlg-actions');
   if (bar) form.appendChild(bar);
   bar?.querySelectorAll('[data-dlg-act]').forEach((el) => {
     el.onclick = async () => {
       const act = el.dataset.dlgAct;
+      /* 打开它的桌面窗口（2026-12-03）：**不关详情** —— 窗口刚弹出来，人可能还想回头看一眼
+         这里的状态；起失败了就地弹一句话。 */
+      if (act === 'open-app') {
+        el.disabled = true;
+        try {
+          const r = await post(`/api/connectors/${encodeURIComponent(c.id)}/open`, {});
+          /* already（2026-12-03）：它已经在跑了，只是窗口在别处/被别的窗口盖住 ——
+             别骗人说"打开了"，也别再起一个（宝螺没单实例锁，会叠出第二个窗口）。
+             服务端回 ok 是**确认过窗口真的在**才回来的（2026-12-03 晚），所以这下敢说"出来了"；
+             起不来会走 catch 把原因说清楚（以前是先弹"打开了"、再让人对着空桌面找）。 */
+          toast(r?.already ? `${c.label}已经开着 —— 去任务栏把它叫到前面就行。` : `打开了 —— ${c.label}的窗口已经出来了。`);
+        } catch (err) {
+          toast(err.message, 'error');
+        } finally {
+          el.disabled = false;
+        }
+        return;
+      }
       if (act === 'uninstall') {
         if (!(await confirmDo(`移除「${c.label}」？数字员工下次运行就用不到它了。`))) return;
       }
@@ -1285,7 +1428,9 @@ export function openPlgDetail(kind, id) {
       }
     };
   });
-  dlg.showModal();
+  /* 已经开着就不要再 showModal —— 对 open 状态的 dialog 再调会抛 InvalidStateError。
+     「重新检测」是就地重画这张窗（同 kind 同 id），走的正是这条路。 */
+  if (!dlg.open) dlg.showModal();
 }
 
 
@@ -1350,6 +1495,12 @@ const CONN_VER_TTL = 5 * 60 * 1000;
 export async function probeConnVersions() {
   if (S.connTab === 'catalog') return;   // 清单卡没有账本条目，没得探
   const targets = (S.connectors ?? []).filter((c) => {
+    if (!c.enabled) return false;                           // 已停用就不探 —— 省一次子进程拉起、也避免「已停用 + 未连接」重复
+    /* 2026-12-03 用户："我安装了宝螺，这个地方怎么去检测呢？"——
+       上一版这里有一条 `available === false 就不探`（想省一次进程），它把路堵死了：
+       用户装完软件，列表里的 available 还是旧结论「没装」，于是永远不进探测队列，
+       永远「未连接」。本机装没装**自己能变**，只有真探一次才知道 —— 这一行撤掉。
+       代价是没装的连接器会多起一次子进程（几毫秒就失败），换来"装完立刻认"。 */
     if (c.builtin || c.transport !== 'stdio') return false;   // 内置的不上卡墙；http 探不了
     const at = S.connVersionAt?.[c.id];
     return !at || Date.now() - at > CONN_VER_TTL;
@@ -1357,6 +1508,10 @@ export async function probeConnVersions() {
   for (const c of targets) {
     S.connVersionAt = S.connVersionAt ?? {};
     S.connVersionAt[c.id] = Date.now();                       // 先记时间戳，防并发重复探
+    /* 真正发起探测的那一刻才挂「检测中…」（2026-12-03）：卡上那枚标签据此显示，
+       没有这个标记就不许写"检测中"，免得永远转圈。finally 里一定摘掉。 */
+    S.connProbing = S.connProbing ?? {};
+    S.connProbing[c.id] = true;
     post(`/api/connectors/${encodeURIComponent(c.id)}/probe`, {})
       .then((r) => {
         const ok = !!r?.ok;
@@ -1365,6 +1520,13 @@ export async function probeConnVersions() {
            「已连接 / 未连接」，不能只看开关。 */
         S.connProbe = S.connProbe ?? {};
         S.connProbe[c.id] = ok ? { ok: true } : { ok: false, error: String(r?.error ?? '').trim() || '连不上' };
+        /* 工具件数也回写（2026-12-03）：卡上那句「接过 N 个工具」读的是 c.tools。
+           （每条工具的说明 `toolDocs` 前端不再用 —— 详情里那份清单已按用户要求撤掉。） */
+        if (ok) c.tools = Array.isArray(r?.tools) ? r.tools : c.tools;
+        /* 「装没装」这个结论也跟着这一次真探走（2026-12-03）：探成功 = 它就在本机，
+           列表里那份「没装」的旧结论必须一起翻篇，否则详情还挂着"请先在本机完成安装"、
+           卡片还印着"这台电脑上没装它"。反过来探失败且服务端说没找到，也照实改掉。 */
+        if (r && typeof r.available === 'boolean') c.available = r.available;
         if (ok && ver) {
           S.connVersion = S.connVersion ?? {};
           S.connVersion[c.id] = ver;
@@ -1372,7 +1534,11 @@ export async function probeConnVersions() {
         if (!ok) delete S.connVersionAt[c.id];   // 失败放开，下次进页再试
         const tags = document.querySelector(`[data-plgview="conn:${c.id}"] .plg-tags`);
         if (!tags) return;
-        tags.querySelector('[data-connstatus]')?.remove();   // 先摘掉「检测中…」
+        /* 先摘掉卡上已有的那枚状态（「检测中…」/「未连接」）。
+           2026-12-03 用户截图："重复" —— 卡上有两枚「未连接」。原因是「本机没装」那一支
+           忘了挂 data-connstatus，`querySelector` 摘不到它，探测失败后又**追加**了一枚。
+           现在所有状态标签都带这个属性，这里也改成清干净（不只摘第一枚），双保险。 */
+        tags.querySelectorAll('[data-connstatus]').forEach((el) => el.remove());
         if (ok) {
           tags.insertAdjacentHTML('beforeend', '<span class="set-tag" data-connstatus="ok" style="color:var(--ok);border-color:var(--ok)">已连接</span>');
           if (ver && !tags.querySelector('[data-connver]')) {
@@ -1387,7 +1553,86 @@ export async function probeConnVersions() {
       })
       .catch(() => {
         delete S.connVersionAt[c.id];                         // 请求本身失败，下次进页再试
+      })
+      .finally(() => {
+        if (S.connProbing) delete S.connProbing[c.id];         // 不管成没成，「检测中…」到此为止
       });
+  }
+}
+
+/**
+ * 连接器的启停开关 —— 卡上和详情里共用这一份（2026-12-03 用户："详情卡也放个开关"）。
+ * 只改账本那一行；**不平移整页** —— 成功后就地重画卡墙（跟运行时开关同一条"别闪"的经验）。
+ *
+ * 拨开这一次带 `probe: true`（服务端绕开 60s 探针缓存真连一次，结论随响应回来），
+ * 期间卡上标签先显示「检测中…」；拨关就清掉上一次的连接结论 —— 断开了不该还挂着「已连接」。
+ * 进页/重画那一轮仍是原来的后台探测 + 缓存（那条逻辑没问题，不动）。
+ * 返回值不用看：失败路径自己拨回开关、自己 toast、自己重画。
+ */
+async function applyConnToggle(el) {
+  const id = el.dataset.connToggle;
+  const enabled = el.checked;
+  const card = el.closest('.plg-card');
+  const setCardStatus = (html) => {
+    const tags = card?.querySelector('.plg-tags');
+    if (!tags || !html) return;
+    const cur = tags.querySelector('[data-connstatus]');
+    if (cur) cur.outerHTML = html;
+    else tags.insertAdjacentHTML('afterbegin', html);
+  };
+  if (enabled) {
+    setCardStatus('<span class="set-tag" data-connstatus="waiting">检测中…</span>');
+    el.disabled = true;          // 探测最长 20s，别让人连点出第二个进程
+  }
+  try {
+    const r = await api(`/api/connectors/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(enabled ? { enabled, probe: true } : { enabled }),
+    });
+    const c = S.connectors.find((x) => x.id === id);
+    /* 账本以服务端回的为准（2026-12-03）：拨开但没连上时，服务端已经把 enabled 回滚成
+       false 并在响应里带 `enabled:false` —— 这里若还照 `enabled` 记 true，界面会显示
+       一个账本里并不存在的"开"。 */
+    if (c) c.enabled = r && typeof r.enabled === 'boolean' ? r.enabled : enabled;
+    S.connProbe = S.connProbe ?? {};
+    S.connVersionAt = S.connVersionAt ?? {};
+    if (enabled) {
+      const p = r?.probe;
+      if (p) {
+        S.connProbe[id] = p.ok ? { ok: true } : { ok: false, error: String(p.error ?? '').trim() || '连不上' };
+        /* 「装没装」以这一次真探为准（2026-12-03 用户："开关打开的时候先查是否安装宝螺、
+           能否连上，如果连不上就不能打开"）。探失败时服务端会带 available:false + 原因。 */
+        if (c && typeof p.available === 'boolean') c.available = p.available;
+        /* 刚探到的工具件数顺手写回内存里的那一条：卡上「接过 N 个工具」读的是 c.tools，
+           不回写的话要等下一次整页拉取才更新。 */
+        if (p.ok && c) c.tools = Array.isArray(p.tools) ? p.tools : c.tools;
+        const ver = String(p.serverInfo?.version ?? '').trim();
+        if (p.ok && ver) S.connVersion = { ...(S.connVersion ?? {}), [id]: ver };
+        S.connVersionAt[id] = Date.now();   // 刚真探过，重画后的后台探测别再来一遍
+        if (!p.ok) {
+          /* **连不上就不留着"开"**（2026-12-03 用户的口径）：服务端已回滚账本，
+             这里只负责把话说清楚 —— 是"没装"还是"装了没连上"，两句不同的话。 */
+          const said = String(p.error ?? '').trim() || '原因不明';
+          delete S.connProbe[id];
+          delete S.connVersionAt[id];
+          toast(p.available === false
+            ? `没打开：这台电脑上没找到它 —— ${said}`
+            : `没打开：没连上 —— ${said}`, 'error');
+          paintConnBody();
+          return;
+        }
+      }
+    } else {
+      delete S.connProbe[id];
+      delete S.connVersionAt[id];          // 下次打开开关/进页重新探
+    }
+    paintConnBody();
+  } catch (err) {
+    el.checked = !enabled; // 没存上就把开关拨回去，别让人以为真停了
+    el.disabled = false;
+    toast(err.message, 'error');
+    paintConnBody();
   }
 }
 
@@ -1411,25 +1656,17 @@ export function wirePlugins() {
   });
 
   /* 连接器卡右上角的启停开关（2026-11-22 用户："这里放一个开关控制启用停用"）。
-     只改账本那一行；**不平移整页** —— 成功后就地重画卡墙（跟运行时开关同一条"别闪"的经验）。 */
+     只改账本那一行；**不平移整页** —— 成功后就地重画卡墙（跟运行时开关同一条"别闪"的经验）。
+
+     2026-12-03 用户："打开开关的时候，它不去读缓存，直接去测一下是不是连通的。"
+     所以**拨开**这一次带 `probe: true`（服务端绕开 60s 探针缓存真连一次，结论随响应回来），
+     期间标签先显示「检测中…」；拨关就清掉上一次的连接结论 —— 断开了不该还挂着「已连接」。
+     进页/重画那一轮仍是原来的后台探测 + 缓存（那条逻辑没问题，不动）。
+
+     2026-12-03 用户："详情卡也放个开关" —— 同一颗开关现在卡上和详情各有一枚，
+     逻辑抽成 `applyConnToggle(el)` 一份，两处都调它，别写成两套会慢慢分岔的代码。 */
   root.querySelectorAll('[data-conn-toggle]').forEach((el) => {
-    el.onchange = async () => {
-      const id = el.dataset.connToggle;
-      const enabled = el.checked;
-      try {
-        await api(`/api/connectors/${encodeURIComponent(id)}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ enabled }),
-        });
-        const c = S.connectors.find((x) => x.id === id);
-        if (c) c.enabled = enabled;
-        paintConnBody();
-      } catch (err) {
-        el.checked = !enabled; // 没存上就把开关拨回去，别让人以为真停了
-        toast(err.message, 'error');
-      }
-    };
+    el.onchange = () => applyConnToggle(el);
   });
 
   /* 软件卡右上角那颗「启用」开关（2026-11-29 用户："卡片上加一个开关" → 之后改成启用/禁用）。
@@ -1516,6 +1753,25 @@ export function wirePlugins() {
     };
   });
 
+  /* 卡片右上角「取消」（2026-12-03）：装到一半想停 —— DELETE 掉那件任务，
+     服务端中止下载/杀掉安装进程，状态记 cancelled；这里重画一次，卡片退回"没装"。 */
+  root.querySelectorAll('[data-ext-cancel]').forEach((el) => {
+    el.onclick = async (ev) => {
+      ev.stopPropagation();
+      const id = el.dataset.extCancel;
+      el.disabled = true;
+      try {
+        await api(`/api/install/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        toast('已取消这次安装。');
+        await repaintExtensions();
+        renderList();
+      } catch (err) {
+        el.disabled = false;
+        toast(err.message, 'error');
+      }
+    };
+  });
+
   watchBusySoftware();
 
   root.querySelectorAll('[data-manual]').forEach((el) => {
@@ -1563,7 +1819,7 @@ function watchBusySoftware() {
           toast(`「${name}」没装成：${why}`, 'error');
         }
       } else {
-        const line = `${next.running ? '安装中…' : '排队中…'} ${taskTail(next)}`.trim();
+        const line = `${next.running ? '安装中…' : '排队中…'} ${tailBrief(next)}`.trim();
         for (const el of document.querySelectorAll(`[data-ext-tail="${CSS.escape(family)}"]`)) el.textContent = line;
       }
     }
@@ -1725,8 +1981,8 @@ export const CRUMB_GO = {
   projects: (id) => openProjectsPage(id ?? undefined),
   board: () => openTaskBoard(),
   // 这台机器页（旧的设备详情页 / CLI 详情页已撤，都回到这里）
-  devices: () => renderRuntimes(),
-  device: () => renderRuntimes(),
+  devices: () => renderMachinePage(),
+  device: () => renderMachinePage(),
   // 设置子页（技能等）的面包屑回设置首页
   settings: () => openSettings('prefs'),
   // 技能详情的面包屑回技能列表
@@ -1765,32 +2021,32 @@ export function breadcrumb(items) {
  * 开/关由开关本身表达，"改了要点重启"由上面那句说明承担 —— 卡上不再有第三句话。
  */
 
-export async function renderRuntimes() {
+/* 名字与实际对齐（2026-12-03）：运行时拆成自己的页之后，这个名字再叫 renderRuntimes
+   就是在骗人 —— 它画的是「这台机器」。改名 renderMachinePage，调用方（settings 的分发、
+   面包屑、machine.mjs 的兜底）一并改。 */
+export async function renderMachinePage() {
   return renderDeviceList();
 }
 
 
 
-/* 「这台机器」页 —— 本机信息 + 维护与诊断 + 远程连接 + 运行时 + 数据管理。
+/* 「这台机器」页 —— 本机信息 + 维护与诊断 + 远程连接 + 数据管理。
    2026-12-02：「关于」整页并进来，左栏不再有第二个入口。版本 / 机器名 / 实例 /
    服务地址原来在「关于」画一份、这页顶部的摘要行又画一份；现在收成顶部一张
    「本机信息」只读卡，桌面与手机同一份 DOM，机器的事只在一处说。
    同日再收一次口：「上次备份」不是机器事实，是数据管理的状态 —— 从本机信息卡
-   挪到「数据管理」区，跟备份快照列表同源（那边本来就拉 /api/local/backups）。 */
+   挪到「数据管理」区，跟备份快照列表同源（那边本来就拉 /api/local/backups）。
+   2026-12-03：「运行时」整块搬出去成了左栏自己的分节（renderRuntimePage）——
+   这页回归"机器的只读事实 + 维护动作"，别再往里塞会长会变的东西。 */
 
 export async function renderDeviceList() {
   // 左栏只写「设置」（在 openSettings 里），这一页的标题「这台机器」在右页头
   $('settingsView').innerHTML = rtLoading('这台机器');
 
-  let list = [];
-  try {
-    list = (await api('/api/devices')).devices;
-  } catch (err) {
-    $('settingsView').innerHTML = `${headRow('<b>这台机器</b>')}<div class="empty">${failHtml(err)}</div>`;
-    return;
-  }
-  // 这页不直接读 /api/lan：网络现状归「远程连接」卡（securityadmin.mjs）自己管。
-  const localDev = list.find((d) => d.kind === 'local');
+  /* 运行时那一块 2026-12-03 搬去自己的页了（见下面 renderRuntimePage），这页不再拉
+     /api/devices —— 本机信息全部来自 /api/hello，「远程连接」卡自己拉 /api/lan，
+     数据管理区自己拉 /api/local/backups。少一次请求，也少一处"哪个接口挂了"的分支。 */
+
 
   /*
    * 数据口径仍只有 /api/hello —— 服务端自己的答案，界面不写死版本字面量
@@ -1800,7 +2056,7 @@ export async function renderDeviceList() {
    *   · 「本机信息」只读卡两种形态都画 —— 它只是信息，没有要动手的地方；
    *     系统与版本**分开两行**（窄屏一行放不下 "Linux 6.8 x64 · 班底 v1.5"）。
    *     只放机器事实：产品 / 版本 / 系统 / 机器名 / 实例 / 服务地址。
-   *   · 运行时与数据备份（含「上次备份」）是**坐电脑上做的重管理**，手机不画
+   *   · 数据备份（含「上次备份」）是**坐电脑上做的重管理**，手机不画
    *     （2026-11-03 用户拍板 "手机只要一部分功能"）—— 不是藏，是根本不进 DOM。
    *     所以「上次备份」随数据管理区一起只在桌面出现，别再往本机信息卡里补一份。
    *   · 「检查更新」「打开日志目录」也都只在桌面给：前者点了会把主机上的班底
@@ -1852,7 +2108,7 @@ export async function renderDeviceList() {
            开/关 = netmode 的 remoteAccess 闸，渲染+接线都在 securityadmin.mjs 的
            mountRemoteAccessCard 里；不 await，别挡着下面两块先出来。 -->
       <div id="remoteMount"></div>
-      ${narrow ? '' : `<div id="rtMount"></div><div id="dmMount"></div>`}
+      ${narrow ? '' : '<div id="dmMount"></div>'}
     </div>`;
 
   /* 「远程连接」卡：页头下面第一块，不 await */
@@ -1863,8 +2119,38 @@ export async function renderDeviceList() {
    */
   document.dispatchEvent(new CustomEvent('mb-machine-wire'));
   if (narrow) return;   // 手机上就这三块：本机信息 + 维护与诊断 + 远程连接开关
-  /* 「运行时」区（2026-11-01 七改）：本机的「已安装」长在这页 —— 数据管理上面。不 await */
-  if (localDev) paintLocalRuntimes($('rtMount'), localDev.id).catch(() => {});
   /* 数据管理区：进页挂一次（里面的导出/导入按钮和快照列表跟模式无关，重挂反而白拉一遍接口） */
   renderBackupSection($('dmMount'));
+}
+
+/* 「运行时」页（2026-12-03 用户："把运行时单独拉出来作为设置的一个子菜单"）。
+ *
+ * 它原来长在「这台机器」页中间（远程连接 / 数据管理之间）。那页的标题是"机器的
+ * 事实"——版本、系统、机器名、地址、备份；运行时是**另一类东西**：这台机器上装了
+ * 哪些 agent CLI、接没接、版本多少，是自己会长、会变、要动手的一块。摆在同一页里，
+ * 用户翻"机器信息"时被一屏运行时开关挡着，改运行时又得先滚过三块只读卡。
+ *
+ * 数据与接线一个字没动：整节还是 machine.mjs 的 paintLocalRuntimes（识别 / 开关 /
+ * 增删全在里面，就地重画），这里只负责给它一个自己的页头和挂载点。
+ * 手机不列这一条（见 settings.mjs 的 NARROW_HIDDEN）—— 运行时是坐电脑上做的重管理；
+ * 但深链接（聊天气泡里的「设置 → 运行时」）照样能落进来，不能因为窄屏就白页。
+ */
+export async function renderRuntimePage() {
+  $('settingsView').innerHTML = rtLoading('运行时');
+  let list = [];
+  try {
+    list = (await api('/api/devices')).devices;
+  } catch (err) {
+    $('settingsView').innerHTML = `${headRow('<b>运行时</b>')}<div class="empty">${failHtml(err)}</div>`;
+    return;
+  }
+  const localDev = list.find((d) => d.kind === 'local');
+  $('settingsView').innerHTML = `
+    ${headRow('<b>运行时</b>')}
+    <div class="detail-body"><div id="rtMount"></div></div>`;
+  if (!localDev) {
+    $('rtMount').innerHTML = '<div class="empty">没认出这台机器的本机记录 —— 刷新一下再看。</div>';
+    return;
+  }
+  paintLocalRuntimes($('rtMount'), localDev.id).catch(() => {});
 }
