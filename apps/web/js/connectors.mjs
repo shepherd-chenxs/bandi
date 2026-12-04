@@ -2030,14 +2030,16 @@ export async function renderMachinePage() {
 
 
 
-/* 「这台机器」页 —— 本机信息 + 维护与诊断 + 远程连接 + 数据管理。
+/* 「这台机器」页 —— 本机信息 + 远程连接 + 数据管理。
    2026-12-02：「关于」整页并进来，左栏不再有第二个入口。版本 / 机器名 / 实例 /
    服务地址原来在「关于」画一份、这页顶部的摘要行又画一份；现在收成顶部一张
    「本机信息」只读卡，桌面与手机同一份 DOM，机器的事只在一处说。
    同日再收一次口：「上次备份」不是机器事实，是数据管理的状态 —— 从本机信息卡
    挪到「数据管理」区，跟备份快照列表同源（那边本来就拉 /api/local/backups）。
    2026-12-03：「运行时」整块搬出去成了左栏自己的分节（renderRuntimePage）——
-   这页回归"机器的只读事实 + 维护动作"，别再往里塞会长会变的东西。 */
+   这页回归"机器的只读事实 + 维护动作"，别再往里塞会长会变的东西。
+   2026-12-04：用户拍板「维护与诊断」（打开日志目录 / 复制诊断信息）对用户没啥用，
+   整节撤掉、不再渲染；服务端 /api/diagnostics* 两个接口保留，别处排障仍可调。 */
 
 export async function renderDeviceList() {
   // 左栏只写「设置」（在 openSettings 里），这一页的标题「这台机器」在右页头
@@ -2054,18 +2056,17 @@ export async function renderDeviceList() {
    *
    * 窄屏（手机）与桌面的分工（2026-12-02 P0）：
    *   · 「本机信息」只读卡两种形态都画 —— 它只是信息，没有要动手的地方；
-   *     系统与版本**分开两行**（窄屏一行放不下 "Linux 6.8 x64 · 班底 v1.5"）。
-   *     只放机器事实：产品 / 版本 / 系统 / 机器名 / 实例 / 服务地址。
+   *     只放用户看得懂的机器事实：产品 / 版本 / 机器名（2026-12-04 用户拍板：
+   *     系统 / 实例标识 / 服务地址对用户没意义，不再显示）。
    *   · 数据备份（含「上次备份」）是**坐电脑上做的重管理**，手机不画
    *     （2026-11-03 用户拍板 "手机只要一部分功能"）—— 不是藏，是根本不进 DOM。
    *     所以「上次备份」随数据管理区一起只在桌面出现，别再往本机信息卡里补一份。
-   *   · 「检查更新」「打开日志目录」也都只在桌面给：前者点了会把主机上的班底
-   *     关掉重装，后者是命令主机去开资源管理器，人正拿手机时开了没人看。
+   *   · 「检查更新」只在桌面给：点了会把主机上的班底关掉重装，人正拿手机时
+   *     看不了安装过程。
    */
   const narrow = document.body.classList.contains('mb-narrow');
   const hello = await api('/api/hello').catch(() => null);
   const canUpdate = !narrow && /^Windows/i.test(hello?.os ?? '');
-  const canOpenLogs = !narrow;
   const infoRow = (label, valueHtml) =>
     `<div class="set-row"><span class="set-label">${label}</span>${valueHtml}</div>`;
 
@@ -2074,7 +2075,10 @@ export async function renderDeviceList() {
     <div class="detail-body">
       <section class="set-sec">
         <div class="set-head"><b>本机信息</b><span class="set-tag">只读</span></div>
-        <div class="set-box">
+        <!-- 2026-12-04 用户拍板：卡内排版改宝螺「关于」页那种 —— 标签左列固定宽、
+             值紧跟其右、行间不画线。卡外标题保留，只换卡内（.info-card 专属样式，
+             不动全站 .set-row）。 -->
+        <div class="set-box info-card">
           ${infoRow('产品', '<div class="machine-data">班底 <span class="sub">自托管的多 agent 协作平台</span></div>')}
           ${infoRow('版本', `<div class="about-ver">
               <div class="about-ver-line">
@@ -2083,27 +2087,10 @@ export async function renderDeviceList() {
               </div>
               <p class="about-upd-note" id="machineUpdNote" hidden></p>
             </div>`)}
-          ${infoRow('系统', `<div class="machine-data">${esc(hello?.os || '未知')}</div>`)}
           ${infoRow('机器名', `<div class="machine-data">${esc(hello?.hostname || '—')}</div>`)}
-          ${infoRow('实例标识', `<div class="machine-data machine-addr">${esc(hello?.instanceId || '—')}</div>`)}
-          ${infoRow('服务地址', `<div class="machine-data machine-addr">${esc(location.origin)}</div>`)}
         </div>
       </section>
-      <section class="set-sec">
-        <div class="set-head"><b>维护与诊断</b></div>
-        <div class="set-box">
-          <div class="set-row">
-            <span class="set-label">日志</span>
-            ${canOpenLogs ? '<button type="button" class="btn-sm" id="machineOpenLogs">打开日志目录</button>' : ''}
-          </div>
-          <div class="set-row"><p class="hint">shell.log 记壳与升级，server.log 记控制面；两个都在数据目录里，和数据库同一个地方。</p></div>
-          <div class="set-row">
-            <span class="set-label">诊断信息</span>
-            <button type="button" class="btn-sm" id="machineCopyDiag">复制</button>
-          </div>
-          <div class="set-row"><p class="hint">版本、系统、服务地址、数据路径与日志清单 —— 一段文字，粘给谁都能看懂（不含任何凭据）。</p></div>
-        </div>
-      </section>
+      <!-- 「维护与诊断」2026-12-04 按用户拍板整节撤掉（对用户没啥用），别加回来。 -->
       <!-- 「远程连接」卡（2026-11-07 从旧安全页迁来；2026-11-08 起改纯运行期开关）：
            开/关 = netmode 的 remoteAccess 闸，渲染+接线都在 securityadmin.mjs 的
            mountRemoteAccessCard 里；不 await，别挡着下面两块先出来。 -->
@@ -2118,7 +2105,7 @@ export async function renderDeviceList() {
    * DOM 齐了就派事件，桌面手机两条分支都要走到 —— 别放在 narrow return 之后。
    */
   document.dispatchEvent(new CustomEvent('mb-machine-wire'));
-  if (narrow) return;   // 手机上就这三块：本机信息 + 维护与诊断 + 远程连接开关
+  if (narrow) return;   // 手机上就两块：本机信息 + 远程连接开关
   /* 数据管理区：进页挂一次（里面的导出/导入按钮和快照列表跟模式无关，重挂反而白拉一遍接口） */
   renderBackupSection($('dmMount'));
 }

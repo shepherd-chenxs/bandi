@@ -92,8 +92,9 @@ pub fn find_root() -> Option<PathBuf> {
 ///   2. 安装包资源目录 —— `tauri.conf.json` 的 `bundle.resources` 把 `binaries/node.exe`
 ///      放成了资源；Windows 上它就在 exe 旁边
 ///   3. 便携/开发布局：`<root>/apps/desktop/binaries/`、`<root>/runtime/`
-///   4. 都没有 → `None`，退回 PATH 上的 `node`
-///      （开发机上够用；**用户机器上不该走到这一步**，走到了就是安装包漏带了）
+///   4. 都没有 → `None`，由 `launch` 明确报错
+///      （**绝不回退到 PATH 上的 `node`**：开发机上的系统 Node 可能是另一个大版本，
+///      better-sqlite3 的原生模块按随包 Node 的 ABI 编译，混用会直接 `ERR_DLOPEN_FAILED`）
 fn find_node(root: &Path, packaged: Option<&Path>) -> Option<PathBuf> {
     let name = if cfg!(windows) { "node.exe" } else { "node" };
 
@@ -121,10 +122,15 @@ fn find_node(root: &Path, packaged: Option<&Path>) -> Option<PathBuf> {
 /// `packaged` 是安装包资源目录里那份 Node（`lib.rs` 用 Tauri 的资源解析拿到的）。
 pub fn launch(root: &Path, packaged: Option<&Path>) -> Launch {
     let script = root.join("apps").join("desktop").join("shell.mjs");
-    let mut cmd = match find_node(root, packaged) {
-        Some(n) => Command::new(n),
-        None => Command::new("node"),
+    let Some(node) = find_node(root, packaged) else {
+        return Launch::Failed {
+            message: "找不到班底自带的 Node（node.exe）。\n\n\
+                请重新完整安装班底，或设置 BANDI_NODE 指向随包分发的 Node。\n\
+                为避免 better-sqlite3 原生模块版本不兼容，不会回退到 PATH 上的 node。"
+                .to_string(),
+        };
     };
+    let mut cmd = Command::new(node);
     cmd.arg(&script)
         .current_dir(root)
         .stdin(Stdio::piped()) // 退出时**关掉它**就是收摊信号
@@ -156,8 +162,7 @@ pub fn launch(root: &Path, packaged: Option<&Path>) -> Launch {
         Err(e) => {
             return Launch::Failed {
                 message: format!(
-                    "起不来 Node：{e}\n\n要么把 Node 装好并加进 PATH，要么随包分发一份\
-                     （见 deploy/README.md）。"
+                    "起不来班底自带的 Node：{e}\n\n请检查该文件是否完整，或重新完整安装班底。"
                 ),
             }
         }

@@ -1084,6 +1084,26 @@ export const hhmm = (iso) => { try { return new Date(iso).toLocaleTimeString('zh
 export const dt = (iso) => { try { return new Date(iso).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return ''; } }; // 带年（2026-10-24 用户：运行记录只有月日看不出跨年）
 
 
+/**
+ * ISO → **本机时区**的 `2026-12-04 20:46`（到分钟）。
+ *
+ * 为什么非要有这一颗（2026-12-04 用户实报「定时任务上次时间慢了 8 小时」）：
+ * 库里存的是 `nowIso()` = `new Date().toISOString()`，**UTC、带 Z**。前端图省事写成
+ * `String(iso).replace('T', ' ').slice(0, 16)`，切出来的就是 UTC 的钟点 —— 东八区看着慢
+ * 8 小时，跨零点还会串日子。字符串切法只对"本来就写着本地时间"的字段成立（如老的
+ * `2026-10-20T09:00`），凡是 `...Z` 的必须过一遍 Date 再按本地字段拼。
+ *
+ * 格式跟服务端 `project-tasks.mjs` 的 `stamp()` 一致（`2026-12-04 20:46`，连字符），
+ * 别一边斜杠一边连字符。坏值给空串，由调用方自己兜（写"还没跑过"之类）。
+ */
+export const dtMin = (iso) => {
+  const d = new Date(iso ?? '');
+  if (Number.isNaN(d.getTime())) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
+
 export const cut = (s, n = 34) => (String(s ?? '').replace(/\s+/g, ' ').slice(0, n));
 
 

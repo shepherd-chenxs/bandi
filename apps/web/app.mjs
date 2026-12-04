@@ -763,6 +763,10 @@ $('input').addEventListener('paste', (e) => {
 
 
 $('input').addEventListener('keydown', (e) => {
+  /* 输入法选词/上屏的那个回车不是"发送"（2026-12-04 补，与任务卡评论区同一条规矩）：
+     Chrome 给 isComposing，旧内核给 keyCode 229。必须放在**最前面** ——
+     下面选人列表那条分支也抢回车，正在拼字时更不该被它截走。 */
+  if (e.isComposing || e.keyCode === 229) return;
   // 选人列表开着的时候，上下键和回车归它用
   if (mentionPop.open) {
     const n = mentionPop.matches.length;

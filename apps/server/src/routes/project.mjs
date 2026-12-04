@@ -341,6 +341,25 @@ export async function handleProject(req, res, url) {
     if (!conv) return fail(res, 400, 'E1063', '这个执行人已经不在了');
     if (task.conversationId !== conv.id) store.updateProjectTask(task.id, { conversationId: conv.id });
 
+    /*
+     * 模型（2026-12-04：任务卡讨论区也能选模型，跟聊天输入框那颗同一个口径）。
+     *
+     * 这段会话是**懒建**的：第一次发言才走到这里，那时前端那颗下拉可能早就选好了 ——
+     * 所以覆盖必须落在 `dispatchToThread` **之前**，否则这一轮照样按员工默认跑，
+     * 人选了模型要等下一句才生效（用起来就是"选了没用"）。`null` / '' = 收回覆盖，
+     * 与 PUT /api/conversations/:id 完全同义。
+     */
+    if ('model' in body) store.setConversationModel(conv.id, body.model ? String(body.model) : null);
+
+    /*
+     * 权限（2026-12-04：任务卡讨论区也能选权限，和对话页输入框那颗同一口径）。
+     * 与模型同理：会话懒建，覆盖必须落在 `dispatchToThread` **之前** —— 否则人选了
+     * "完全权限"这一句照样按员工默认跑，得等下一句才生效（用起来就是"选了没用"）。
+     * `null` / '' = 收回覆盖，与 PUT /api/conversations/:id 完全同义。
+     * 程序化约束（讨论档的 plan）优先级更高 —— 见下面 dispatchToThread 的 sandbox。
+     */
+    if ('sandbox' in body) store.setConversationSandbox(conv.id, body.sandbox ? String(body.sandbox) : null);
+
     let atts = null;
     try {
       atts = validateAtts(conv.id, body.atts);
@@ -348,7 +367,6 @@ export async function handleProject(req, res, url) {
       return fail(res, 400, e.code ?? 'E1046', e.message);
     }
     if (!text && !atts) return fail(res, 400, 'E1010', '说点什么');
-
     // 只认这条会话里的**顶层**消息当议题：传了个回复的 id 或者别的会话的 id，就当没传（挂回顶层）
     let parentId = String(body.parentId ?? '').trim() || null;
     if (parentId) {

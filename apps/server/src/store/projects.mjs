@@ -111,6 +111,18 @@ ensureColumn('project_tasks', 'createdBy', 'createdBy TEXT');
 ensureColumn('project_tasks', 'assigneeGroupId', 'assigneeGroupId TEXT');
 ensureColumn('project_tasks', 'parentTaskId', 'parentTaskId TEXT');
 
+/*
+ * 这张卡是**哪条定时任务**到点建的（2026-12-04）：
+ *   · 只有「团队协作」那种定时动作会建卡（每次触发一张，拆卡机制要挂在父卡上），
+ *     它建出来的卡 `source` 仍是 `'manual'` —— 卡本身确实是张手工卡，能拖能改能派活；
+ *   · 但列表上跟人亲手建的卡长得一模一样，人分不清"这活是闹钟推过来的"还是"我刚点的"。
+ *     所以单独记一条来路，只影响**显示**（列表上那枚「定时」小标 + 来源 tooltip），
+ *     不改任何派活/状态/可编辑性判断。
+ *   · 存的是 `schedule_jobs.id`；任务被删了不级联清空 —— 留的是"当时是哪条闹钟"的事实
+ *     （与 createdBy / assigneeUserId 同一口径，名字现读，读不到就叫「定时任务」）。
+ */
+ensureColumn('project_tasks', 'scheduleId', 'scheduleId TEXT');
+
 // 「状态改动」归因（2026-11-03）：**最后一次由人改状态**是谁（users.id）、什么时候。
 // 只在 PATCH /api/projects/tasks/:id 这条人走的路写（project-tasks.mjs 的 updateProjectTask）；
 // 系统动作（跑完收状态、协作卡同步、PR 巡检）走 store 直写，不经过它 —— 不会把人的署名冲掉，

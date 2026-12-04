@@ -68,6 +68,9 @@ export function runTeamTask({ job, config }) {
     // 团队协作：派给群（群助手现读），建好立即派 —— 忙了退待办排队，节拍自己会再试
     assigneeGroupId: group.id,
     startNow: true,
+    // 来路（2026-12-04）：卡的 source 仍是 manual（它就是张正经卡，能拖能改），
+    // 但记下是哪条闹钟建的 —— 列表上据此标「定时」，否则跟人亲手建的卡分不出来
+    scheduleId: job.id,
   });
 
   const assistant = group.assistantPersonaId ? store.getPersona(group.assistantPersonaId) : null;

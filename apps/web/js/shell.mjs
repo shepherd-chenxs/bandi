@@ -220,11 +220,15 @@ export const ROUTES = {
     return openProjectDetail(id);
   },
   taskBoard: () => {
-    setNav('plugins', { skipOpen: true });
+    // 任务是一级栏（2026-12-04 从工作台磁贴升上来）：位置恢复时高亮要落回「任务」，
+    // 不是「工作台」—— 否则刷新一下，人还在看板上，左侧却亮着工作台。
+    setNav('tasks', { skipOpen: true });
     return openTaskBoard();
   },
   taskCard: ({ id, fromAll, fromFlow } = {}) => {
-    setNav('plugins', { skipOpen: true });
+    // 卡页挂在哪个一级栏下，取决于它从哪张板点进来：全局面板 → 「任务」，项目板 → 「工作台」。
+    // fromAll 是刷新前存进 route 的（openTaskCardPage 写进去），所以 F5 后高亮也不会跑偏。
+    setNav(fromAll ? 'tasks' : 'plugins', { skipOpen: true });
     // fromFlow：这张卡是从流程的某一步点进来的（`{ runId, taskId, runTitle, nodeName }`）。
     // 只用来在页头写清"你从哪来" —— 卡本身不因为来路不同而长得不一样（见 openTaskCardPage）。
     // 从会话卡票 / 流程步骤点开的是弹窗，不进这条路由（2026-10-26）。

@@ -230,36 +230,48 @@ details.tc-replies[open] > .tc-replies-toggle .tc-replies-unfold { display: inli
    暗线 —— 手机上它会贴着圆角竖着画出来，很脏。滚轮/手指照样滚。 */
 .tc-input-box textarea::-webkit-scrollbar { width: 0; height: 0; display: none; }
 .tc-input-box textarea { scrollbar-width: none; }
-/* 框内底部一条：左边「要他怎么处理」，右边发送（文档流，不再绝对定位） */
+/* 框内底部一条：左边 ＋，右边「权限 / 模型 / 沟通·执行」（文档流，不再绝对定位） */
 .tc-sendbar { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px; }
-.tc-mode-wrap { position: relative; }
-.tc-mode { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; line-height: 1;
-           padding: 5px 9px; border-radius: 99px; border: 1px solid var(--line);
-           background: var(--chip); color: var(--text); cursor: pointer; white-space: nowrap; }
-.tc-mode:hover { border-color: var(--accent); }
-.tc-mode .tc-caret { color: var(--dim); font-size: 10px; }
-/* 圆点：便签=灰（不出声），讨论=蓝（会说不动手），执行=绿（动手落地）。颜色就是这句的语义 */
-.tc-mode-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); }
-.tc-mode[data-mode='note'] .tc-mode-dot { background: var(--dim); }
-.tc-mode[data-mode='note'] { color: var(--dim); }
-.tc-mode[data-mode='discuss'] .tc-mode-dot { background: var(--accent); }
-.tc-mode[data-mode='execute'] .tc-mode-dot { background: var(--ok); }
-.tc-mode-menu { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 40; width: 268px;
-                background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
-                box-shadow: 0 8px 24px var(--shadow); padding: 4px; }
-.tc-mode-menu[hidden] { display: none; }
-.tc-mode-menu button { display: block; width: 100%; text-align: left; padding: 7px 9px; border: 0;
-                       border-radius: 7px; background: none; cursor: pointer; }
-.tc-mode-menu button:hover { background: var(--hover); }
-.tc-mode-menu button.on { background: var(--sel); }
-.tc-mode-menu b { display: block; font-size: 13px; font-weight: 600; color: var(--text); margin-bottom: 2px; }
-.tc-mode-menu span { font-size: 12px; color: var(--dim); line-height: 1.4; }
-.tc-sendbar .tc-send { margin-left: auto; }
-/* 跑着时发送键原地变成「停止生成」（2026-10-29 用户："就像是对话面板输入框那样"）——
-   不再单摆一颗停止按钮：一眼只有一个人能点的键。色用「停」的语义（红），别跟主键蓝混淆 */
-.tc-sendbar .tc-send.stopping { background: color-mix(in srgb, var(--bad) 14%, var(--input));
-                                color: var(--bad); }
-.tc-sendbar .tc-send.stopping:hover { background: color-mix(in srgb, var(--bad) 24%, var(--input)); }
+/* 工具栏排布（2026-12-04 三版定稿，用户指着「完全权限」："放左边"）：
+   [＋][权限] …………… [模型][沟通][执行]。
+   权限靠左贴 ＋（它是一句评论"按什么档跑"的前置设定，跟 ＋ 一起待在行首，不跟右边那组
+   动作键抢视线）；余量归**右边那组**的第一颗 —— 模型在就模型吃，模型不在就动作键吃。
+   别给三颗都写 auto（那样余量会在它们之间均分，中间裂开一道）。 */
+.tc-sendbar #tcPermMount,
+.tc-sendbar #tcModelMount,
+.tc-sendbar .tc-mode-btns { margin-left: 0; }
+.tc-sendbar #tcModelMount:not(:empty) { margin-left: auto; }
+.tc-sendbar #tcModelMount:empty + .tc-mode-btns { margin-left: auto; }
+/* 空挂载点不占位：不然 flex 的 gap 会在 ＋ 和第一颗下拉之间留一段假空白 */
+.tc-sendbar #tcPermMount:empty,
+.tc-sendbar #tcModelMount:empty { display: none; }
+/* 权限 / 模型这两颗（2026-12-04）跟对话页输入框同款：无边框、小一号字，覆盖会话权限/模型时
+   文字变蓝。选「跟随…默认」就恢复普通色 —— 提权/覆盖最怕忘了收回，得让它一眼看得见。 */
+.tc-sendbar #tcPermMount .combo-btn,
+.tc-sendbar #tcModelMount .combo-btn { width: auto; padding: 4px 8px; font-size: 12px;
+  border-color: transparent; background: transparent; max-width: 220px; }
+.tc-sendbar #tcPermMount .combo-btn:hover,
+.tc-sendbar #tcModelMount .combo-btn:hover { background: var(--input); }
+.tc-sendbar #tcPermMount .combo.elevated .combo-btn,
+.tc-sendbar #tcModelMount .combo.elevated .combo-btn { color: var(--accent); }
+/* 两颗动作键：沟通（填充，默认）/ 执行（描边）（2026-12-04 用户指着宝螺："这个沟通、执行
+   按钮模式挺好，可以放到任务卡输入框里来"）。
+   **形状跟本输入区一致**（方角 6px、30 高），不搬宝螺的胶囊 —— 这一片的 ＋ 与下拉都是密排方角，
+   单独两颗胶囊会像从别的产品剪过来贴上的。
+   沟通默认填充（它是"说句话"的默认动作，Enter 时代那颗发送键就是它），执行描边 —— 描边本身
+   就是"这一步不一样"的信号，不必再加一个"当前模式"的暗状态（按完不留状态，抄宝螺那条口径）。 */
+.tc-mode-btns { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.tc-mode-btn { height: 30px; padding: 0 14px; border-radius: 6px;
+               font: inherit; font-size: 12.5px; line-height: 1; white-space: nowrap; cursor: pointer;
+               transition: background .15s ease, border-color .15s ease, color .15s ease; }
+.tc-mode-btn.run { background: transparent; border: 1px solid var(--line); color: var(--text); }
+.tc-mode-btn.run:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.tc-mode-btn:disabled { opacity: .45; cursor: default; }
+/* 跑着时沟通收掉、执行原地变成「停止生成」（syncStop 里换文案）。
+   色用「停」的语义（红），别跟主键蓝混淆 */
+.tc-sendbar .tc-mode-btn.stopping { background: color-mix(in srgb, var(--bad) 14%, var(--input));
+                                    border-color: transparent; color: var(--bad); }
+.tc-sendbar .tc-mode-btn.stopping:hover { background: color-mix(in srgb, var(--bad) 24%, var(--input)); }
 /* 附件条落回文档流（夹在 textarea 和工具栏之间），显示时把盒子自然撑高 */
 .tc-input-box .att-strip { position: static; padding: 0 10px 2px; }
 .tc-sendbar button.att-add { flex: 0 0 auto; }
@@ -297,4 +309,143 @@ details.tc-replies[open] > .tc-replies-toggle .tc-replies-unfold { display: inli
   /* 单列时右栏落到下面：左栏那条竖线要收掉，改用右栏自己的上边框 */
   .tc-main { border-right: 0; }
   .tc-side { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 12px; }
+}
+
+/* ===== 任务 · 列表视图（2026-12-04） =====
+   看板的另一种看法：同一份 `kbFilterCols(data)` 摊平成行，列序 = 行序。
+   形态上取"一张表"——行与行之间只有一条细线，不摆卡片框：列表的价值是能纵向扫，
+   一格一格的框会把 20 行读成 20 块。
+   列宽：锚点 30 / 标题吃余宽 / 执行 160 / 状态 92 / 时间 132 / 操作 96。
+   窄到 1100 以下先撤时间列（信息量最低），别让标题被压成两个字。 */
+
+/* 页头的「看板 / 列表」分段切换：两颗方钮躺在一个浅槽里，选中的那颗浮成面板色 */
+.tl-seg { display: inline-flex; align-items: center; padding: 2px; gap: 2px;
+          border: 1px solid var(--line); border-radius: 8px; background: var(--side); }
+.tl-seg button { padding: 4px 12px; border: 0; border-radius: 6px; background: none;
+                 color: var(--dim); font-size: 12.5px; line-height: 1.4; cursor: pointer; }
+.tl-seg button:hover { color: var(--text); }
+.tl-seg button.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px var(--shadow); }
+
+/* ── 查询条（2026-12-04 用户："在列表上加查询条件"） ──
+   表头上方一行：关键词 + 状态 + 项目 + 执行人 + 清除。
+   它是**列表自己的**查询（跟看板筛选两套），所以样式留这一节，不并进 kbf 那套弹层。
+   控件一律 36px 高、圆角 8、同一条浅描边 —— 一排里高矮不齐比配色更扎眼。 */
+.tl-q { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+/* 关键词吃剩余宽，但封顶 360px：表格十列已经很长，搜索框再宽就成了整页的主角 */
+.tl-q-kw { position: relative; flex: 1 1 auto; min-width: 0; max-width: 360px;
+           display: flex; align-items: center; }
+.tl-q-kw > svg { position: absolute; left: 10px; width: 14px; height: 14px;
+                 color: var(--dim); pointer-events: none; }
+/* 全局 `input,select,textarea` 是 width:100% + 圆角 8，这里只覆盖要变的那几项 */
+.tl-q-kw input { width: 100%; padding: 7px 10px 7px 30px; border-radius: 8px;
+                 background: var(--input); color: var(--text); border: 1px solid var(--line);
+                 font: inherit; font-size: 13px; }
+.tl-q-kw input::placeholder { color: var(--dim); }
+.tl-q-kw input:focus { outline: none; border-color: var(--accent); }
+/* 下拉占固定宽：按内容宽会随选项长短抖，一排控件看着像没对齐 */
+.tl-q-sel { flex: 0 0 auto; width: 132px; }
+.tl-q-sel .combo-btn { padding: 7px 9px; font-size: 12.5px; }
+.tl-q-clear { flex: 0 0 auto; padding: 7px 10px; border: 0; border-radius: 7px; background: none;
+              color: var(--dim); font: inherit; font-size: 12.5px; cursor: pointer; }
+.tl-q-clear:hover { color: var(--text); background: var(--hover); }
+.tl-q-clear[hidden] { display: none; }
+/* 「＋ 新建任务」钉在这排的最右端（2026-12-04 用户："放在查询行右边，右对齐"）：
+   靠 margin-left:auto 把它推到对面，左边一排条件自己按内容宽站好 ——
+   别给容器加 justify-content: space-between（那样「清除」会被甩到屏幕中间）。 */
+.tl-q .kb-new-btn { margin-left: auto; }
+
+.tl { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow: hidden;
+      /* 宽度跟满容器（2026-12-04 用户指着右边那条空白："右边空了一块"）。
+         原来这里压了个 max-width:1120px 保阅读宽度，代价是在 1280 的窗口上右边空出一条
+         百来像素的灰带 —— 表格自己有 minmax(0,1fr) 的标题列，撑满不会把行拉散。
+         真要防"一眼看不完一行"，边界交给外面 .detail-body 的 1400px，不在这里另设一道。 */
+      max-width: none; }
+.tl-head,
+.tl-row { display: grid;
+          /* src / 任务 / 项目 / 执行方式 / 执行 / 状态 / 创建人 / 创建时间 / 操作
+             加「创建人」后固定列合计 714 + 96 gap，1280 窗口下标题还剩 ~354，
+             足够放一行标题（超长本来就有省略号）。窄了先压项目与时间，别压标题。 */
+          grid-template-columns: 30px minmax(0, 1fr) 110px 80px 130px 84px 96px 100px 84px;
+          align-items: center; gap: 12px; }
+/* 表头不画成"另一行数据"：浅底 + 小一号灰字，它只负责给列起名 */
+.tl-head { padding: 9px 14px; font-size: 12px; color: var(--dim);
+           background: var(--side); border-bottom: 1px solid var(--line); }
+/* 行本身不再可点（2026-12-04：进卡走「操作 · 查看」那颗）——
+   所以没有 cursor:pointer、没有 focus 描边：表格里要能安心拖选、复制文字。
+   悬停底色留着，40 多厘米宽的一行靠它跟住视线。 */
+.tl-row { padding: 9px 14px; border-bottom: 1px solid var(--line); }
+.tl-row:last-child { border-bottom: 0; }
+.tl-row:hover { background: var(--hover); }
+
+/* 类型锚点（与手机端 kbMobileRow 同一套图标与色：手工 accent / 流程紫 / 仓库 warn） */
+.tl-src { display: inline-flex; align-items: center; justify-content: center;
+          width: 26px; height: 26px; border-radius: 7px; color: var(--dim); background: var(--chip); }
+.tl-src svg { width: 15px; height: 15px; }
+.tl-src.manual { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.tl-src.flow   { color: var(--st-idea); background: color-mix(in srgb, var(--st-idea) 12%, transparent); }
+.tl-src.repo   { color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
+
+.tl-mid { min-width: 0; display: flex; align-items: center; gap: 6px; }
+/* 标题单行截断：列表是"扫"，想看全文点进去。
+   （副行 —— 来源文字 + 描述摘要 —— 2026-12-04 按用户要求整条去掉：一条长描述会把行撑成两行、
+   后面几列跟着发飘。来源仍由左端那颗图标 + 它的 title 表达。）
+   flex 子项必须给 min-width:0，否则长标题不缩、会把右边那枚「定时」标挤出格子。 */
+.tl-title { font-size: 13px; line-height: 1.5; overflow: hidden; text-overflow: ellipsis;
+            white-space: nowrap; min-width: 0; }
+/* 「定时」来路标（2026-12-04 用户："定时起的卡在列表里认不出来"）：只有闹钟到点建出来的卡才有
+   （`schedule_id`）。做成**小、淡、不抢**的一枚 —— 它是"这活怎么来的"的旁注，不是状态，
+   状态在右边那一列。定时不是异常，用中性 chip 底 + 强调色字，深浅主题都不跳。 */
+.tl-sched { flex: 0 0 auto; padding: 0 5px; border-radius: 4px; background: var(--chip);
+            color: var(--accent); font-size: 10.5px; line-height: 1.6; letter-spacing: .02em; }
+/* 「项目」列（2026-12-04 用户："再加一列；项目"）：从标题副行的 chip 搬成独立一列。
+   用正文字色而不是灰 —— 项目归属是"这行属于谁"，比执行方式（属性）更实；
+   长名一律省略号 + title，免得把后面几列挤歪 */
+.tl-proj { font-size: 12.5px; color: var(--text); overflow: hidden;
+           text-overflow: ellipsis; white-space: nowrap; }
+
+.tl-who { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 执行方式（派给人 / 团队协作 / 由流程执行）：跟「创建时间」同档灰 —— 它是行的属性，
+   不是主角；主角永远是标题与状态 */
+.tl-how { font-size: 12px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 「创建人」（2026-12-04）：跟创建时间同档灰 —— 它是行的出处，不是主角；
+   名字可能三个字，宽 96 够放，超了打省略号（title 里有全名） */
+.tl-by { font-size: 12.5px; color: var(--dim); overflow: hidden;
+         text-overflow: ellipsis; white-space: nowrap; }
+/* 状态胶囊：行上挂 `--st-c`，底色取 12% 淡底、字取原值（与看板/手机端同一套校准过的 --st-*） */
+.tl-state { justify-self: start; padding: 2px 8px; border-radius: 99px; font-size: 11.5px;
+            color: var(--st-c, var(--dim));
+            background: color-mix(in srgb, var(--st-c, var(--dim)) 12%, transparent); }
+.tl-time { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums;
+           overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 行内动作：常态半隐，悬停/聚焦才实 —— 一行里最重的信息不该是两颗按钮 */
+/* 表头「操作」与按钮**同一中线**居中（2026-12-04 用户："居中"）——
+   只居表头、按钮还贴右，会变成上下不齐的一条斜线，比都贴右更难看 */
+.tl-h-act { justify-self: center; }
+.tl-acts { display: flex; gap: 4px; justify-content: center; }
+.tl-acts button { padding: 3px 8px; border: 0; border-radius: 6px; background: none;
+                  color: var(--dim); font-size: 12px; line-height: 1.4; cursor: pointer; opacity: .55; }
+/* 「查看」是唯一的进卡入口，得常态看得见 —— 不像删除那样等人悬停才浮出来 */
+.tl-acts button.tl-view { opacity: 1; }
+.tl-row:hover .tl-acts button,
+.tl-row:focus-within .tl-acts button { opacity: 1; }
+.tl-acts button:hover { color: var(--text); background: var(--active); }
+.tl-acts button.tl-view:hover { color: var(--accent); }
+.tl-acts button.danger:hover { color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, transparent); }
+
+.tl-foot { padding: 8px 14px; font-size: 12px; color: var(--dim);
+           background: var(--side); border-top: 1px solid var(--line); }
+.tl-none { padding: 36px 4px; text-align: center; font-size: 13px; color: var(--dim); }
+
+/* 编辑弹窗（标题 / 描述 / 状态）：宽度给足，描述要能看几行 */
+/* 编辑任务不再是窄弹窗（2026-12-04 起走 #taskDlg 同一份两栏，见 style-ide.css 那节）——
+   .tl-edit-dlg 的样式已删。 */
+
+@media (max-width: 1100px) {
+  /* 窄档先撤「创建时间」（信息密度最低），其余列各收一点：
+     src / 任务 / 项目 / 执行方式 / 执行 / 状态 / 创建人 / 操作 */
+  .tl-head,
+  .tl-row { grid-template-columns: 30px minmax(0, 1fr) 100px 80px 120px 84px 88px 88px; }
+  .tl-h-time,
+  .tl-time { display: none; }
 }
