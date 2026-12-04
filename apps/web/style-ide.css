@@ -1147,6 +1147,14 @@ dialog > form { padding: 0 20px 20px; }
 /* 左栏：名字用大字（对齐定时任务「名字」的观感），描述吃掉剩余高度 */
 #taskDlg .sch-left #tkTitle { font-size: var(--t-page); font-weight: var(--w-title); }
 #taskDlg .sch-left #tkDesc { flex: 1 1 auto; min-height: 0; margin-top: 12px; line-height: 1.6; resize: none; }
+/* 编辑态：项目在卡上是定死的（PATCH 不换项目），这一格照下拉的高度摆成一行值 ——
+   空着或退化成一个 input 都会让人以为"这里能改"。 */
+#taskDlg .tk-static { display: flex; align-items: center; min-height: 33px; font-size: 13px; color: var(--text); }
+/* 流程卡：状态 / 执行方式锁成"能看不能点"（值还在，但点了也没有可选项）
+   —— 箭头收掉，别摆一个像是能展开的尖角。 */
+#taskDlg .combo-btn:disabled { opacity: .55; cursor: default; }
+#taskDlg .combo-btn:disabled:hover { border-color: var(--line); }
+#taskDlg .combo-btn:disabled .combo-chev { display: none; }
 /* 底部动作条：左边「立即开始」的长说明自己换行，右边继续创建 + 创建任务压住不动 */
 #taskDlg .tk-foot { display: flex; align-items: flex-start; gap: 12px; margin-top: 12px;
   border-top: 1px solid var(--line); padding-top: 12px; }

@@ -24,7 +24,7 @@ import { esc, setRoute } from './shell.mjs';
 import { showView } from './contacts.mjs';
 import { headRow } from './connectors.mjs';
 import { confirmDo } from './machine.mjs';
-import { api } from './ui.mjs';
+import { api, dtMin } from './ui.mjs';
 import { $, S } from './core.mjs';
 
 const KIND_LABEL = {
@@ -74,9 +74,11 @@ export async function refreshInboxBadge() {
 
 setInterval(refreshInboxBadge, 30000);
 
-/* 左栏一行放得下"月-日 时:分"；详情页给完整日期 */
-const fmtListTime = (iso) => (iso ? String(iso).replace('T', ' ').slice(5, 16) : '');
-const fmtFullTime = (iso) => (iso ? String(iso).replace('T', ' ').slice(0, 16) : '');
+/* 左栏一行放得下"月-日 时:分"；详情页给完整日期。
+   时间必须过 `dtMin`（2026-12-04 用户实报「时间慢 8 小时」）：通知的 createdAt/updatedAt
+   是 `nowIso()` 存的 UTC，直接切字符串切出来就是 UTC 钟点。 */
+const fmtListTime = (iso) => dtMin(iso).slice(5, 16);
+const fmtFullTime = (iso) => dtMin(iso);
 
 const kindOf = (n) => KIND_LABEL[n.kind] ?? n.kind ?? '通知';
 const sevOf = (n) => SEV_LABEL[n.severity] ?? '注意';

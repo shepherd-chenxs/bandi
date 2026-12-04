@@ -1,6 +1,6 @@
 /* state.mjs —— 状态。
  * 2026-10-22 由 app.js（15537 行单文件）拆出，原生 ESM、无打包器；逻辑逐字搬运。 */
-import { savePlace, toast } from './shell.mjs';
+import { openRoute, savePlace, toast } from './shell.mjs';
 import { api } from './ui.mjs';
 import { openSettings, openMe } from './settings.mjs';
 import { closeAddMenu, renderList, showContactsHome, showView } from './contacts.mjs';
@@ -212,6 +212,7 @@ export function setNav(nav, opts = {}) {
   setListTitle(
     nav === 'messages' ? '消息'
     : nav === 'inbox' ? '信箱'
+    : nav === 'tasks' ? '任务'
     : nav === 'contacts' ? '通讯录'
     : nav === 'workflows' ? '流程编排'
     : nav === 'plugins' ? '工作台'
@@ -225,12 +226,12 @@ export function setNav(nav, opts = {}) {
   // 消息页没有"新建"：发起群聊的入口在通讯录（那里能一次选"群聊 or 员工"）
   $('listAction').classList.toggle(
     'hidden',
-    nav === 'settings' || nav === 'inbox' || nav === 'workflows' || nav === 'messages' || nav === 'plugins' || nav === 'experts' || nav === 'me',
+    nav === 'settings' || nav === 'inbox' || nav === 'workflows' || nav === 'messages' || nav === 'plugins' || nav === 'experts' || nav === 'me' || nav === 'tasks',
   );
   // 工作台：宫格首页左栏整个收掉；进插件后左栏让位给插件自己的列表（搜索框对插件没用）。
   // 专家库是整页卡片墙，搜索框同样没用 —— 一起收掉。我的页同理（整页，见 settings.mjs openMe）。
   // 信箱（2026-11-12）：通知多了翻着找费劲，搜索框放开 —— 过滤在 inbox.mjs 自己做。
-  $('search').closest('.list-search')?.classList.toggle('hidden', nav === 'plugins' || nav === 'experts' || nav === 'me');
+  $('search').closest('.list-search')?.classList.toggle('hidden', nav === 'plugins' || nav === 'experts' || nav === 'me' || nav === 'tasks');
   // 换栏顺手清搜索（2026-10-29）：旧关键词是上一个栏的语境（在代码托管搜仓库名，
   // 切到消息不该还滤着）。只在**真的换了栏**时清 —— 同栏内点行重摆（通讯录点员工详情
   // 也是一遍 setNav('contacts')）不能把用户正打着字的搜索框清掉。
@@ -242,7 +243,8 @@ export function setNav(nav, opts = {}) {
   closeAddMenu();
   // 工作台是整页宫格，二级列表栏在那儿没用 —— 整列收掉（见 CSS 的 body.no-list）。专家库、我的页同理。
   // 信箱（2026-11-11 用户："改成左侧列表，右边详情"）：左栏不再收掉，清单就住在二级列表里。
-  document.body.classList.toggle('no-list', nav === 'plugins' || nav === 'experts' || nav === 'me');
+  // 任务（2026-12-04 升成一级栏）：任务页是满屏看板/列表，左栏同样没有东西可放，一起收掉。
+  document.body.classList.toggle('no-list', nav === 'plugins' || nav === 'experts' || nav === 'me' || nav === 'tasks');
   /*
    * 占位文案按栏回落（2026-11-02）：各页在自己的 renderList 分支里改 placeholder
    * （搜流程 / 搜项目名 / 搜索设置 …），换栏时先归位默认值，否则从设置切回消息，
@@ -269,6 +271,11 @@ export function setNav(nav, opts = {}) {
   else if (nav === 'workflows') openWorkflows().catch((e) => toast(e.message, 'error'));
   else if (nav === 'plugins') openPlugins().catch((e) => toast(e.message, 'error'));
   else if (nav === 'experts') openExperts().catch((e) => toast(e.message, 'error'));
+  // 任务（2026-12-04 升成一级栏）：页本身住在工作台那套整页里（#pluginView），
+  // 所以走 openRoute 转一手 —— 「任务」这个栏没有自己的页面函数，就是 taskBoard 那条路由。
+  // 别在这儿直接 import openTaskBoard：state ← projects 已经反向依赖（projects 要 setNav），
+  // 再连一条就成环了；openRoute 本来就是"整站唯一的分发点"。
+  else if (nav === 'tasks') openRoute({ view: 'taskBoard' }).catch((e) => toast(e.message, 'error'));
   else if (nav === 'inbox') openInbox();
   // 通讯录（2026-10-24 对齐主流通讯录 App）：切过来先落在空态上，不残留上一段聊天 ——
   // 点左栏的群/员工才进详情。聊天归消息页，这两个模块的主区不共用了。

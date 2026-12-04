@@ -1,7 +1,7 @@
 /* projects.mjs —— 项目。
  * 2026-10-22 由 app.js（15537 行单文件）拆出，原生 ESM、无打包器；逻辑逐字搬运。 */
 import { esc, personLabel, personaCan, savePlace, setRoute, toast, userLabel } from './shell.mjs';
-import { ICON_FOLDER, ICON_WB_BOARD, ICON_WB_CLOCK, ICON_WB_FLOW, api, createCombo, handleCopyPaths, post, personaByName, renderMarkdown, smAvatar, wireDialogHead } from './ui.mjs';
+import { ICON_FOLDER, ICON_WB_BOARD, ICON_WB_CLOCK, ICON_WB_FLOW, api, createCombo, dtMin, handleCopyPaths, post, personaByName, renderMarkdown, smAvatar, wireDialogHead } from './ui.mjs';
 import { setNav } from './state.mjs';
 import { breadcrumb, headRow } from './connectors.mjs';
 import { confirmDo, askText } from './machine.mjs';
@@ -9,6 +9,10 @@ import { detailSave, showView } from './contacts.mjs';
 import { wbCard } from './workflows.mjs';
 import { hint, openFlowRun, paintRun, setListTitle } from './flowpages.mjs';
 import { attsHtmlOf, firstMeaningfulLine, isMineHuman, isNarrowPh, mbOpenPicker, openConversation, streamRun, timelineOf } from './chat.mjs';
+// 模型下拉：跟聊天输入框那颗同一个组件口径（清单走 60s 缓存，readModelList / modelItems）
+import { modelItems, readModelList } from './composer-pickers.mjs';
+// 权限档的中文名 + 清单（按执行人的运行时取）—— 与对话页输入框那颗共用同一份口径
+import { SANDBOX_LABEL, sandboxItems } from './misc.mjs';
 // 运行进度卡：对话页那一套（阶段/步数/用时/卡住提醒/停止生成）搬进任务卡讨论区 —— 2026-10-29 用户："对话里的那一套搬过来用"
 import { createProgressCard } from './run-progress-card.mjs';
 import { createLiveAnswer } from './run-live.mjs';
@@ -77,7 +81,9 @@ export function workbenchProjectSection() {
     <div class="wb-sec">项目</div>
     <div class="wb-grid">
       ${wbCard('proj', ICON_FOLDER, '项目', '名字、目录、规矩都在这儿管', 'data-projects')}
-      ${wbCard('board', ICON_WB_BOARD, '任务看板', '所有项目的活，铺在同一张看板上', 'data-task-board')}
+      ${/* 磁贴名叫「任务」（2026-12-04 用户："任务看板磁铁名称改成任务"）—— 宫格里这块就是
+           "所有的活"，进来才是一张看板；"看板"是它的形态，不是它的名字（跟上面「项目」对仗）。 */ ''}
+      ${wbCard('board', ICON_WB_BOARD, '任务', '所有项目的活，铺在同一张看板上', 'data-task-board')}
     </div>`;
 }
 
@@ -662,6 +668,31 @@ export async function openProjectDetail(id) {
  * 两个入口（`openProjectDetail` / `openTaskBoard`）只负责"路由 + 状态标记 + 取到项目行"，
  * 剩下的全在这儿 —— 以后改看板只改一处，不会再出现"改了项目看板忘了全局"。
  */
+/*
+ * 任务页的两种看法（2026-12-04 用户："看板一条条看不方便，先做一个列表形态"）。
+ *
+ * **同一份数据、同一套跳转** —— 列表只是把这块板的列摊平成行（列序就是行序）。
+ * 筛选归看板（那两颗按钮在列表页不画，列表就是全量清单，见 taskListHtml 的说明）。
+ * 以后加日历视图也是这个位置多一个档，数据源不许另起一份。
+ *
+ * 选择记在 localStorage：这是"我喜欢怎么看"，不是"我在哪一页"，所以不进 route。
+ */
+const KB_VIEW_KEY = 'bandi.taskView';
+
+function kbViewMode() {
+  try {
+    return localStorage.getItem(KB_VIEW_KEY) === 'list' ? 'list' : 'board';
+  } catch {
+    return 'board';
+  }
+}
+
+function setKbView(v) {
+  try { localStorage.setItem(KB_VIEW_KEY, v === 'list' ? 'list' : 'board'); } catch { /* 隐私模式写不了，不影响用 */ }
+}
+
+
+
 export async function openBoardPage({ project = null } = {}) {
   const view = $('pluginView');
   const isAll = !project;
@@ -706,24 +737,56 @@ export async function openBoardPage({ project = null } = {}) {
   const sameBoard = S.kbLast != null
     && (isAll ? S.kbLast.project == null : S.kbLast.project?.id === project.id);
   const kbScrollLeft = sameBoard ? ($('kbCols')?.scrollLeft ?? 0) : 0;
+  const viewMode = kbViewMode();
+  const reload = () => (isAll ? openTaskBoard() : openProjectDetail(project.id));
+  /*
+   * `kb-page` 是"看板满屏"那套布局（flex 列 + 面板钉右）。列表不是看板 ——
+   * 它按普通长页面滚（一行行往下读），留着这个类会把 .tl 当成 flex 项按内容宽收缩
+   * （实测只占 660px，右边一大片空）。两个入口（看板/项目）都从这儿过，在这一处切就够。
+   */
+  view.classList.toggle('kb-page', viewMode === 'board');
 
   view.innerHTML = `
     ${headRow(isAll
-      ? breadcrumb([{ label: '工作台', to: 'workbench' }, { label: '任务看板' }])
+      /* 全局面板是**一级栏**了（2026-12-04 用户："把任务做到侧边栏。因为这个功能高频使用"）：
+         页头不再挂「工作台 › 任务」面包屑 —— 那样读起来仍像工作台的下级，而 rail 上它自己
+         就是一格。照专家库那套写：`.detail-head.head-row` + `<b>任务</b>`（headRow 会包好）。 */
+      ? '<b>任务</b>'
       : breadcrumb([
           { label: '工作台', to: 'workbench' },
           { label: '项目', to: 'projects' },
           { label: project.name, to: 'projects', arg: project.id },
-          { label: '任务看板' },
+          { label: '任务' },
         ]),
       `${
-      err ? '' : kbFilterBar(data) + kbColsSettingHtml(data)
-    }<button type="button" data-kb-refresh title="刷新" aria-label="刷新">${KB_ICON_REFRESH}</button>`)}
+      /*
+       * 筛选（含「只看我的」）与「列设置」是**看板**的按钮（2026-12-04 用户：
+       * "这是看板模式的按钮，列表模式不要显示"）：列表没有列、也没有筛选层，
+       * 一排挤在「看板/列表」前面的控件只会让人误以为它管的是列表。
+       * 条件收敛在这一处 —— 底下的 taskListHtml 也据此改成了"不吃筛选"，两处必须同时成立，
+       * 否则就成了"按钮藏了、筛选还在偷偷生效"（列表莫名少任务且无处可清）。
+       */
+      err ? '' : viewMode === 'board' ? kbFilterBar(data) + kbColsSettingHtml(data) : ''
+    }<div class="tl-seg" role="group" aria-label="视图">
+        <button type="button" data-kb-view="board" class="${viewMode === 'board' ? 'on' : ''}" title="看板视图">看板</button>
+        <button type="button" data-kb-view="list" class="${viewMode === 'list' ? 'on' : ''}" title="列表视图">列表</button>
+      </div>${
+        /* 「＋ 新建任务」只在**列表**里画（2026-12-04 用户两次定案）：
+           ① "放在查询行右边，右对齐" → 列表模式下它进查询条最右端（见 taskListHtml）；
+           ② "看板模式，新建任务按钮去掉，因为想法看板上有" → 看板列头的「＋」就是入口
+              （想法/待办两列都有），页头再挂一颗是同一件事两个按钮。
+           列表**一行都没有**时不画查询条，这一颗留在页头兜底 —— 那一格也只有列表模式会走到。 */
+        viewMode === 'list' && !taskListRows(data).length
+          ? '<button type="button" class="primary kb-new-btn" data-kb-new-task>＋ 新建任务</button>'
+          : ''
+      }<button type="button" data-kb-refresh title="刷新" aria-label="刷新">${KB_ICON_REFRESH}</button>`)}
     <div class="detail-body run-wrap">
       ${
         err
           ? `<div class="empty" style="padding:24px 4px">任务取不到：${esc(err)}</div>`
-          : `<div class="kb-wrap">
+          : viewMode === 'list'
+            ? taskListHtml(data, project)
+            : `<div class="kb-wrap">
               <div class="kb" id="kbCols">
                 ${kbColsHtml(data)}
               </div>
@@ -734,13 +797,23 @@ export async function openBoardPage({ project = null } = {}) {
 
   S.view = 'plugin';
   showView('plugin');
+  // 视图切换：只换看法，不换数据源 —— 切完重画同一页（筛选/只看我的这些界面状态原样保留）
+  view.querySelectorAll('[data-kb-view]').forEach((el) => {
+    el.onclick = () => {
+      if (el.dataset.kbView === viewMode) return;
+      setKbView(el.dataset.kbView);
+      reload().catch((e) => toast(e.message, 'error'));
+    };
+  });
+  // 新建任务（两种视图共用这一颗）：项目看板直接落这个项目，全局面板在弹窗里选项目
+  view.querySelector('[data-kb-new-task]')?.addEventListener('click', () => taskDialog(project ?? null, 'todo'));
   // 页头不放开返回按钮（统一去掉）：回到别处靠左栏点那一行
   // 刷新（2026-11-08）：重抓数据重画整页 —— AI/别的设备改的任务不会实时推过来，这是唯一入口。
   // 点下去给个旋转反馈，别让人以为按钮是死的（数据没变时画面一动不动，最像"没用"）。
   view.querySelector('[data-kb-refresh]')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     btn.classList.add('spinning');
-    (isAll ? openTaskBoard() : openProjectDetail(project.id)).catch((err) => toast(err.message, 'error'));
+    reload().catch((err) => toast(err.message, 'error'));
   });
   // 看板那套接线（卡片点进去、手工卡拖动/删除、列头「＋」建卡）两个入口共用
   S.kbLast = {
@@ -754,12 +827,398 @@ export async function openBoardPage({ project = null } = {}) {
     },
   };
   wireBoard(view, S.kbLast.wire);
+  // 列表视图：行跳转照样走 wireBoard（data-kb-open / data-kb-flow / data-kb-conv 是同一套属性），
+  // 这里只补列表自己的两颗行内动作（查看 / 删除）与表头上方那排查询条件
+  if (viewMode === 'list') wireTaskList(view, { refresh: S.kbLast.wire.refresh, data, project });
   // 重画完把横向滚动位置还回去（见上面 sameBoard 的说明）；取数失败没有 #kbCols，跳过
   if (kbScrollLeft) $('kbCols') && ($('kbCols').scrollLeft = kbScrollLeft);
   wireKbFilter();
   wireKbColsSetting();
   wireKbStats(); // 统计面板行可点：定位到对应列
 }
+
+
+
+/* ---------------------------------------------------------------- 任务 · 列表视图 */
+
+/**
+ * 列表视图（2026-12-04 用户："看板一条条看不方便，先做列表形态"）。
+ *
+ * **数据不另取**：摊平的就是这块板自己的列（`data.columns`），列序 = 行序
+ * （想法 → 待办 → …），一列里混两个状态词时也不拆（跟看板"列 = 类"的口径一致）。
+ *
+ * ⚠️ **不吃看板的筛选、也不吃列设置**（2026-12-04 用户："筛选是看板模式的按钮，列表模式不要显示"）：
+ * 那两颗按钮在列表页不画（见 openBoardPage 的 headRow），`S.kbFilter` / `S.kbMine` /
+ * `S.kbHiddenCols` 若还偷偷生效，人看到的就是"莫名少一批任务、而且无处可清" —— 宁可全量。
+ * 筛选值本身不动，切回看板原样还在。这跟窄屏看板同一条口径（宁可全量，别让看不见的筛选替人做主）。
+ * 列表**自己的**查询条件另起一份（`S.tlQuery`，画在表头上方那排，见下面的 tlQuery* 一节）。
+ *
+ * 每一行的跳转属性与 `kbCard` 一模一样，`wireBoard` 原样认 —— 不另写一份开卡逻辑。
+ * 行内动作只给**手工卡**：流程/聊天的行是派生出来的，改完会被流程覆盖（见文件头三来源注释）。
+ */
+/* 查询条的那枚放大镜（24 视窗 / stroke 1.9 / round cap —— 跟行首锚点、页头三颗是同一笔语汇） */
+const TL_ICON_SEARCH =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m15.6 15.6 4.1 4.1"/></svg>';
+
+function taskListRows(data) {
+  return (data?.columns ?? []).flatMap((c) =>
+    (c.cards ?? []).map((r) => ({ ...r, col: r.col || c.key })));
+}
+
+function taskListHtml(data, project = null) {
+  const rows = taskListRows(data);
+  if (!rows.length) return `<div class="tl-none">还没有任务</div>`;
+  /* 查询条（2026-12-04 用户："在列表上加查询条件"）：表头上方一行 ——
+     关键词 / 状态 / 项目 / 执行人 / 清除。选项与命中口径在 tlQuery* 那几条里。
+     一行都没有时整条不画（见上面早退）：空表上摆一排筛选项，点开每个都是空的。 */
+  const opts = tlQueryOptions(rows, project);
+  tlQuerySanitize(opts); // 记着的值若在这批行里不存在（换了范围/数据变了），先当没设
+  const shown = tlQueryRows(rows, opts);
+  return `<div class="tl-q" data-tl-q>
+      <div class="tl-q-kw">${TL_ICON_SEARCH}
+        <input type="search" data-tl-q-kw autocomplete="off" spellcheck="false"
+               aria-label="搜索任务" placeholder="搜索任务、项目、执行人…"
+               value="${esc(tlQueryState().q)}" />
+      </div>
+      <div class="tl-q-sel" data-tl-q-sel="status"></div>
+      ${opts.showProject ? '<div class="tl-q-sel" data-tl-q-sel="project"></div>' : ''}
+      <div class="tl-q-sel" data-tl-q-sel="who"></div>
+      <button type="button" class="tl-q-clear" data-tl-q-clear${tlQueryActive() ? '' : ' hidden'}>清除</button>
+      ${/* 「＋ 新建任务」：列表模式下从页头搬到这一排的最右端（2026-12-04 用户："放在查询行右边，右对齐"）。
+           它跟查询条件同一条基线，扫完条件顺手就能建卡；页头那颗在同一模式下不再画（见 openBoardPage）。 */ ''}
+      <button type="button" class="primary kb-new-btn" data-kb-new-task>＋ 新建任务</button>
+    </div>
+    <div class="tl">
+      <div class="tl-head" role="row">
+        <span class="tl-h-src"></span>
+        <span class="tl-h-title">任务</span>
+        <span class="tl-h-proj">项目</span>
+        <span class="tl-h-how">执行方式</span>
+        <span class="tl-h-who">执行</span>
+        <span class="tl-h-state">状态</span>
+        <span class="tl-h-by">创建人</span>
+        <span class="tl-h-time">创建时间</span>
+        <span class="tl-h-act">操作</span>
+      </div>
+      <div class="tl-body" id="tlBody">${tlRowsHtml(shown, project)}</div>
+      <div class="tl-foot" id="tlFoot">${tlFootHtml(rows.length, shown.length)}</div>
+    </div>`;
+}
+
+/* ---------------------------------------------------------------- 列表 · 查询条件 */
+
+/*
+ * 列表的查询条件（2026-12-04 用户："在列表上加查询条件"）。
+ *
+ * 跟看板的「筛选」是**两套**，别合并：看板筛的是"这块板哪几列摆哪些卡"
+ * （`S.kbFilter`，四维多选，画在筛选弹层里）；这张表查的是"这几十行里看哪几行"
+ * —— 一行四个条件（关键词 / 状态 / 项目 / 执行人），单值、随打随变。
+ * 共用一个状态会互相污染：看板勾了三个人，切到列表莫名只剩三行。
+ *
+ * 选项**从当前这批行现取**（跟看板筛选同一条纪律）：两套状态词、人和项目随数据长，
+ * 写死表迟早漏。值不进 localStorage —— "我在看哪几行"是一次性的，刷新重来更合直觉。
+ */
+
+/** 查询条件的状态（懒建：老会话里的 S 对象没有这一格） */
+function tlQueryState() {
+  if (!S.tlQuery) S.tlQuery = { q: '', status: '', project: '', who: '' };
+  return S.tlQuery;
+}
+
+/** 有没有在查（清除按钮的显隐就按它） */
+function tlQueryActive() {
+  const q = tlQueryState();
+  return !!(String(q.q ?? '').trim() || q.status || q.project || q.who);
+}
+
+/**
+ * 查询条的选项：状态跟着**列序**（跟看板从左到右一致），项目 / 执行人按名字排，
+ * 「未归属 / 未分配」永远排最后（先按张数排会让顺序随数据飘）。
+ *
+ * 项目那一格在项目看板上不画（整块板就是一个项目，再按项目查一遍是废话）——
+ * 跟看板筛选同一条口径，用 `showProject` 交给调用方决定。
+ */
+function tlQueryOptions(rows, project = null) {
+  const st = new Map();
+  for (const r of rows) if (r.status) st.set(r.status, (st.get(r.status) ?? 0) + 1);
+  const projs = new Map(); // id -> { name, count }
+  const whos = new Map();
+  const bump = (m, id, name) => {
+    const cur = m.get(id);
+    if (cur) { cur.count += 1; return; }
+    m.set(id, { name, count: 1 });
+  };
+  for (const r of rows) {
+    const pid = String(r.project_id ?? '');
+    bump(projs, pid, String(r.project_name ?? '').trim() || (pid ? '（未命名项目）' : NO_PROJECT_LABEL));
+    const wid = String(r.assignee_id ?? '');
+    // 名字读不到（人删了）别露 id 原文：一枚「（已不在）」比一串 p-xxxx 更像话
+    bump(whos, wid, String(r.assignee ?? '').trim() || (wid ? '（已不在）' : '未分配'));
+  }
+  // 「未归属 / 未分配」永远排最后（按张数排会让顺序随数据飘），其余按名字排
+  const byName = (m) => [...m]
+    .map(([id, o]) => ({ id, name: o.name, count: o.count }))
+    .sort((a, b) => {
+      if (!a.id !== !b.id) return a.id ? -1 : 1;
+      return a.name.localeCompare(b.name, 'zh');
+    });
+  return {
+    statuses: [...st].map(([status, count]) => ({ id: status, name: statusText(status), count })),
+    projects: byName(projs),
+    whos: byName(whos),
+    showProject: project == null,
+  };
+}
+
+/** 记着的值若已不在选项里（切了范围 / 那条数据没了）就当没设 —— 否则会画出一个不存在的勾 */
+function tlQuerySanitize(opts) {
+  const q = tlQueryState();
+  if (q.status && !opts.statuses.some((o) => o.id === q.status)) q.status = '';
+  if (q.project && !opts.projects.some((o) => o.id === q.project)) q.project = '';
+  if (q.who && !opts.whos.some((o) => o.id === q.who)) q.who = '';
+}
+
+/**
+ * 按查询条件过一遍行：**不同条件之间是"且"**（关键词再叠状态 / 项目 / 人）。
+ * 关键词认任务名、项目名、执行人、创建人四样 —— 表格上看得见的都该搜得到，
+ * 搜描述会搜出"行里根本没写的东西"，反而让人对着结果猜。
+ */
+function tlQueryRows(rows, opts) {
+  const q = tlQueryState();
+  const kw = String(q.q ?? '').trim().toLowerCase();
+  const status = opts.statuses.some((o) => o.id === q.status) ? q.status : '';
+  const project = opts.projects.some((o) => o.id === q.project) ? q.project : '';
+  const who = opts.whos.some((o) => o.id === q.who) ? q.who : '';
+  return rows.filter((r) => {
+    if (status && r.status !== status) return false;
+    if (project && String(r.project_id ?? '') !== project) return false;
+    if (who && String(r.assignee_id ?? '') !== who) return false;
+    if (kw) {
+      const hay = [r.task, r.project_name, r.assignee, r.creator]
+        .map((x) => String(x ?? ''))
+        .join('\n')
+        .toLowerCase();
+      if (!hay.includes(kw)) return false;
+    }
+    return true;
+  });
+}
+
+/** 表体那一段：查空了要说"没匹配"，不能留一张空表让人以为数据没了 */
+function tlRowsHtml(rows, project = null) {
+  if (!rows.length) return `<div class="tl-none">没有符合条件的任务</div>`;
+  return rows.map((r) => taskListRow(r, project)).join('');
+}
+
+/** 脚注：没查时就是"共 N 条"；查了要两头都报，不然人会以为任务丢了 */
+function tlFootHtml(total, shown) {
+  return shown === total ? `共 ${total} 条` : `显示 ${shown} / 共 ${total} 条`;
+}
+
+function taskListRow(r, project = null) {
+  // 跟 kbCard 同一档"本地卡"：手建的、仓库值班写进来的、回填的 —— 能开详情；只有手建的能改能删
+  const local = r.source === 'manual' || r.source === 'repo' || r.source === 'backfill';
+  const editable = r.source === 'manual' && !!r.manual_id;
+  /* 「查看」的去处（2026-12-04 用户："操作里加一个查看按钮。原来是点击整行跳转到卡片页，
+     改成点查看按钮"）：本地卡 → 卡片详情页；流程卡 → 流程实例；会话卡 → 那段对话。
+     顺序按"能不能开详情"排 —— 手建卡即便带着 conversationId 也优先开卡片页（跟原来
+     行属性里 data-kb-open 覆盖 data-kb-conv 的次序一致）。 */
+  const viewAttr = local && r.manual_id
+    ? `data-tl-view="${esc(r.manual_id)}"`
+    : r.source === 'flow'
+      ? `data-tl-view-flow="${esc(r.flow_id)}" data-tl-view-tpl="${esc(r.template_id || '')}"`
+      : r.conversation_id
+        ? `data-tl-view-conv="${esc(r.conversation_id)}"`
+        : '';
+  const srcKey = KB_SRC_ANCHOR[r.source] ? r.source : '_';
+  const colKey = String(r.col || r.status || 'other').replace(/[^\w-]/g, '') || 'other';
+  const at = String(r.created || r.at || '').trim();
+  const rawWho = String(r.assignee ?? '').trim();
+  const who = !rawWho || /^(?:[（(]|未分配)/.test(rawWho) ? '未分配' : rawWho;
+  /* 「执行方式」列（2026-12-04 用户："加一列执行方式"）：用词跟卡片详情那格**一模一样**
+     （派给人 / 团队协作 / 由流程执行），否则同一个概念两处两种说法。
+     判据全在行数据里，不用再查一次：流程卡 → 由流程执行；群（`g:` 前缀或 group id）→ 团队协作；
+     点了人（员工 `p-` / 真人 `u:`）→ 派给人；谁都没有 → 破折号（执行列那边已经写「未分配」）。 */
+  const howText = r.source === 'flow' || r.flow_template_id
+    ? '由流程执行'
+    : r.assignee_group_id || String(r.assignee_id ?? '').startsWith('g:')
+      ? '团队协作'
+      : r.assignee_id
+        ? '派给人'
+        : '—';
+  /* 「项目」列（2026-12-04 用户："再加一列；项目"）：原来项目名是挂在标题副行的一个小 chip，
+     只在全局面板才有、且一长就挤掉来源文字与本行的 note。独立成列后两处都清净：
+     全局面板取行里的 `project_name`；项目自己的看板里行上没这个字段（服务端摘掉了），
+     就用当前项目对象的 name —— 此时整列同值，但"这一行属于哪个项目"仍然答得出来。 */
+  const projName = String(r.project_name || project?.name || '').trim();
+  /* 「创建人」列（2026-12-04 用户："在创建时间前面加一列创建人"）：名字由服务端在
+     manualRows 里现读好（`creator`）—— 卡上只存 id（真人 `createdByUserId` / 员工 `createdBy`），
+     前端要自己拼就得再拿两份名册。派生行（流程行）本来就没有"谁建的"这件事，写 —，不编一个。 */
+  /* 「定时」来路标（2026-12-04 用户："定时起的卡在列表里认不出来"）：
+     目前只有「团队协作」那种定时任务会建卡（每次触发一张），它建出来的卡 `source` 仍是
+     `manual`（卡本身是张正经卡，能拖能改），于是跟人亲手建的一模一样。服务端记了
+     `schedule_id`（哪条闹钟）与 `schedule_name`（名字现读），这里只做**显示**：
+     标题后跟一枚小标，左端图标的悬浮也从"手动"换成"定时 · 任务名"。
+     名字读不到（任务已删）时标还在，悬浮说"定时任务已删"—— 事实留着，别假装没这回事。 */
+  const schedName = r.schedule_id ? String(r.schedule_name || '').trim() : '';
+  const schedLabel = r.schedule_id ? (schedName || '定时任务') : '';
+  const schedTip = r.schedule_id ? `定时任务「${schedLabel}」到点创建` : '';
+  const srcTip = schedTip || r.source_text || '';
+  /* 标题下面的副行**整条去掉**（2026-12-04 用户："把任务描述去掉"）：它原本装着
+     来源文字（手动 / 仓库值班 / 流程）+ `note`（描述摘要、流程为什么没动、团队协作说明）。
+     一条长描述就把行撑成两行、后面几列全被顶得发飘，而"扫一眼"的列表最怕这个 ——
+     想看全文点「查看」进卡片详情，那里描述是完整的。
+     来源不再用文字重复：左端那颗图标本来就带类型色 + title（手工 accent / 流程紫 / 仓库 warn），
+     真实来源文案仍在行的 aria-label 里，读屏和悬浮都拿得到。 */
+  return `<div class="tl-row${local ? ' manual' : ''}"
+      role="row" style="--st-c: var(--st-${colKey})"
+      aria-label="${esc(`${r.task}${projName ? `，${projName}` : ''}，${statusText(r.status)}，${who}${srcTip ? `，${srcTip}` : ''}${at ? `，${at}` : ''}`)}">
+    <span class="tl-src ${srcKey === '_' ? '' : esc(srcKey)}" title="${esc(srcTip)}" aria-hidden="true">${KB_SRC_ANCHOR[srcKey]}</span>
+    <div class="tl-mid">
+      <span class="tl-title">${esc(r.task)}</span>
+      ${schedLabel ? `<span class="tl-sched" title="${esc(schedTip)}">定时</span>` : ''}
+    </div>
+    <span class="tl-proj" title="${esc(projName)}">${esc(projName || '—')}</span>
+    <span class="tl-how" title="${esc(howText)}">${esc(howText)}</span>
+    <span class="tl-who" title="${esc(who)}">${esc(who)}</span>
+    <span class="tl-state">${esc(statusText(r.status))}</span>
+    <span class="tl-by" title="${esc(r.creator || '')}">${esc(r.creator || '—')}</span>
+    <span class="tl-time">${esc(at)}</span>
+    <span class="tl-acts">${
+      /* 「查看」是**唯一**的进卡入口（2026-12-04：行本身不再可点，免得想选中文字/误触就跳走）。
+         每一行都有它（流程卡、会话卡也能从这里进各自的详情）；「删除」只给手建卡。
+         编辑不收在这里 —— 点「查看」进卡片详情就能改。 */
+      (viewAttr ? `<button type="button" class="tl-view" ${viewAttr} title="打开详情">查看</button>` : '')
+      + (editable
+        ? `<button type="button" class="danger" data-tl-del="${esc(r.manual_id)}" title="删除这张卡">删除</button>`
+        : '')
+    }</span>
+  </div>`;
+}
+
+function wireTaskList(view, { refresh, data = null, project = null }) {
+  wireTaskListRows(view, { refresh });
+  wireTaskListQuery(view, { refresh, data, project });
+}
+
+function wireTaskListRows(view, { refresh }) {
+  /* 「查看」= 列表唯一的进卡入口（2026-12-04 用户："原来是点整行跳转，改成点查看按钮"）。
+     三类去处跟看板卡片同一套动作，但**不挂在行上**：行上不挂任何 onclick ——
+     表格里想选中一段文字、想拖选复制，都不会再被"啪一下跳走"打断。
+     不给按钮补 onkeydown：<button> 原生的 Enter/Space 已经会 click，补了会开两次。 */
+  view.querySelectorAll('[data-tl-view], [data-tl-view-flow], [data-tl-view-conv]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const { tlView, tlViewFlow, tlViewTpl, tlViewConv } = btn.dataset;
+      if (tlView) { openTaskCardPage(tlView); return; }
+      if (tlViewFlow) {
+        openFlowRun(tlViewTpl || null, tlViewFlow).catch((err) => toast(err.message, 'error'));
+        return;
+      }
+      if (tlViewConv) {
+        // 跟看板卡片同一条路：先切视图再打开，否则内容写进了隐藏的聊天页（踩过）
+        setNav('messages');
+        openConversation(tlViewConv).catch((err) => toast(err.message, 'error'));
+      }
+    });
+  });
+  // 「删除」自己截住冒泡（行上没有监听，留着也无害，但别再往上传）
+  view.querySelectorAll('[data-tl-del]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const id = btn.dataset.tlDel;
+      if (!(await confirmDo('这张任务卡会被删掉，讨论和附件一并没了 —— 确定？', { title: '删除任务', ok: '删除' }))) return;
+      try {
+        await api(`/api/projects/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        await refresh();
+        toast('任务已删除');
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+  });
+}
+
+/* （已删）列表里的「编辑」入口：2026-12-04 用户拍板去掉 —— 卡片点进去就能改，
+   行内再摆一颗只是把同一件事做两个入口。原来的 taskEditDialog 只是「取详情 → 交给
+   taskDialog」，编辑本身就这一条路：taskDialog(project, status, { task })。
+   新建仍走 taskDialog：这是同一个弹窗的两种用法，直接调它，不必再包一层。 */
+
+/**
+ * 查询条的接线（2026-12-04 用户："在列表上加查询条件"）。
+ *
+ * 打字 / 换下拉**只重画表体与脚注**，查询条自己不重画 —— 它是被操作的那一根：
+ * 整条 innerHTML 重写会把输入框的焦点、光标、下拉的展开态一起炸掉（打完一个字就失焦）。
+ * 所以 `#tlBody` / `#tlFoot` 才是重画目标，表体重画后再把行内两颗按钮挂回去。
+ *
+ * 下拉走全站那套 `createCombo`（原生 <select> 的浮层高度不可控、也塞不进搜索框）；
+ * 每颗的第一项是「全部…」，那是**清掉这一维**的入口 —— 不留这一项，选完之后
+ * 就只能靠「清除」把四个条件一起抹掉。
+ */
+function wireTaskListQuery(view, { refresh, data = null, project = null }) {
+  const bar = view.querySelector('[data-tl-q]');
+  if (!bar || !data) return; // 一行都没有时查询条不画（见 taskListHtml 的早退）
+  const input = bar.querySelector('[data-tl-q-kw]');
+  const clearBtn = bar.querySelector('[data-tl-q-clear]');
+  const combos = [];
+
+  const paint = () => {
+    const rows = taskListRows(data);
+    const shown = tlQueryRows(rows, tlQueryOptions(rows, project));
+    const body = view.querySelector('#tlBody');
+    const foot = view.querySelector('#tlFoot');
+    if (body) body.innerHTML = tlRowsHtml(shown, project);
+    if (foot) foot.textContent = tlFootHtml(rows.length, shown.length);
+    if (clearBtn) clearBtn.hidden = !tlQueryActive();
+    wireTaskListRows(view, { refresh }); // 表体换了，行内「查看 / 删除」要重挂
+  };
+
+  input?.addEventListener('input', () => {
+    tlQueryState().q = input.value;
+    paint();
+  });
+
+  const opts = tlQueryOptions(taskListRows(data), project);
+  const defs = [
+    { key: 'status', field: 'status', all: '全部状态', items: opts.statuses, search: false },
+    { key: 'project', field: 'project', all: '全部项目', items: opts.projects, search: true },
+    { key: 'who', field: 'who', all: '全部执行人', items: opts.whos, search: true },
+  ];
+  for (const d of defs) {
+    const host = bar.querySelector(`[data-tl-q-sel="${d.key}"]`);
+    if (!host) continue;
+    combos.push(
+      createCombo({
+        mount: host,
+        // 标签前带张数：查之前就知道这一选会剩几行（能直接看出「未分配」那一堆有多厚）
+        items: [
+          { id: '', label: d.all },
+          ...d.items.map((o) => ({ id: o.id, label: o.name, hint: o.count ? String(o.count) : '' })),
+        ],
+        value: tlQueryState()[d.field] ?? '',
+        search: d.search,
+        placeholder: d.search ? `搜索${d.all.replace(/^全部/, '')}…` : '搜…',
+        onChange: (id) => {
+          tlQueryState()[d.field] = id || '';
+          paint();
+        },
+      }),
+    );
+  }
+
+  clearBtn?.addEventListener('click', () => {
+    const q = tlQueryState();
+    q.q = '';
+    q.status = '';
+    q.project = '';
+    q.who = '';
+    if (input) input.value = '';
+    combos.forEach((c) => c.setValue('')); // 下拉按钮跟着回到「全部…」
+    paint();
+    input?.focus();
+  });
+}
+
 
 
 
@@ -3000,9 +3459,11 @@ export async function paintTaskCardPage(taskId, opts = {}) {
    *   · 他的回话 → 服务端按触发消息补了 parentId（见 runs.mjs；顶层评论的回复挂到评论本身），
    *     直接挂；老数据没这个字段时退化成"挂当前议题"，会话本身是时序的，紧跟着的就是它。
    */
+  /* 评论时间只显示「月-日 时:分」（同年内够用）：先 `dtMin` 换本机时区再截，
+     不能直接切 ISO 串 —— 消息的 createdAt 是 UTC（`nowIso()`），切出来会慢 8 小时。 */
   const cmtTime = (s) => {
-    const t = String(s ?? '').replace('T', ' ');
-    return t.length >= 16 ? t.slice(5, 16) : t;
+    const t = dtMin(s);
+    return t ? t.slice(5, 16) : '';
   };
   // 开工时那条派活说明（带着项目契约与任务正文）：不是人写的评论，收成一行可展开
   const isStartNote = (m) => m.role === 'user' && String(m.text ?? '').includes('【任务 · ');
@@ -3403,38 +3864,34 @@ export async function paintTaskCardPage(taskId, opts = {}) {
             <button type="button" class="tc-reply-undock" id="tcReplyUndock" title="取消回复，回到新议题">✕</button>
           </div>
           <div class="tc-input-box">
-            <textarea id="tcInput" rows="3" placeholder="留下评论…（回车换行）"></textarea>
+            <textarea id="tcInput" rows="3" placeholder="留下评论…（回车发送，Shift+回车换行）"></textarea>
             <div class="att-strip is-hidden" id="tcAttStrip"></div>
             <div class="tc-sendbar"><!-- 工具栏走文档流（2026-10-23）：原来绝对定位浮在 textarea 上，文字一滚动就从按钮后面穿过去 -->
               <button type="button" class="att-add" id="tcAttach" title="上传文件（也可直接粘贴图片）">＋</button>
               <input type="file" id="tcFilePick" multiple hidden />
-              <div class="tc-mode-wrap">
-                <button type="button" class="tc-mode" id="tcMode" data-mode="discuss"
-                        title="这条发出去之后他要怎么处理">
-                  <span class="tc-mode-dot"></span><span id="tcModeLabel">讨论</span><span class="tc-caret">▾</span>
-                </button>
-                <div class="tc-mode-menu" id="tcModeMenu" hidden>
-                  <button type="button" data-pick="note">
-                    <b>便签</b><span>只记在卡上给你看，不叫醒他</span>
-                  </button>
-                  <button type="button" data-pick="discuss">
-                    <b>讨论</b><span>叫醒他聊、看代码、给方案，不动手改文件</span>
-                  </button>
-                  <button type="button" data-pick="execute">
-                    <b>执行</b><span>叫醒他基于讨论真正干活</span>
-                  </button>
-                </div>
-              </div>
-              <button class="primary tc-send" id="tcSend" type="button" title="发送">发送</button>
+              <!-- 档位（便签/讨论/执行）已按 2026-12-04 用户要求整体去掉：一条评论只有一种
+                   处理方式 —— 叫醒执行人干活。原来那个「讨论」下拉给的是 plan 只读档，
+                   在无人审批下命令必然被拒（员工要绕三四轮才发现），留着只会制造故障。 -->
+              <!-- 权限（2026-12-04 用户："加上权限控制，就像聊天输入框里的一样"）：与对话页同一口径 ——
+                   会话级覆盖，选「跟随员工默认」= 收回；清单按**执行人运行时**那边给的方言。
+                   只有能派活的卡才填得进东西（见 buildTcPerm）。 -->
+              <span id="tcPermMount"></span>
+              <!-- 模型（2026-12-04 用户："像是聊天输入框里那样，可以选模型"）：跟对话页那颗同一个口径 ——
+                   会话级覆盖，选「跟随默认」= 收回。只有能派活的卡才填得进东西（见 buildTcModel）。 -->
+              <span id="tcModelMount"></span>
+              <!-- 两个按钮 = 两个动作，不是两个模式（2026-12-04 用户指着宝螺的「沟通/执行」：
+                   "这个沟通、执行按钮模式挺好，可以放到任务卡输入框里来"）。
+                   抄的是宝螺那条口径：**沟通是默认**（只聊，不动手）、**执行只针对这一条消息**；
+                   按完不留状态，所以不存在"我以为在聊、其实一按就开跑"这种事。
+                   语义落到服务端：沟通 = mode:'discuss'（派活但强制 plan 只读，左边那个权限档管不到它）、
+                   执行 = mode:'execute'（按左边选的权限档跑）。跑着时只剩一颗「停止生成」。 -->
+              <span class="tc-mode-btns" id="tcModeBtns">
+                <button class="primary tc-mode-btn chat" id="tcSendChat" type="button"
+                        title="沟通：就这么聊，不动手（只读档，他能看能答，但改不了文件、跑不了命令）｜回车也是这一下">沟通</button>
+                <button class="tc-mode-btn run" id="tcSendRun" type="button"
+                        title="执行：让他动手 —— 按左边那个权限档跑">执行</button>
+              </span>
             </div>
-          </div>
-          <!-- 档位三颗（2026-11-06 用户口径：键盘唤起后把便签/讨论/执行摊平，摆在
-               **输入卡外面** —— 卡片底边与键盘之间那条区域）。只在手机抽屉的展开态
-               显示（mobile.css §22b）；桌面还是卡内那颗「讨论 ▾」下拉。 -->
-          <div class="tc-mode-chips" id="tcModeChips">
-            <button type="button" data-chip="note"><span class="tc-mode-dot"></span>便签</button>
-            <button type="button" data-chip="discuss"><span class="tc-mode-dot"></span>讨论</button>
-            <button type="button" data-chip="execute"><span class="tc-mode-dot"></span>执行</button>
           </div>
           <div class="tc-composer-foot">
             <!-- 「停止生成」并进发送键了（跑着时发送键原地变身）—— 单摆那颗撤掉（2026-10-29） -->
@@ -3518,7 +3975,7 @@ export async function paintTaskCardPage(taskId, opts = {}) {
                      ''
                    }
                  </div>
-                 <p class="tc-m-foot">创建 ${esc(String(task.createdAt ?? '').replace('T', ' ').slice(0, 16))} · 更新 <span id="tcAt">${esc(String(task.updatedAt ?? '').replace('T', ' ').slice(0, 16))}</span></p>`
+                 <p class="tc-m-foot">创建 ${esc(dtMin(task.createdAt) || '—')} · 更新 <span id="tcAt">${esc(dtMin(task.updatedAt) || '—')}</span></p>`
               : `<div class="tc-headblock">
                    ${fromFlowBar}
                    <h1 class="tc-title" id="tcTitleText" contenteditable="plaintext-only" spellcheck="false">${esc(task.title)}</h1>
@@ -3606,7 +4063,7 @@ export async function paintTaskCardPage(taskId, opts = {}) {
                  ${prCiText(task.prCiState) ? `<span class="pill${task.prCiState === 'failure' ? ' ci-red' : ''}" title="${esc(prCiTitle(task) || prCiText(task.prCiState))}">${esc(prCiText(task.prCiState))}</span>` : ''}
                  ${task.prTitle ? `<div class="dim" style="font-size:12px;margin-top:4px">${esc(task.prTitle)}</div>` : ''}
                  ${task.prCiState === 'failure' && task.prCiFailed ? `<div class="dim" style="font-size:11.5px;margin-top:2px">红在：${esc(task.prCiFailed)}</div>` : ''}
-                 ${task.prCheckedAt ? `<div class="dim" style="font-size:11.5px;margin-top:2px">上次查：${esc(String(task.prCheckedAt).replace('T', ' ').slice(0, 16))}</div>` : ''}
+                 ${task.prCheckedAt ? `<div class="dim" style="font-size:11.5px;margin-top:2px">上次查：${esc(dtMin(task.prCheckedAt))}</div>` : ''}
                </div></div>
                <div class="dlg-actions">
                  <button id="tcPrRefresh">刷新状态</button>
@@ -3619,15 +4076,15 @@ export async function paintTaskCardPage(taskId, opts = {}) {
 
         <h3>详情</h3>
         ${task.createdBy ? `<div class="tc-prop"><span class="tc-prop-k">创建人</span><span class="tc-prop-v">${esc(pjPersona(task.createdBy)?.name ?? '那个人已经不在了')}（员工建卡）</span></div>` : ''}
-        <div class="tc-prop"><span class="tc-prop-k">创建时间</span><span class="tc-prop-v">${esc(String(task.createdAt ?? '').replace('T', ' ').slice(0, 16))}</span></div>
-        <div class="tc-prop"><span class="tc-prop-k">更新时间</span><span class="tc-prop-v" id="tcAt">${esc(String(task.updatedAt ?? '').replace('T', ' ').slice(0, 16))}</span></div>
+        <div class="tc-prop"><span class="tc-prop-k">创建时间</span><span class="tc-prop-v">${esc(dtMin(task.createdAt) || '—')}</span></div>
+        <div class="tc-prop"><span class="tc-prop-k">更新时间</span><span class="tc-prop-v" id="tcAt">${esc(dtMin(task.updatedAt) || '—')}</span></div>
         ${
           /* 状态改动归因（2026-11-03）：谁最后一次由人改的状态、什么时候。
              只在**人**改过状态后才有（系统收状态不冒充人）；老卡两列是 NULL 就不显示这行。
              改卡人是别人时名册里查不到（2026-11-21 独立操作平台）—— 兜底接服务端拼好的
              statusByUserName（昵称优先，手机号打码）。 */
           task.statusByUserId
-            ? `<div class="tc-prop"><span class="tc-prop-k">状态改动</span><span class="tc-prop-v">${esc(userLabel((S.users ?? []).find((u) => u.id === task.statusByUserId)) ?? task.statusByUserName ?? '那个人已经不在了')}<span class="dim"> · ${esc(String(task.statusAt ?? '').replace('T', ' ').slice(0, 16))}</span></span></div>`
+            ? `<div class="tc-prop"><span class="tc-prop-k">状态改动</span><span class="tc-prop-v">${esc(userLabel((S.users ?? []).find((u) => u.id === task.statusByUserId)) ?? task.statusByUserName ?? '那个人已经不在了')}<span class="dim"> · ${esc(dtMin(task.statusAt))}</span></span></div>`
             : ''
         }
       </aside>`
@@ -4226,7 +4683,7 @@ export async function paintTaskCardPage(taskId, opts = {}) {
       renderDesc();
     }
     const at = $('tcAt');
-    if (at && task.updatedAt) at.textContent = String(task.updatedAt).replace('T', ' ').slice(0, 16);
+    if (at && task.updatedAt) at.textContent = dtMin(task.updatedAt) || '—';
   };
 
   /**
@@ -4510,92 +4967,174 @@ export async function paintTaskCardPage(taskId, opts = {}) {
   });
 
   /**
-   * 这条发出去之后他要怎么处理（2026-10-19 用户定，三档）：
-   *   · note    便签 —— 只记在卡上给你看，不叫醒他、agent 不读；
-   *   · discuss 讨论 —— 叫醒他聊、看代码、给方案，但只读不动手（服务端沙箱盖成 plan）；
-   *   · execute 执行 —— 叫醒他基于讨论真正干活，用员工默认沙箱。
-   * 桌面默认「讨论」：用户的痛点是"需求没聊清就动手"，先聊才符合直觉。
-   * 手机也默认「讨论」（2026-11-05 用户改口径，同一天先定的便签作废）：讨论/执行既然放开了，
-   * 默认就照桌面的算法 —— 记一句不叫人的话自己切「便签」，一档之遥。
+   * 提示语。**历史**：这里原来管着「便签 / 讨论 / 执行」三档下拉（2026-12-04 上午整体删掉：
+   * 一个输入框配一个下拉、要人先想"我用哪种方式说话"，而「讨论」档服务端会盖成 plan 只读，
+   * 无人审批下命令必然被拒 —— 员工要绕三四轮才反应过来，"报错像超时"）。
+   * 晚上又按用户要求换回两个**动作键**（沟通 / 执行，抄宝螺）：动作不留在状态里，按哪个算哪个，
+   * 所以这里只剩提示语，不再管档位。服务端仍认 note（老便签、老客户端），前端不再产生。
    */
-  const DEFAULT_MODE = 'discuss';
-  let sendMode = DEFAULT_MODE;
-  const MODE_TIP = {
-    note: '便签：只记在卡上给你看，不叫醒他',
-    discuss: '讨论：叫醒他聊、看代码、给方案，不动手改文件',
-    execute: '执行：叫醒他基于讨论真正干活',
-  };
-  const MODE_LABEL = { note: '便签', discuss: '讨论', execute: '执行' };
-  const placeholderFor = (mode) =>
-    mode === 'note' ? '留个便签…（不会叫醒他）'
-    : mode === 'discuss' ? '跟他讨论…（只聊不动手）'
-    : '让他干活…（回车换行）';
-  // 输入框提示语：选了回复目标就说"回复这个议题…"，否则按三档说。
-  // 手机上不显示（跟主聊天框同一把尺子，2026-11-04 用户要求：屏幕小，提示词难看）。
-  const placeholderText = () => (isNarrowPh() ? ''
-    : !replyTo ? placeholderFor(sendMode)
-    : sendMode === 'note' ? '回复这个议题…（便签）'
-    : sendMode === 'discuss' ? '回复这个议题…（只聊不动手）'
-    : '回复这个议题…（回车换行）');
-
   const paintMode = () => {
-    const btn = $('tcMode');
-    const label = $('tcModeLabel');
-    if (btn) {
-      btn.dataset.mode = sendMode;
-      btn.title = MODE_TIP[sendMode];
-    }
-    if (label) label.textContent = MODE_LABEL[sendMode];
     const input = $('tcInput');
-    // 他在跑的时候提示语让位给"要打断就点停止生成"（跟对话页 setBusy 一个道理）
-    if (input) input.placeholder = liveRunId
-      ? (isNarrowPh() ? '' : '他还在说…（要打断就点「停止生成」）')
-      : placeholderText();
-    const menu = $('tcModeMenu');
-    if (menu) {
-      menu.querySelectorAll('[data-pick]').forEach((b) => {
-        b.classList.toggle('on', b.dataset.pick === sendMode);
-      });
+    if (!input) return;
+    // 他在跑的时候提示语让位给"要打断就点停止生成"（跟对话页 setBusy 一个道理）；
+    // 手机上不显示提示语（屏幕小，跟主聊天框同一把尺子）。
+    // 键位一行明写（2026-12-04 起 Enter＝发沟通、Shift+Enter 换行）—— 回车换了含义就得说出来。
+    input.placeholder = isNarrowPh() ? ''
+      : liveRunId ? '他还在说…（要打断就点「停止生成」）'
+      : replyTo ? '回复这个议题…（回车发送，Shift+回车换行）'
+      : '跟他说点什么…（回车发送，Shift+回车换行）';
+  };
+  paintMode();
+
+  /* ---------------- 权限（跟对话页输入框那颗同一套语义） ----------------
+   * 2026-12-04 用户："加上权限控制，就像聊天输入框里的一样"。
+   *
+   * 与模型那颗同一个模式：**会话级覆盖**（conversations.sandbox），不动员工本身的默认；
+   * 选回「跟随员工默认」= 收回，覆盖时下拉变色（`.elevated`）。
+   * 差别只有清单来源：走 **执行人运行时** 那边的方言（claude 的 plan/acceptEdits/
+   * bypassPermissions、codex 的 read-only/workspace-write/danger-full-access），
+   * 就是员工详情页和对话页共用的那份 `sandboxItems` —— 别自己另编一套档名。
+   *
+   * 会话仍然是**懒建**的，落库时机与模型完全一样：有会话立刻 PUT；还没有就记在 `tcPerm`，
+   * 随下一条评论交（服务端在建会话之后、派活之前写，见 routes/project.mjs 的 taskComments）。
+   *
+   * 只给"能派活的卡"：有执行人（数字员工）、不是派给群、不是流程卡 —— 与模型那颗同一条判据。
+   */
+  let tcPerm = String(conv?.conversation?.sandbox ?? '');
+  let tcPermTouched = false; // 没动过 = 不往接口里塞 sandbox（免得把聊天面板设的覆盖冲掉）
+  const buildTcPerm = () => {
+    const mount = $('tcPermMount');
+    if (!mount) return;
+    mount.innerHTML = '';
+    const persona = (S.personas ?? []).find((p) => p.id === task.assigneePersonaId);
+    if (!persona || task.assigneeGroupId || task.flowTemplateId || task.flowRunId) return;
+    const rt = (S.runtimes ?? []).find((x) => x.id === persona.runtime) ?? null;
+    let items = [{ id: '', label: '跟随员工默认' }, ...sandboxItems(rt)];
+    // 员工默认那档的**中文名**（运行时清单里没有它时退回全站动词表，别再吐裸 id）
+    const labelOf = (id) =>
+      (items.find((it) => it.id === id) ?? {}).label ?? SANDBOX_LABEL[id] ?? String(id ?? '');
+    // 按钮上直接写员工默认的**实际档名**（对话页同一条规矩：是什么就展示什么）；
+    // 「跟随员工默认」只留在清单里，当收回提权的入口。
+    const realLabel = () => (persona.sandbox ? labelOf(persona.sandbox) : '未设置');
+    // 覆盖值是别处设的、不在这个运行时清单里时也要留着 —— 不然按钮上是一片空白
+    if (tcPerm && !items.some((it) => it.id === tcPerm)) {
+      items = [...items, { id: tcPerm, label: labelOf(tcPerm) }];
     }
-    /* 手机展开态那三颗（便签/讨论/执行）：选中态与档位色都跟着 sendMode 走 */
-    const chips = $('tcModeChips');
-    if (chips) {
-      chips.dataset.mode = sendMode;
-      chips.querySelectorAll('[data-chip]').forEach((b) => {
-        const on = b.dataset.chip === sendMode;
-        b.classList.toggle('on', on);
-        b.setAttribute('aria-pressed', on ? 'true' : 'false');
-      });
+    const combo = createCombo({
+      mount,
+      items,
+      value: tcPerm,
+      search: false,
+      buttonText: (id) => (id ? labelOf(id) : realLabel()),
+      onChange: async (id) => {
+        tcPerm = String(id ?? '');
+        tcPermTouched = true;
+        paint(combo.value());
+        if (!convId) return; // 会话还没建：下一条评论带过去
+        try {
+          await api(`/api/conversations/${encodeURIComponent(convId)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sandbox: id || null }),
+          });
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      },
+    });
+    /* 提权最大的风险是**忘了收回**（对话页那张注释写得很清楚）：覆盖时整颗变蓝 + 标题写明怎么收。 */
+    const paint = (id) => {
+      combo.el.classList.toggle('elevated', !!id);
+      combo.el.title = id
+        ? `这张卡的讨论单独设成了「${labelOf(id)}」—— 用完点这里选回「跟随员工默认」收回`
+        : `员工默认（${realLabel()}）—— 想单独设就点开选`;
+    };
+    paint(combo.value());
+    combo.el.classList.add('up'); // 往上弹（在输入区底部，往下弹会被切掉）
+  };
+  buildTcPerm();
+
+  /* ---------------- 模型（跟对话页输入框那颗同一套语义） ----------------
+   * 2026-12-04 用户："像是聊天输入框里那样，可以选模型"。
+   *
+   * 语义照抄对话页：**会话级覆盖**，选「跟随默认」= 收回，覆盖时下拉变色（`.elevated`）。
+   * 差别只在会话是**懒建**的 —— 第一次发评论 / 传附件才 ensureExecConversation：
+   *   · 已有会话（convId 有）：选完立刻 PUT，跟聊天面板一字不差，离开页面也留着；
+   *   · 还没有：记在 `tcModel` 里，随下一条评论一起交（服务端在建会话之后、派活之前落库，
+   *     见 routes/project.mjs 的 taskComments）—— 不这么做，第一条评论永远跑默认模型。
+   *
+   * 只给"能派活的卡"：有执行人（数字员工）、不是派给群、不是流程卡。
+   * 便签不发给人、流程卡的状态归引擎，这两种情况挂个模型下拉只会让人以为它有用。
+   * 表单加载时没有执行人 → 这根挂载点留空（发送时本来也会提示"先选执行人"）。
+   */
+  let tcModel = String(conv?.conversation?.model ?? '');
+  let tcModelTouched = false; // 没动过 = 不往接口里塞 model（免得把聊天面板设的覆盖冲掉）
+  const buildTcModel = async () => {
+    const mount = $('tcModelMount');
+    if (!mount) return;
+    mount.innerHTML = '';
+    const persona = (S.personas ?? []).find((p) => p.id === task.assigneePersonaId);
+    if (!persona || task.assigneeGroupId || task.flowTemplateId || task.flowRunId) return;
+    const FOLLOW = '跟随默认';
+    let items = [{ id: '', label: FOLLOW }];
+    let cliDefault = null;
+    const labelOf = (id) => (items.find((it) => it.id === id) ?? {}).label ?? String(id ?? '');
+    const combo = createCombo({
+      mount,
+      items,
+      value: tcModel,
+      search: true,
+      placeholder: '搜模型…（id 或显示名）',
+      empty: '没有匹配的模型',
+      onChange: async (id) => {
+        tcModel = String(id ?? '');
+        tcModelTouched = true;
+        paint(combo.value());
+        if (!convId) return; // 会话还没建：下一条评论带过去
+        try {
+          await api(`/api/conversations/${encodeURIComponent(convId)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ model: id || null }),
+          });
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      },
+    });
+    /* 按钮上直接写"实际会用哪个模型"（对话页同一条规矩：不悬停也要看得见）：
+       覆盖 → 那个模型；没覆盖 → 员工的模型，员工也没绑 → 读回来的 CLI 默认。 */
+    const paint = (id) => {
+      const eff = id || String(persona.model ?? '').trim() || cliDefault || '';
+      const followLabel = eff ? `${FOLLOW}：${eff}` : FOLLOW;
+      if (items[0]?.id === '' && items[0].label !== followLabel) {
+        items = [{ id: '', label: followLabel }, ...items.slice(1)];
+        combo.setItems(items, true); // 保住当前值，别把选着的冲掉
+      }
+      combo.el.classList.toggle('elevated', !!id);
+      combo.el.title = id
+        ? `这张卡的讨论单独用「${id}」—— 可以换，或选回「${FOLLOW}」收回`
+        : `${FOLLOW}${eff ? `（跑的是 ${eff}）` : '（CLI 自己的默认模型）'}`;
+    };
+    paint(combo.value());
+    combo.el.classList.add('up', 'right'); // 贴着输入区底部 / 右缘，别往窗口右边探出去
+    try {
+      const d = await readModelList(persona.runtime);
+      const list = d.models ?? [];
+      const cur = combo.value();
+      const next = [{ id: '', label: FOLLOW }];
+      // 当前值不在清单里也留着（清单可能只是一时读不到）——跟对话页同一处理
+      if (cur && !list.some((m) => m.id === cur)) next.push({ id: cur, label: `（清单里没有）${cur}` });
+      next.push(...modelItems(list));
+      items = next;
+      cliDefault = d.defaultModel ?? null;
+      combo.setItems(items);
+      paint(combo.value());
+    } catch (err) {
+      combo.el.title = `取不到模型清单（${err.message}）`;
     }
   };
-  const closeModeMenu = () => { const m = $('tcModeMenu'); if (m) m.hidden = true; };
-  $('tcMode')?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const m = $('tcModeMenu');
-    if (m) m.hidden = !m.hidden;
-  });
-  $('tcModeMenu')?.querySelectorAll('[data-pick]').forEach((b) => {
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      sendMode = ['note', 'discuss', 'execute'].includes(b.dataset.pick) ? b.dataset.pick : 'discuss';
-      closeModeMenu();
-      paintMode();
-      $('tcInput')?.focus();
-    });
-  });
-  /* 手机展开态的三颗（便签/讨论/执行）：点一下切档位，焦点留在输入框（键盘别收） */
-  $('tcModeChips')?.querySelectorAll('[data-chip]').forEach((b) => {
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      sendMode = ['note', 'discuss', 'execute'].includes(b.dataset.chip) ? b.dataset.chip : 'discuss';
-      paintMode();
-      $('tcInput')?.focus();
-    });
-  });
-  // 点别处收起（只挂这一次；tcModeMenu 是随页面重建的，用冒泡判断当前节点）
-  const onDocClick = (e) => { if (!e.target.closest?.('.tc-mode-wrap')) closeModeMenu(); };
-  document.addEventListener('click', onDocClick);
-  paintMode();
+  void buildTcModel();
 
   /**
    * 回复 = **输入框原地停靠**（2026-10-24 重做，照 GitHub 会话 / YouTube / Discord 的规矩）：
@@ -4672,10 +5211,11 @@ export async function paintTaskCardPage(taskId, opts = {}) {
     if (box) box.scrollTop = box.scrollHeight;
   };
 
-  const setReplyPlaceholder = () => {
-    const input = $('tcInput');
-    if (input) input.placeholder = placeholderText();
-  };
+  // 点「回复」/ 取消回复时刷新提示语 —— 直接复用 paintMode（2026-12-04 修：这里原来调
+  // `placeholderText()`，那是三档下拉时代的旧函数，删档位时一起没了 → 一点「回复」就
+  // ReferenceError，回复停靠也白搭。`placeholderText` 在当时是"按档位拼提示语"的角色，
+  // 现在提示语只跟「在不在跑 / 是不是在回复」有关，paintMode 就是它的唯一入口）。
+  const setReplyPlaceholder = () => paintMode();
 
   const wireReplyButtons = () => {
     $('tcThreads')?.querySelectorAll('[data-reply]').forEach((btn) => {
@@ -4698,8 +5238,18 @@ export async function paintTaskCardPage(taskId, opts = {}) {
     $('tcInput')?.focus();
   });
   // Esc 取消回复（Discord 那套）：草稿留着，只是不再挂在哪条议题下
+  /* Enter ＝ 发「沟通」（宝螺口径，2026-12-04 用户要求）：回车只走最轻的那个动作 ——
+     张嘴说话、不动手；真要他动手得自己去点「执行」（那一下才按左边的权限档真跑）。
+     于是 Shift+Enter 才是换行（跟主聊天输入框同一条规矩，人的手不用重新学）。 */
   $('tcInput')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && replyTo) { e.stopPropagation(); clearReply(); }
+    if (e.key === 'Escape' && replyTo) { e.stopPropagation(); clearReply(); return; }
+    if (e.key !== 'Enter' || e.shiftKey) return;
+    // 中文输入法选词/上屏的那个回车不能当发送（Chrome 给 isComposing，旧内核给 229）
+    if (e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    // 跑着的时候没有"发沟通"这回事（沟通键都收起来了）—— 说清楚，别让人以为发出去了
+    if (liveRunId) { toast('他还在跑 —— 等他回完，或者点「停止生成」'); return; }
+    void sendText(false);
   });
   $('tcNewTopic')?.addEventListener('click', () => {
     clearReply();
@@ -4758,16 +5308,20 @@ export async function paintTaskCardPage(taskId, opts = {}) {
   };
 
   /**
-   * 发送键 ↔ 停止生成（2026-10-29 用户："在生成时，发送变成停止生成。就像是对话面板输入框那样"）：
-   * 原来「停止生成」单摆在输入框下面一颗，发送键还在 —— 人一眼扫到两个按钮，不知道点哪个。
-   * 现在照对话页 setBusy 的规矩：跑着 → 发送键原地变成「停止生成」，跑完自动变回来。
+   * 两颗动作键 ↔ 一颗「停止生成」（2026-10-29 用户："在生成时，发送变成停止生成"；
+   * 2026-12-04 换成沟通/执行两颗后这条规矩不变）。
+   *
+   * 跑着的时候**只留一颗键**：沟通收掉（服务端本来也会 409 忙），执行原地变成「停止生成」。
+   * 一眼只有一个能点的键 —— 这正是当初把「停止生成」并进发送键的理由，别在换按钮时又拆回去。
    */
   const syncStop = () => {
-    const send = $('tcSend');
-    if (send) {
-      send.classList.toggle('stopping', !!liveRunId);
-      send.textContent = liveRunId ? '停止生成' : '发送';
-      send.title = liveRunId ? '掐掉这一轮（他已经说出来的话会留着）' : '发送';
+    const chat = $('tcSendChat');
+    const run = $('tcSendRun');
+    if (chat) chat.classList.toggle('is-hidden', !!liveRunId);
+    if (run) {
+      run.classList.toggle('stopping', !!liveRunId);
+      run.textContent = liveRunId ? '停止生成' : '执行';
+      run.title = liveRunId ? '掐掉这一轮（他已经说出来的话会留着）' : '执行：让他动手 —— 按左边那个权限档跑';
     }
     const input = $('tcInput');
     if (input && input !== document.activeElement) {
@@ -4778,6 +5332,14 @@ export async function paintTaskCardPage(taskId, opts = {}) {
     // 跑着才说"一次只跑一条"；跑完必须收回 —— 不然这句话一直挂着，人以为还在跑（2026-10-24 用户实感）。
     // 手机上这行也不显示（2026-11-05 用户要求：输入框下面不要挂说明）。
     if (hint) hint.textContent = liveRunId && !isNarrowPh() ? '一次只跑一条。要打断就点「停止生成」。' : '';
+  };
+
+  /** 正在发（上传附件 / 等接口回包）时两颗都按不动 —— 别让人连点两下发出两条 */
+  const setSendBusy = (busy) => {
+    for (const id of ['tcSendChat', 'tcSendRun']) {
+      const b = $(id);
+      if (b) b.disabled = busy;
+    }
   };
 
   /**
@@ -4918,7 +5480,14 @@ export async function paintTaskCardPage(taskId, opts = {}) {
   };
   if (runningRun) attach(runningRun.id, null, runningRun.startedAt, runningRun.lastEventAt); // 打开时正好在跑 → 接上，不等刷新
 
-  const sendText = async () => {
+  /**
+   * 发一条评论。`asRun` 决定**这一条**是哪个动作（不是模式，发完不留状态）：
+   *   · false（默认，点「沟通」）= 只聊：服务端盖 `plan` 只读，他能看能答，但改不了文件、
+   *     跑不了命令 —— 左边的权限档对这条不管用（程序化约束优先，见 routes/project.mjs）；
+   *   · true（点「执行」）= 动手：按左边的权限档真的去干。
+   * 原来这里是写死的 'execute'（三档下拉删掉之后只剩一种语义），现在多回一个动作。
+   */
+  const sendText = async (asRun = false) => {
     const text = $('tcInput').value.trim();
     if (!text && !pendingAtts.length) return;
     if (attSending) return;
@@ -4934,7 +5503,7 @@ export async function paintTaskCardPage(taskId, opts = {}) {
           : '先在右边选一个执行人 —— 评论区是跟他讨论的');
       return;
     }
-    const mode = sendMode; // note | discuss | execute
+    const mode = asRun ? 'execute' : 'discuss';
     const parentId = replyTo;
     // 真人执行的卡（2026-10-31）：没有员工会话，评论区这条链路走不通 —— 直说，别让服务端的报错来代言
     const whoVal = String(whoCombo.value());
@@ -4950,7 +5519,7 @@ export async function paintTaskCardPage(taskId, opts = {}) {
     }
     let sent = false;   // 真发出去了没有：决定收尾是"收键盘"还是"留着改"
     $('tcInput').disabled = true;
-    $('tcSend').disabled = true;
+    setSendBusy(true);
     try {
       // 刚在右边选的人可能还没点「保存」：先落库，否则服务端会说"先指定执行人"。
       if (task.assigneePersonaId !== whoVal) {
@@ -4987,7 +5556,13 @@ export async function paintTaskCardPage(taskId, opts = {}) {
       const r = await api(`/api/projects/tasks/${encodeURIComponent(taskId)}/comments`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, parentId, mode, atts }),
+        body: JSON.stringify({
+          text, parentId, mode, atts,
+          // 模型 / 权限：只在人动过这几颗下拉时才带 —— 没动过就一个字节都不发，
+          // 免得把聊天面板里给这段会话设的覆盖冲回默认（服务端是"给了就写"）
+          ...(tcModelTouched ? { model: tcModel || null } : {}),
+          ...(tcPermTouched ? { sandbox: tcPerm || null } : {}),
+        }),
       });
       if (stale()) return; // 等回包的这会儿人换卡了：评论已发出（不丢），但界面别再动新卡的输入框/讨论区
       convId = r.conversationId ?? convId;
@@ -5002,9 +5577,6 @@ export async function paintTaskCardPage(taskId, opts = {}) {
       // 落点优先用新评论自己的 id —— 分组可能把它归进已有线程（回复被服务端拍平到开工说明时），
       // attach 会按 data-mid 反查它实际落在哪个议题，进度卡就跟到哪（2026-10-30 用户："回复挂载在另外一个位置"）
       if (r.runId) attach(r.runId, r.message?.id ?? parentId ?? null);
-      else if ($('tcHint2')) {
-        $('tcHint2').textContent = '已记下 —— 便签只给你看，没叫醒他。';
-      }
       sent = true;
     } catch (e) {
       // 400/409 的原因要原样说出来（比如"他还在跑上一条"）
@@ -5013,9 +5585,7 @@ export async function paintTaskCardPage(taskId, opts = {}) {
       // 过期页面别碰输入框 —— $() 拿到的是新卡页面的节点，focus() 会抢新页的焦点
       if (!stale()) {
         $('tcInput').disabled = false;
-        $('tcSend').disabled = false;
-        // 发完回到默认档「讨论」（手机桌面同一算法）——别把上一把的选择留到下一句
-        if (sendMode !== DEFAULT_MODE) { sendMode = DEFAULT_MODE; paintMode(); }
+        setSendBusy(false);
         if (sent) {
           /* 发完就收键盘、回单行态（2026-11-06 用户口径）：评论发出后画面该是评论区本体，
              不该还支着键盘跟一张展开的输入卡。先 blur 收键盘，再显式回单行（blur 那条
@@ -5031,19 +5601,24 @@ export async function paintTaskCardPage(taskId, opts = {}) {
       }
     }
   };
-  // 发送键身兼两职（对话页同款）：闲时是「发送」，他跑着时是「停止生成」。
-  // 还没发起的流程卡没有输入条（发起台形态，2026-11-08），这个键不存在 —— 必须守一下。
-  const tcSendBtn = $('tcSend');
-  if (tcSendBtn) tcSendBtn.onclick = () => (tcSendBtn.classList.contains('stopping') ? abortRun() : sendText());
+  // 两颗动作键（2026-12-04）：沟通 = 只聊（discuss / 只读），执行 = 动手（execute / 按右边权限档跑）。
+  // 跑着时沟通收掉、执行原地变成「停止生成」—— 判 stopping 而不是判 liveRunId，跟以前那条一致。
+  // 还没发起的流程卡没有输入条（发起台形态，2026-11-08），这两颗键不存在 —— 必须守一下。
+  const tcChatBtn = $('tcSendChat');
+  const tcRunBtn = $('tcSendRun');
+  if (tcChatBtn) tcChatBtn.onclick = () => sendText(false);
+  if (tcRunBtn) tcRunBtn.onclick = () => (tcRunBtn.classList.contains('stopping') ? abortRun() : sendText(true));
 
-  // 页面要被换掉 / 弹窗要关时，把挂在 document 上的收起监听摘掉（否则会一层层堆起来，见 setRoute）
-  cleanups.push(() => document.removeEventListener('click', onDocClick));
+  // 页面要被换掉 / 弹窗要关时，这里原来挂过"点别处收起档位菜单"的监听（档位已去掉，见上）
 }
 
 
 
 /**
- * **全局任务看板**：所有项目的活铺在同一张看板上（入口：工作台 → 任务看板）。
+ * **全局任务看板**：所有项目的活铺在同一张看板上。
+ *
+ * 入口两个（2026-12-04 起）：rail 的「任务」（一级栏 nav = 'tasks'，主入口，高频）与
+ * 工作台宫格里那块「任务」磁贴（手机上 rail 是隐藏的，宫格是唯一入口）。
  *
  * 它跟项目看板是**同一张看板**（共用 `openBoardPage`），只是 `project = null`：
  * 数据取 `/api/tasks`、卡片上多一枚「哪个项目」的标签、列头「＋」建卡时要选项目。
@@ -5157,11 +5732,35 @@ export function kbCard(r) {
  * 手工卡又必须挂在某个项目下（服务端 `createProjectTask` 要 project），
  * 所以弹窗里多一个项目下拉，让人先挑一个。
  */
-export function taskDialog(project, colKey) {
+export function taskDialog(project, colKey, opts = {}) {
+  /*
+   * 新建与编辑**共用这一个弹窗**（2026-12-04 用户："新建和编辑咋还不一致呢"）。
+   *
+   * 传 `opts.task` = 编辑已有卡：两栏骨架、状态 / 执行方式 / 执行对象三格、页脚位置
+   * 全部一模一样，只换三处 ——
+   *   ① 抬头写「编辑任务」；
+   *   ② 「关联项目」建好就换不了（PATCH 没有换项目这回事），照原位置摆一行只读；
+   *   ③ 提交走 PATCH，并回调 onSaved 让列表重画。
+   * 不另写一份窄弹窗：两份表单各写一遍，字段迟早对不上 —— 这次就是。
+   */
+  const task = opts.task ?? null;
+  const editing = !!task;
+  const onSaved = opts.onSaved ?? null;
   const dlg = document.createElement('dialog');
   dlg.id = 'taskDlg';
-  const status = COL_STATUS[colKey] ?? '待办';
+  // 老库里有中文状态存量的卡（迁移前建的）：反查成码，别让下拉停在第一项上骗人
+  const curStatus = editing
+    ? (Object.keys(COL_STATUS).find((k) => k === task.status || statusText(k) === statusText(task.status)) ?? 'todo')
+    : null;
+  const status = curStatus ?? COL_STATUS[colKey] ?? '待办';
   const projects = S.projects ?? [];
+  /*
+   * 流程卡（已发起 / 已定为流程执行 / 流程某一步的档案卡）：状态和执行方式归流程引擎，
+   * 服务端 updateProjectTask 直接拒。编辑时这三格锁成只读 —— 摆一个点了必报错的下拉，
+   * 比不摆更糟。标题、描述照常能改（服务端也放）。
+   */
+  const flowLocked = editing
+    && (!!task.flowRunId || !!task.flowTemplateId || String(task.sourceKey ?? '').startsWith('flow:'));
   /*
    * 项目 / 执行人**都换成可搜索的下拉**（全站公共组件 createCombo）——
    * 项目一多、数字员工一多，原生 select 只能一格一格翻，搜不了。
@@ -5173,15 +5772,20 @@ export function taskDialog(project, colKey) {
    * 执行对象 / 关联项目），竖着排、每格带字段名。骨架直接复用 .sch-cols 那套
    * （定时任务弹窗的注释见 style.css dialog.sch-dlg 一节），字段接线（各 *Mount id）不变。
    */
-  const pick = !project ? '<label>关联项目</label><span id="tkProjMount"></span>' : '';
+  const pick = editing
+    // 编辑：项目在卡上是定死的 —— 照新建的位置摆一行只读（空着反而让人找"是不是漏了"）
+    ? `<label>关联项目</label><span class="tk-static">${esc(project?.name ?? NO_PROJECT_LABEL)}</span>`
+    : !project
+      ? '<label>关联项目</label><span id="tkProjMount"></span>'
+      : '';
   dlg.innerHTML = `
     <form method="dialog">
-      <b class="tk-crumb">${project ? `${esc(project.name)} › ` : ''}手动创建</b>
+      <b class="tk-crumb">${project ? `${esc(project.name)} › ` : ''}${editing ? '编辑任务' : '手动创建'}</b>
       <div class="sch-cols">
         <div class="sch-left">
           <label>任务标题</label>
-          <input id="tkTitle" placeholder="任务标题" />
-          <textarea id="tkDesc" placeholder="添加描述..."></textarea>
+          <input id="tkTitle" placeholder="任务标题" value="${editing ? esc(task.title ?? '') : ''}" />
+          <textarea id="tkDesc" placeholder="添加描述...">${editing ? esc(task.description ?? '') : ''}</textarea>
         </div>
         <div class="sch-right">
           <!-- 执行人 / 群 / 流程**按执行方式三选一显示**（服务端也是互斥的，见 routes/project.mjs 的 400）：
@@ -5197,16 +5801,28 @@ export function taskDialog(project, colKey) {
           <div class="dim" id="tkFlowEmpty" style="font-size:12px" hidden>还没有已发布的流程 —— 先去工作台 → 流程 里发布一条</div>
           <div class="dim" id="tkGroupEmpty" style="font-size:12px" hidden>还没有群助手是项目经理的群 —— 团队协作的活得由群助手（PM）承接</div>
           ${pick}
+          <div class="dim" id="tkLockHint" style="font-size:12px" hidden>这张卡由流程执行 —— 状态和执行方式跟着流程走（去流程实例里推进 / 终止）；标题和描述可以改。</div>
           <div class="dim" id="tkFilterHint" style="font-size:12px" hidden></div>
         </div>
       </div>
       <div class="tk-foot">
-        <label class="kb-check"><input type="checkbox" id="tkStart" checked /> <span id="tkStartText">创建后立即开始工作</span></label>
-        <div class="tk-foot-actions">
-          <!-- 继续创建：建完不关弹窗，清空标题描述接着建下一张（看板在后台刷新） -->
-          <label class="kb-check"><input type="checkbox" id="tkAgain" /> <span>继续创建</span></label>
-          <button class="primary" id="tkOk" value="ok">创建任务 <kbd>Ctrl ↵</kbd></button>
-        </div>
+        ${
+          editing
+            ? `<div class="dim" id="tkEditHint" style="font-size:12px;flex:1 1 auto;min-width:0">${
+                flowLocked
+                  ? '流程卡：只改标题和描述；状态、执行方式要动就去流程实例里推进。'
+                  : '改执行人后：待办的卡会自动派活，进行中的卡只换名头、不重派。'
+              }</div>
+               <div class="tk-foot-actions">
+                 <button class="primary" id="tkOk" value="ok">保存修改 <kbd>Ctrl ↵</kbd></button>
+               </div>`
+            : `<label class="kb-check"><input type="checkbox" id="tkStart" checked /> <span id="tkStartText">创建后立即开始工作</span></label>
+               <div class="tk-foot-actions">
+                 <!-- 继续创建：建完不关弹窗，清空标题描述接着建下一张（看板在后台刷新） -->
+                 <label class="kb-check"><input type="checkbox" id="tkAgain" /> <span>继续创建</span></label>
+                 <button class="primary" id="tkOk" value="ok">创建任务 <kbd>Ctrl ↵</kbd></button>
+               </div>`
+        }
       </div>
     </form>`;
   document.body.append(dlg);
@@ -5256,7 +5872,9 @@ export function taskDialog(project, colKey) {
       // 团队协作的群**不在这份清单里**（2026-11-09 用户：「群聊混在指派人里」）——
       // 它是执行方式的第三档（mode = 'group'），派给群和派给人是两条路
     ],
-    value: '',
+    value: editing
+      ? String(task.assigneePersonaId ?? '') || (task.assigneeUserId ? `u:${task.assigneeUserId}` : '')
+      : '',
     search: true,
     placeholder: '搜名字或岗位…',
     empty: '没有匹配的人',
@@ -5275,14 +5893,28 @@ export function taskDialog(project, colKey) {
    * 团队协作那格只列合规的群（群助手是项目经理，teamGroupItems 已滤）。
    * 选项只有三个 → 不传 search（组件的约定：选项多的才给搜索）。
    */
+  /*
+   * 编辑已有卡时执行方式只有两档：派给人 / 团队协作。
+   * 「由流程执行」在建卡那一刻定死（服务端 updateProjectTask 不认 flowTemplateId，
+   * 只有"已选了流程"的卡会撞 400）—— 已经是的把现状列出来，但不给改回去；
+   * 普通卡想改成流程，只能删掉重建。
+   */
+  const curFlow = editing && (!!task.flowTemplateId || String(task.sourceKey ?? '').startsWith('flow:'));
+  const modeItems = editing
+    ? [
+        { id: 'person', label: '派给人' },
+        { id: 'group', label: '团队协作' },
+        ...(curFlow ? [{ id: 'flow', label: '由流程执行' }] : []),
+      ]
+    : [
+        { id: 'person', label: '派给人' },
+        { id: 'group', label: '团队协作' },
+        { id: 'flow', label: '由流程执行' },
+      ];
   const modeCombo = createCombo({
     mount: $('tkModeMount'),
-    items: [
-      { id: 'person', label: '派给人' },
-      { id: 'group', label: '团队协作' },
-      { id: 'flow', label: '由流程执行' },
-    ],
-    value: 'person',
+    items: modeItems,
+    value: curFlow ? 'flow' : editing && task.assigneeGroupId ? 'group' : 'person',
     onChange: () => syncMode(),
   });
   const flowMode = () => modeCombo.value() === 'flow';
@@ -5295,7 +5927,7 @@ export function taskDialog(project, colKey) {
   const flowCombo = createCombo({
     mount: $('tkFlowMount'),
     items: published.map((f) => ({ id: f.id, label: f.name })),
-    value: published[0]?.id ?? '',
+    value: editing ? String(task.flowTemplateId ?? '') : (published[0]?.id ?? ''),
     blank: '选流程',
     empty: '还没有已发布的流程 —— 先去工作台 → 流程 里发布一条',
     onChange: () => {
@@ -5307,10 +5939,14 @@ export function taskDialog(project, colKey) {
    * 团队协作那格（mode = 'group'）：清单就是 teamGroupItems（id 自带 `g:` 前缀，
    * 提交时去掉前缀换 assigneeGroupId）。跟执行人下拉一样给搜索 —— 群一多翻不动。
    */
+  const groupItems = teamGroupItems();
+  const curGroupVal = editing && task.assigneeGroupId && groupItems.some((it) => it.id === `g:${task.assigneeGroupId}`)
+    ? `g:${task.assigneeGroupId}`
+    : ''; // 群已经散了（不在合规清单里）：别让按钮上裸奔一个 g-xxx 的 id
   const groupCombo = createCombo({
     mount: $('tkGroupMount'),
-    items: teamGroupItems(),
-    value: '',
+    items: groupItems,
+    value: curGroupVal,
     search: true,
     placeholder: '搜群名…',
     empty: '没有匹配的群',
@@ -5333,7 +5969,10 @@ export function taskDialog(project, colKey) {
    * 不可用时灰掉、把原因写在文案和 title 上 —— 让人**别以为勾了个空**。
    */
   const syncStart = () => {
+    // 编辑弹窗里没有「立即开始」这一格（改派后要不要开跑由服务端的行为口径定）——
+    // 各档 onChange 是共用的，这里必须能空跑
     const box = $('tkStart');
+    if (!box) return;
     const wrap = box.closest('.kb-check');
     const text = $('tkStartText');
     const idea = statusCombo.value() === 'idea';
@@ -5396,8 +6035,20 @@ export function taskDialog(project, colKey) {
    * 这比事后让人怀疑"我是不是没建成"强。
    */
   const syncFilterHint = () => {
+    // 编辑改的是已经在看板上的一张卡：「建完会不会被筛选挡住」这件事跟它无关
+    if (editing) return;
     const el = $('tkFilterHint');
     if (!el) return;
+    /*
+     * **列表模式不判**（2026-12-04）：列表不吃看板筛选（见 taskListHtml 那节），
+     * 卡建完一定出现在眼前 —— 还念"会留在看板外面"是拿另一个视图的规矩吓人。
+     * 建卡按钮搬进查询行之后，这条提示更容易撞见，所以在这里就截住。
+     */
+    if (kbViewMode() === 'list') {
+      el.hidden = true;
+      el.textContent = '';
+      return;
+    }
     const st = statusCombo.value();
     /*
      * 流程模式只判**状态**那一维（这是任务上定下的口径）：这张卡派给谁，是流程发起后
@@ -5408,9 +6059,17 @@ export function taskDialog(project, colKey) {
       ? ((S.kbFilter?.statuses?.length ?? 0) > 0 && !S.kbFilter.statuses.includes(st) ? 'status' : '')
       // 派给人 / 团队协作：拿一张"将要建出来的卡"去试 —— 状态是选的那个，
       // 负责人是选的那个人（团队协作是 `g:` 前缀的群 id，与看板行的 assignee_id 同口径），
-      // 项目是这一页定的那个；来历就是"手动建卡"（这个弹窗只能建出这种卡）
+      // 项目是这一页定的那个；来历就是"手动建卡"（这个弹窗只能建出这种卡）。
+      // `created_by_user_id` 必须写上：不写的话「只看我的」那一维会把这张"还没出生的卡"
+      // 判成别人的（mine 被当成项目那维误报成"只看别的项目"）。
       : kbWhyHidden(
-          { status: st, assignee_id: (groupMode() ? groupCombo.value() : whoCombo.value()) || '', project_id: project?.id ?? projCombo?.value() ?? '', source: 'manual' },
+          {
+            status: st,
+            assignee_id: (groupMode() ? groupCombo.value() : whoCombo.value()) || '',
+            project_id: project?.id ?? projCombo?.value() ?? '',
+            source: 'manual',
+            created_by_user_id: S.me?.id ?? null,
+          },
           S.boardAll ? 'all' : undefined,
         );
     el.hidden = !why;
@@ -5444,10 +6103,59 @@ export function taskDialog(project, colKey) {
 
   // 状态 / 执行方式 / 流程变了，这几件事都要跟着算 —— 挂在各自 combo 的 onChange 上（见上面创建处）
   syncMode();
+  /*
+   * 流程卡：三格锁成"能看不能点"（`.combo` 的按钮 disabled，跟新建那边的禁用口径一致）。
+   * 用 combo.el 而不是 mount —— 挂载点上还可能挂着别的东西，只锁这一颗。
+   */
+  if (flowLocked) {
+    for (const c of [statusCombo, modeCombo, whoCombo, groupCombo]) {
+      const btn = c?.el?.querySelector('.combo-btn');
+      if (btn) {
+        btn.disabled = true;
+        btn.title = '这张卡由流程执行 —— 状态和执行方式跟着流程走';
+      }
+    }
+    $('tkLockHint').hidden = false;
+  }
   $('tkOk').onclick = async (e) => {
     e.preventDefault();
     const title = $('tkTitle').value.trim();
     if (!title) return toast('任务得有标题');
+    const desc = $('tkDesc').value.trim();
+    /* ------------------------------------------------ 编辑：PATCH 同一张卡 */
+    if (editing) {
+      const body = { title, description: desc };
+      if (!flowLocked) {
+        body.status = statusCombo.value();
+        // 执行方式：跟新建同一份口径（`u:` = 真人；群 = 团队协作；否则员工）；流程档锁着不给改
+        if (groupMode()) {
+          const gid = String(groupCombo.value()).slice(2);
+          if (!gid) return toast('先选一个群 —— 群助手是项目经理的群才能接团队协作的活');
+          body.assigneeGroupId = gid;
+        } else {
+          const whoVal = String(whoCombo.value());
+          if (whoVal.startsWith('u:')) body.assigneeUserId = whoVal.slice(2);
+          else {
+            body.personaId = whoVal || null;
+            body.assigneeUserId = null; // 真人 → 员工/未分配：把另一格显式清掉（服务端也是互斥的）
+          }
+        }
+      }
+      try {
+        await api(`/api/projects/tasks/${encodeURIComponent(task.id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        dlg.close();
+        await onSaved?.();
+        toast('改好了');
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+      return;
+    }
+    /* ------------------------------------------------ 新建：POST 一张新卡 */
     const chosen = project ?? projects.find((x) => x.id === projCombo?.value());
     if (!chosen) return toast('先建一个项目，任务才有地方挂');
     const flow = flowMode();
@@ -5469,7 +6177,7 @@ export function taskDialog(project, colKey) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           title,
-          description: $('tkDesc').value.trim(),
+          description: desc,
           status: st,
           // 执行方式三选一：流程模式**不带执行人**（服务端把"两个都给"当 400 挡，见 routes/project.mjs）
           ...(flow
