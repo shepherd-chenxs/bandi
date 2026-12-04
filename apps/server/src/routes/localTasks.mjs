@@ -35,6 +35,11 @@ import { installDist } from '../externals-install.mjs';
  * （表里那条自己就是 cmd.exe 整行，且要 windowsVerbatimArguments ——
  * 见 externals.mjs install.win32 的注释）。
  */
+/* 正在跑的本机任务：taskId → { cancel }。
+   用户点「取消」（DELETE /api/install/tasks/:id）时，靠它把下载/安装进程掐掉。
+   之前没有这张表 —— 任务只能跑到超时（15 分钟）或失败，界面上那颗「安装中…」谁也停不下来。 */
+const ACTIVE = new Map();
+
 async function runLocalExternal(taskId) {
   const task = store.claimNodeTaskById(taskId);
   if (!task) return; // 已经被领走 / 已经结束：不重复执行
@@ -69,9 +74,11 @@ async function runLocalExternal(taskId) {
       }
       log('已停。\n');
     }
+    const ac = new AbortController();
+    ACTIVE.set(task.id, { cancel: () => ac.abort() });
     try {
       /* 国内镜像开关（2026-12-01）：装/更新都按用户当刻的选择排下载顺序 */
-      const r = await installDist(task.family, spec.dist, { log, preferMirror: bookMirrorFirst() });
+      const r = await installDist(task.family, spec.dist, { log, preferMirror: bookMirrorFirst(), signal: ac.signal });
       log(`\n装好了：${r.dir}\n（${r.files} 个文件，来自 ${r.url}）\n`);
       if (wasRunning) {
         log(`重新拉起${label}…\n`);
@@ -85,9 +92,18 @@ async function runLocalExternal(taskId) {
       console.log(`[本机] 外部件 ${task.family} 装好了：${r.dir}`);
       return store.finishNodeTask(task.id, 'done');
     } catch (err) {
+      /* 取消：不要报成"装失败"（用户会以为出了故障），记 cancelled 就好 ——
+         界面靠它把「安装中…」退回「没装」，卡片上的安装钮重新出现。 */
+      if (ac.signal.aborted) {
+        log('\n已取消，什么都没改。\n');
+        console.log(`[本机] 外部件 ${task.family} 安装已取消`);
+        return store.finishNodeTask(task.id, 'cancelled');
+      }
       log(`\n装失败：${err?.message ?? err}\n`);
       console.log(`[本机] 外部件 ${task.family} 安装失败：${err?.message ?? err}`);
       return store.finishNodeTask(task.id, 'failed');
+    } finally {
+      ACTIVE.delete(task.id);
     }
   }
   const isWin = process.platform === 'win32';
@@ -120,6 +136,28 @@ async function runLocalExternal(taskId) {
     store.appendNodeTaskOutput(task.id, `起不来：${[e?.code, e?.message].filter(Boolean).join(' ')}\n`);
     return store.finishNodeTask(task.id, 'failed');
   }
+  /* 命令式装法（跑别人安装程序的那种）也能取消：先杀这一层；Windows 上再用
+     taskkill /T 把它拉起来的安装程序一起收掉 —— 只杀外层 shell，安装程序会变成孤儿继续跑。 */
+  let cancelled = false;
+  ACTIVE.set(task.id, {
+    cancel: () => {
+      cancelled = true;
+      try {
+        child.kill();
+      } catch {
+        /* 已经退了 */
+      }
+      if (isWin && child.pid) {
+        void import('node:child_process').then(({ spawn: spawnRaw }) => {
+          try {
+            spawnRaw('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+          } catch {
+            /* 收不掉就算了，外层已经收到 kill */
+          }
+        });
+      }
+    },
+  });
   const onData = (c) => {
     buf += String(c);
     flush();
@@ -130,6 +168,7 @@ async function runLocalExternal(taskId) {
   const finish = (status, extra = '') => {
     if (settled) return;
     settled = true;
+    ACTIVE.delete(task.id);
     clearTimeout(killer);
     if (extra) {
       buf += extra;
@@ -151,10 +190,40 @@ async function runLocalExternal(taskId) {
     console.log(`[本机] 外部件 ${task.family} ${step} 失败：${e?.message ?? e}`);
   });
   child.on('close', (code) => {
+    if (cancelled) {
+      finish('cancelled', '\n已取消。\n');
+      console.log(`[本机] 外部件 ${task.family} ${step} 已取消`);
+      return;
+    }
     const ok = code === 0;
     finish(ok ? 'done' : 'failed', ok ? '\n好了。\n' : `\n（${spec.bin} 退出码 ${code}）\n`);
     console.log(`[本机] 外部件 ${task.family} ${step}${ok ? '好了' : `失败了（退出码 ${code}）`}`);
   });
+}
+
+/**
+ * 取消一件正在跑（或还在排队）的本机任务（2026-12-03 用户："这地方加个去掉按钮" →
+ * 选定"取消这次安装"）。
+ *
+ * 三种情况：
+ *   · 跑着 → 走 `ACTIVE` 里那件任务自己登记的中断器（下载的 abort / 进程的 kill），
+ *     真正的收尾由 runLocalExternal 那边写状态，这里不抢着改；
+ *   · 排队中（还没有中断器）→ 直接把状态记成 cancelled，它会因为 claim 失败而不执行；
+ *   · 已经结束 → 原样返回，不报错（用户连点两下不该挨一句红字）。
+ *
+ * 只认本机（nodeId='local'）—— 跟这条通道的其他几个动作一个口径。
+ */
+export function cancelLocalTask(id) {
+  const t = store.getNodeTask(id);
+  if (!t || t.nodeId !== runtimes.LOCAL_ID) return null;
+  if (t.status === 'done' || t.status === 'failed' || t.status === 'cancelled') return t;
+  const run = ACTIVE.get(id);
+  if (run) {
+    run.cancel();
+    return store.getNodeTask(id);
+  }
+  store.appendNodeTaskOutput(id, '\n已取消 —— 还没开始跑。\n');
+  return store.finishNodeTask(id, 'cancelled');
 }
 
 /**
@@ -220,6 +289,14 @@ export async function handleLocalTasks(req, res, url) {
   if (req.method === 'GET' && oneTask) {
     const t = store.getNodeTask(decodeURIComponent(oneTask[1]));
     if (!t || t.nodeId !== runtimes.LOCAL_ID) return fail(res, 404, 'E2043', '没有这个任务');
+    return sendJson(res, 200, { task: store.publicNodeTask(t) });
+  }
+
+  /* 取消（2026-12-03）：卡片右上角那颗「取消」—— 装到一半想停就停。
+     收尾状态由执行那边写（cancelled），这里只负责"叫停"，并把当前状态回给界面。 */
+  if (req.method === 'DELETE' && oneTask) {
+    const t = cancelLocalTask(decodeURIComponent(oneTask[1]));
+    if (!t) return fail(res, 404, 'E2043', '没有这个任务');
     return sendJson(res, 200, { task: store.publicNodeTask(t) });
   }
 

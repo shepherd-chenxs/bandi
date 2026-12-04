@@ -125,6 +125,8 @@ export function publicNodeTask(t) {
     createdAt: t.createdAt,
     endedAt: t.endedAt,
     running: t.status === 'running',
-    done: t.status === 'done' || t.status === 'failed',
+    /* 「结束了」= 不会再变了。cancelled 也算（2026-12-03 加了取消）——
+       少认这一种，界面会永远把它当"还在跑"，按钮和进度都收不回来。 */
+    done: t.status === 'done' || t.status === 'failed' || t.status === 'cancelled',
   };
 }

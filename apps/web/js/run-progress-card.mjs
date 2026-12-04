@@ -231,12 +231,16 @@ export function createProgressCard({ startedAt = Date.now(), lastEventAt = null,
     else if (v.error) lastText = esc(v.error);
     else if (v.info) lastText = esc(v.info);
     /*
-     * 开局一分多钟一个字没等到：说清这是**常见但可疑**的情形（2026-11-19 用户实拍问
+     * 开局半分钟一个字没等到：说清这是**常见但可疑**的情形（2026-11-19 用户实拍问
      * "他这个是在尝试连接吗"）。写"网络 / 代理"是因为实测那两类故障正是这么表现的
      * （请求发出去、TLS 握手挂住、三四分钟后才吐第一条重连）。
-     * 不下结论、不催人动手 —— 它确实可能只是在长思考。
+     *
+     * 2026-12-03 从 60 秒收到 30 秒：那一轮班底连着三次"跑了 1~2 分钟没有回话"，
+     * 真因是模型端把请求拦了（`11128`），CLI 在静默重试、stdout/stderr 一个字没有
+     * （网关侧已修）。用户能看到的只有这一行，一分钟才说"它在重试"太晚 ——
+     * 半分钟没动静已经足够值得说一句，措辞仍然不下结论（也可能是长思考）。
      */
-    else if (!v.stepCount && v.idleMs >= 60000) lastText = '模型还没回话 —— 网络 / 代理不通时常见，它在自己重试';
+    else if (!v.stepCount && v.idleMs >= 30000) lastText = '模型还没回话 —— 上游 / 网络不通时常见，它在自己重试';
     lastEl.hidden = !lastText;
     lastEl.innerHTML = lastText;
     lastEl.classList.toggle('warn', v.stalled || !!v.link);

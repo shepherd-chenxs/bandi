@@ -78,6 +78,8 @@ export const ROUTES = [
   { id: 'local.externals.enabled', m: ['PUT'], path: p('/api/local/externals/enabled'), auth: 'local' },
   { id: 'local.externals.start', m: ['POST'], path: p('/api/local/externals/start'), auth: 'local' },
   { id: 'local.externals.stop', m: ['POST'], path: p('/api/local/externals/stop'), auth: 'local' },
+  // 移除（2026-12-03）：删程序目录、留数据目录；id 同样走 body
+  { id: 'local.externals.remove', m: ['POST', 'DELETE'], path: p('/api/local/externals/remove'), auth: 'local' },
   // 导入本地包（2026-11-29）：body 是 zip 原始字节，id 走 query —— 所以登记路径不带参数
   { id: 'local.externals.import', m: ['POST'], path: p('/api/local/externals/import'), auth: 'local' },
   { id: 'local.backups', m: ['GET'], path: p('/api/local/backups'), auth: 'local' },
@@ -209,6 +211,8 @@ export const ROUTES = [
   { id: 'connector.create', m: ['POST'], path: p('/api/connectors'), auth: 'session' },
   { id: 'connector.one', m: ['PUT', 'PATCH', 'DELETE'], path: p('/api/connectors', id1), auth: 'session' },
   { id: 'connector.probe', m: ['POST'], path: p('/api/connectors', id1, 'probe'), auth: 'session' },
+  // 打开它的本机桌面窗口（2026-12-03，宝螺第一例）：连接器详情那颗「打开面板」
+  { id: 'connector.open', m: ['POST'], path: p('/api/connectors', id1, 'open'), auth: 'session' },
   { id: 'git.status', m: ['GET'], path: p('/api/git/status'), auth: 'session' },
   { id: 'git.whoami', m: ['GET'], path: p('/api/git/whoami'), auth: 'session' },
   { id: 'git.available', m: ['GET'], path: p('/api/git/available'), auth: 'session' },
@@ -279,6 +283,7 @@ export const ROUTES = [
   { id: 'localTasks.dispatch', m: ['POST'], path: p('/api/install/tasks'), auth: 'session', note: '本机软件商店安装任务（一键装/常驻/打开面板）' },
   { id: 'localTasks.list', m: ['GET'], path: p('/api/install/tasks'), auth: 'session', note: '本机安装任务列表（新的在前）' },
   { id: 'localTasks.one', m: ['GET'], path: p('/api/install/tasks', id1), auth: 'session', note: '本机安装任务详情（装装进度轮询）' },
+  { id: 'localTasks.cancel', m: ['DELETE'], path: p('/api/install/tasks', id1), auth: 'session', note: '取消本机安装任务（2026-12-03：装到一半想停）' },
   { id: 'devices.list', m: ['GET'], path: p('/api/devices'), auth: 'session' },
   { id: 'devices.create', m: ['POST'], path: p('/api/devices'), auth: 'session' },
   { id: 'devices.one', m: ['GET', 'DELETE'], path: p('/api/devices', id1), auth: 'session' },

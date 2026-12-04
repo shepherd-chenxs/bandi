@@ -3,7 +3,7 @@
 import { esc, toast } from './shell.mjs';
 import { api, cliAvatar, dt, initial, post, wireDialogHead } from './ui.mjs';
 import { load } from './state.mjs';
-import { renderRuntimes } from './connectors.mjs';
+import { renderMachinePage } from './connectors.mjs';
 import { $, LOCAL_BASE, S } from './core.mjs';
 
 
@@ -360,7 +360,12 @@ export function scheduleTaskPoll(dev) {
     }
     if (!next) return;
     if (next.done) {
-      renderRuntimes(); // 做完才整页重画：那一行要挪位置、按钮要换
+      /* 做完才重画：那一行要挪位置、按钮要换。
+         2026-12-03 起运行时在自己的页里 —— 页在就**就地重画那一节**（跟点开关同一个口径，
+         别把整页推倒再拉一遍）；不在就退回整页重画（老路径：任务从别处回来）。 */
+      const host = document.getElementById('rtMount');
+      if (host?.dataset.dev) paintLocalRuntimes(host, host.dataset.dev).catch(() => {});
+      else renderMachinePage();
       return;
     }
     const text = `${next.running ? '进行中… ' : '排队中… '}${taskTail(next) || '（等本机空出手）'}`;
@@ -398,6 +403,10 @@ export function scheduleTaskPoll(dev) {
              不整页重建，避免点开关时整页闪）。 */
 export async function paintLocalRuntimes(mount, deviceId, { onChange } = {}) {
   if (!mount || !deviceId) return;
+  /* 记住自己挂的是哪台设备（2026-12-03 运行时单列成页后加的）：整页重画（renderMachinePage）
+     会把滚动位置和「识别本机运行时」刚扫出来的版本号一起推倒，所以别处要刷新这一节时
+     优先就地重画 —— 认这个属性就知道该往哪儿画。 */
+  mount.dataset.dev = deviceId;
   let dev = null;
   let families = [];
   try {
@@ -491,8 +500,8 @@ export async function paintLocalRuntimes(mount, deviceId, { onChange } = {}) {
             body: JSON.stringify({ enabled: el.checked }),
           });
           await load();
-          /* 只重画运行时这一节，别走 renderRuntimes()（2026-11-19 用户实报"点开关页面会闪"）：
-             renderRuntimes → renderDeviceList 第一行就把整个 #settingsView 换成 loading 再异步重建，
+          /* 只重画运行时这一节，别走 renderMachinePage()（2026-11-19 用户实报"点开关页面会闪"）：
+             renderMachinePage → renderDeviceList 第一行就把整个 #settingsView 换成 loading 再异步重建，
              页头/远程连接卡/数据管理区全被推倒，点一个开关整页闪两次。
              这里重新拉 devices/:id + families，enabled 与行顺序都拿最新的；
              和上面「识别本机运行时」按钮（本函数 462 行）同一个范式。 */

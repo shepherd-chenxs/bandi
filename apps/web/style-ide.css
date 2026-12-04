@@ -1425,6 +1425,11 @@ body:not(.mb-narrow) #groupView .mgrid { grid-template-columns: repeat(6, 1fr); 
    改纵排后立刻现形：长路径按 max-content 一路撑出去，被卡片 overflow:hidden 硬裁。
    改成限高截断，跟 -webkit-box 无关，任何布局下都成立。3em = 12.5px × 1.5 × 2 行。 */
 .plg-desc-clamp { display: block; max-height: 3em; overflow: hidden; }
+/* 安装进度只占**一行**（2026-12-03 用户："底部的安装状态展示一行就行"）：
+   进度文案本身已经被 tailBrief 掐掉网址，这一条兜住剩下的超长情况 —— 省略号收尾，
+   绝不换行把卡片撑成两行（上面那条 .plg-desc-clamp 是给简介留的三行）。 */
+.plg-desc-1line { display: block; max-width: 100%; white-space: nowrap;
+                  overflow: hidden; text-overflow: ellipsis; }
 /*
  * 卡上「安装」图标钮（2026-10-25 用户："安装这个按钮太大了，改成图标按钮"）：
  * 文字胶囊换 26×26 幽灵小方钮，口径跟定时任务卡的 .sch-ic 一致 ——
@@ -1459,6 +1464,12 @@ body:not(.mb-narrow) #groupView .mgrid { grid-template-columns: repeat(6, 1fr); 
   background: color-mix(in srgb, var(--ok) 12%, transparent); }
 .sw-card .ext-upd:hover { border-color: transparent; background: color-mix(in srgb, var(--ok) 20%, transparent); }
 .sw-card .ext-upd:disabled { opacity: .5; }
+/* 安装中那颗「取消」（2026-12-03）：跟「更新」同一副身材，但不抢眼 —— 灰字、无底色。
+   它是个"停下来"的动作，不该比主操作更响；红字会像报错。 */
+.sw-card .ext-cancel { flex: none; padding: 2px 8px; height: 22px; font-size: 12px; line-height: 1; border-radius: 6px;
+  border-color: var(--line); color: var(--dim); background: none; cursor: pointer; }
+.sw-card .ext-cancel:hover { color: var(--text); background: var(--chip); border-color: var(--line); }
+.sw-card .ext-cancel:disabled { opacity: .5; cursor: default; }
 .plg-card-main { flex: 1; min-width: 0; }
 .plg-ico { flex: 0 0 auto; width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center;
            font-size: 14px; font-weight: 600;

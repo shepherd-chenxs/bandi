@@ -29,7 +29,7 @@ import { THEME_KEY, applyTheme, esc, normalizeTheme, readCollapsed, toast } from
 import { api, closeHelpPop, hideTip, openCombo, post, showTip, tipAnchor, tipTimer, wireDialogHead } from './js/ui.mjs';
 import { load, setNav } from './js/state.mjs';
 import { openSettings } from './js/settings.mjs';
-import { CRUMB_GO, commitConnJson, connEditing, renderRuntimes, repaintExtensions } from './js/connectors.mjs';
+import { CRUMB_GO, commitConnJson, connEditing, repaintExtensions } from './js/connectors.mjs';
 import { closeCtxMenu, hideConversationRow, openCtxMenu, removeConversationForever, wipeScopeOf } from './js/listmenu.mjs';
 import { addMenu, addMenuAnchor, closeAddMenu, contactAddItems, detailSave, gitAddRepoItems, openAddMenu, renderList } from './js/contacts.mjs';
 import { archiveFlowTemplate, deleteFlowTemplate, newTemplateDialog } from './js/workflows.mjs';
