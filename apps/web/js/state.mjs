@@ -74,7 +74,7 @@ export async function load(opts = {}) {
   S.skillsRoot = sk.skillsRoot;
   S.hiddenConversations = s.hiddenConversations ?? [];
   S.groups = s.groups ?? [];
-  // 已发布的流程（建任务「由流程执行」的下拉 + 工作台「自动化」区的流程磁贴都要用）。
+  // 已发布的流程（工作台「工作流」区 + 建任务「由流程执行」的下拉都要用）。
   // 拿不到就当没有，别让整个 load 挂掉
   try {
     S.flowPublished = (await api('/api/workflows')).published ?? [];
@@ -192,7 +192,8 @@ export function setNav(nav, opts = {}) {
   // 离开工作台那一栏 = 离开项目列表 / 项目看板 / 全局面板 —— 顺手清掉。
   // 不清的话它们会一直挂着：位置记里留着一个"在看板"（刷新时那条路会被优先捡起来），
   // 而从看板点会话卡会切到消息页（那时看板状态就该结束）。这些标志只对工作台那一栏有意义。
-  if (nav !== 'plugins') {
+  // 2026-12-05：项目升成一级栏（nav = 'projects'），这两个栏都得留着这些标志。
+  if (nav !== 'plugins' && nav !== 'projects') {
     S.projectList = false;
     S.projectId = null;
     S.boardAll = false;
@@ -207,7 +208,9 @@ export function setNav(nav, opts = {}) {
   // 工作流编排的入口搬到**工作台**里了（rail 上不再单列一项）。
   // 它仍是一级栏的一种状态（左栏归属、位置记忆都靠它），所以高亮落在「工作台」上 ——
   // 否则看着像"哪儿都没选中"。
-  const hl = nav === 'workflows' ? 'plugins' : nav;
+  // 专家库同理（2026-12-05）：rail 上那颗撤了，改成从通讯录 ＋ ›「添加员工」进去 ——
+  // 它现在**是通讯录的子页**，高亮跟着落在「通讯录」上；否则整条 rail 一个都不亮。
+  const hl = nav === 'workflows' ? 'plugins' : nav === 'experts' ? 'contacts' : nav;
   document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.nav === hl));
   setListTitle(
     nav === 'messages' ? '消息'
@@ -216,6 +219,7 @@ export function setNav(nav, opts = {}) {
     : nav === 'contacts' ? '通讯录'
     : nav === 'workflows' ? '流程编排'
     : nav === 'plugins' ? '工作台'
+    : nav === 'projects' ? '项目'
     : nav === 'experts' ? '专家库'
     : nav === 'me' ? '我的'
     : '设置',
@@ -271,6 +275,9 @@ export function setNav(nav, opts = {}) {
   else if (nav === 'workflows') openWorkflows().catch((e) => toast(e.message, 'error'));
   else if (nav === 'plugins') openPlugins().catch((e) => toast(e.message, 'error'));
   else if (nav === 'experts') openExperts().catch((e) => toast(e.message, 'error'));
+  // 项目（2026-12-05 升成一级栏）：页本身住在工作台那套整页里（#pluginView），
+  // 走 openRoute 转一手（同「任务」）。openProjectsPage 里还会自己摆左栏标题/搜索框。
+  else if (nav === 'projects') openRoute({ view: 'projects' }).catch((e) => toast(e.message, 'error'));
   // 任务（2026-12-04 升成一级栏）：页本身住在工作台那套整页里（#pluginView），
   // 所以走 openRoute 转一手 —— 「任务」这个栏没有自己的页面函数，就是 taskBoard 那条路由。
   // 别在这儿直接 import openTaskBoard：state ← projects 已经反向依赖（projects 要 setNav），

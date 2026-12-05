@@ -1,6 +1,6 @@
 /* groups.mjs —— 群成员宫格、群设置抽屉、聊天记录抽屉、群详情页、群加人。
  * 2026-10-22 由 app.js（15537 行单文件）拆出，原生 ESM、无打包器；逻辑逐字搬运。 */
-import { esc, personaCan, roleNameOf, setRoute, toast, userLabel } from './shell.mjs';
+import { esc, personaCan, roleNameOf, saveCollapsed, setRoute, toast, userLabel } from './shell.mjs';
 import { api, cut, hhmm, initial, plain, post, AVATAR_FILE } from './ui.mjs';
 import { load, setNav } from './state.mjs';
 import { confirmDo } from './machine.mjs';
@@ -901,6 +901,17 @@ export async function toGroupMessages(group) {
 
 
 export async function openGroupDetail(groupId) {
+  /*
+   * **先切一级栏到「通讯录」**（2026-12-05 用户报：项目页「打开群聊」跳过去，
+   * 左栏画的是项目清单、高亮还落在工作台上，"什么鬼东西"）。
+   *
+   * 群详情本来就属于通讯录这一栏 —— 刷新恢复那条路（shell.mjs 的 ROUTES.group）一直是
+   * 「setNav('contacts') 再 openGroupDetail」，只有从项目页直接调时漏了，nav 还停在 plugins，
+   * 左栏就按工作台的清单画。收口在这儿：不管谁调，进来都在通讯录里。
+   * skipOpen：别让 setNav 顺手重画通讯录主列表（下面还有 renderList / paintGroupDetail 要跑）。
+   * 顺序要紧：setNav 会把 S.route 清掉，所以必须在 setRoute('group') 之前。
+   */
+  setNav('contacts', { skipOpen: true });
   setRoute('group', { id: groupId });
   let d;
   try {
@@ -913,6 +924,19 @@ export async function openGroupDetail(groupId) {
   }
   // 先把抽屉清空：两边都渲染同一批 id（drawerSearch 等），同时存在必然打架
   closeDrawer();
+  /*
+   * 左栏要**指着这个群**（2026-12-05 用户："应该跳转到通讯录对应的群"）：
+   *   · 群段默认可能是收起的（左栏只剩一行「▸ 群聊 1」）→ 进来先展开；
+   *   · 群行的 active 判据是 `S.groupThreadId === g.id`（contacts.mjs 的 groupRowHTML），
+   *     而它在 paintGroupDetail 里才赋值 —— 这里 renderList 跑在它前面，不先写就画不出高亮。
+   * 两件事都必须在下面 renderList() 之前做完。
+   */
+  S.secCollapsed = S.secCollapsed ?? {};
+  if (S.secCollapsed.group) {
+    S.secCollapsed.group = false;
+    saveCollapsed();
+  }
+  S.groupThreadId = groupId;
   S.memberQuery = '';
   S.removeMode = false;
   S.membersExpanded = false;

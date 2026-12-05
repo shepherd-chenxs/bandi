@@ -2653,6 +2653,15 @@ body.mb-chat .chat-head .mb-chat-back {
     margin-top: 3px;
     color: var(--mb-text-2, var(--dim));
   }
+  /* 第三行（实例总览的混排列）：流程名占了第二行，项目/人/卡在哪在这行 ——
+     手机副标题 14px，第三行收到 13px 再淡一档，否则两行一样重、读起来像折行 */
+  .item .line3 {
+    font-size: 13px;
+    line-height: 17px;
+    margin-top: 1px;
+    color: var(--mb-text-3, var(--dim));
+    opacity: .85;
+  }
 
   /* 状态点只画"正在忙"：在线是常态、离线更不画 —— 一屏灰点全是噪点（UX §2） */
   .item .line2 .dot.busy { background: var(--mb-online, var(--ok)); animation: none; }
@@ -5137,6 +5146,13 @@ body.tc-sheet-open .tc-page.tc-m .tc-main-scroll { overflow: hidden; }
 */
 @media (max-width: 900px) {
   .sch-grid { grid-template-columns: 1fr; }
+  /* 查询条一排在窄屏放不下（关键词封顶 360 + 三个 132 的下拉）：折成两段 ——
+     关键词独占一行（拇指打字要紧），三个下拉平分第二行。
+     2026-12-05 加查询条时一并写在这里：mobile.css 最后加载，靠顺序赢过 style-task.css 的 .tl-q。 */
+  .sch-q { flex-wrap: wrap; row-gap: 8px; }
+  .sch-q .tl-q-kw { flex: 1 1 100%; max-width: none; }
+  .sch-q .tl-q-sel { flex: 1 1 0; width: auto; min-width: 0; }
+  .sch-q-note { flex: 1 1 100%; margin-left: 0; text-align: right; }
   /* 触屏没有 hover：动作按钮常显（「在跑」的转环本来就不吃这条） */
   .sch-acts .sch-ic { opacity: 1; pointer-events: auto; }
   /* 动作按钮从 26×26 放大到 34×34：桌面靠悬浮才出现、小一点不碍事，
@@ -5177,7 +5193,7 @@ body.tc-sheet-open .tc-page.tc-m .tc-main-scroll { overflow: hidden; }
    · 说明 15 / 结果 13，按 iOS 字阶；底行一根发丝线隔开节拍与上次时间；
    · 开关从 32×18 放大到 46×26（.sm 的几何整套重算：thumb 22、位移 20）。 */
 @media (max-width: 600px) {
-  .sch-count { margin: 4px 2px 10px; font-size: 13px; font-weight: 400; color: var(--mb-text-2, var(--dim)); }
+  /* 「任务 N 个」那行 2026-12-05 让给了查询条（张数挪到查询行右端），.sch-count 的样式一并删掉 */
   .sch-grid { display: flex; flex-direction: column; gap: 10px; }
   .sch-card {
     gap: 0;

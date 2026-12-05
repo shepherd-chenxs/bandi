@@ -212,11 +212,11 @@ export const ROUTES = {
     return renderPluginPanel();
   },
   projects: () => {
-    setNav('plugins', { skipOpen: true });
+    // 2026-12-05：项目升成一级栏 —— nav 该落哪一格由页面自己决定（桌面「项目」/ 手机「工作台」，
+    // 手机底部 tab 没有项目，见 projects.mjs 的 pjNav）。这里不再写死 setNav('plugins')。
     return openProjectsPage();
   },
   project: ({ id } = {}) => {
-    setNav('plugins', { skipOpen: true });
     return openProjectDetail(id);
   },
   taskBoard: () => {

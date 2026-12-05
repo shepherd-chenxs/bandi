@@ -8,7 +8,7 @@ import { setListTitle } from './flowpages.mjs';
 import { breadcrumb, headRow } from './connectors.mjs';
 import { confirmDo, askCheckbox } from './machine.mjs';
 import { openAddMenu, closeAddMenu, addMenu, renderList, showView, skillAddItems } from './contacts.mjs';
-import { pickLocalDir, openProjectDetail, openTaskCardDialog, KB_ICON_BACK, KB_ICON_PLUS } from './projects.mjs';
+import { pickLocalDir, openProjectDetail, openTaskCardDialog, KB_ICON_BACK, KB_ICON_PLUS, TL_ICON_SEARCH } from './projects.mjs';
 /* 手机上的选择一律走任务面板那张全屏选择页（2026-11-06 用户："参考任务面板的新建任务"） */
 import { mbClosePicker, mbOpenPicker } from './chat.mjs';
 
@@ -3018,6 +3018,109 @@ export function openRepoPrDialog(repo, onDone) {
  * 放在设置里还有个副作用 —— 人得先想到"去设置找"，才找得到。
  */
 
+/* ------------------------------------------------------------ 定时任务 · 查询条件 */
+
+/*
+ * 定时任务页的查询条件（2026-12-05 用户："加搜索条件，你设计一下"）。
+ *
+ * 跟任务列表那排是**同一套外观和手感**（`.tl-q` + createCombo，见 projects.mjs 那一节），
+ * 但值是各自一份（`S.schQuery`）：两张表能查的维度不一样 —— 任务查状态 / 执行人，
+ * 定时任务该查的是**启停 / 归属项目 / 上次结果**（这一页最常被问的就是"哪几条没跑成"）。
+ *
+ * 从项目主页进来时 `openSchedules({ projectId })` 把它灌进 `project` 这一格：
+ * 原来页面上另有一枚「只看：X ×」胶囊，跟这里的项目下拉是同一件事做两遍 —— 2026-12-05 撤掉，
+ * 只留一个筛子（两个都留着，清了一个另一个还在偷偷过滤，人只会觉得"数据丢了"）。
+ */
+function schQueryState() {
+  if (!S.schQuery) S.schQuery = { q: '', status: '', project: '', result: '' };
+  return S.schQuery;
+}
+
+/** 有没有在查（「清除」的显隐、空态用哪句话都按它） */
+function schQueryActive() {
+  const q = schQueryState();
+  return !!(String(q.q ?? '').trim() || q.status || q.project || q.result);
+}
+
+/**
+ * 选项从**当前这批任务**现取（跟任务列表同一条纪律）：项目随数据长，写死表迟早漏。
+ * 三档即使 0 条也列出来并带张数 —— "上次失败 0"本身就是答案，比不显示更让人放心。
+ * 「未归属」永远排最后（按条数排会让顺序随数据飘）。
+ */
+function schQueryOptions(jobs, projectNameOf) {
+  let on = 0;
+  let off = 0;
+  const projs = new Map(); // id -> { name, count }
+  let ok = 0;
+  let fail = 0;
+  let never = 0;
+  for (const j of jobs) {
+    if (j.enabled) on += 1; else off += 1;
+    const pid = String(j.config?.projectId ?? '');
+    const cur = projs.get(pid);
+    if (cur) cur.count += 1;
+    else projs.set(pid, { name: pid ? (projectNameOf(pid) || '（未命名项目）') : '未归属', count: 1 });
+    if (!j.lastStatus) never += 1;
+    else if (j.lastStatus === 'ok') ok += 1;
+    else fail += 1;
+  }
+  const projects = [...projs]
+    .map(([id, o]) => ({ id, name: o.name, count: o.count }))
+    .sort((a, b) => {
+      if (!a.id !== !b.id) return a.id ? -1 : 1; // 未归属垫底
+      return a.name.localeCompare(b.name, 'zh');
+    });
+  return {
+    statuses: [
+      { id: 'on', name: '已启用', count: on },
+      { id: 'off', name: '已停用', count: off },
+    ],
+    projects,
+    results: [
+      { id: 'ok', name: '上次成功', count: ok },
+      { id: 'fail', name: '上次失败', count: fail },
+      { id: 'never', name: '还没跑过', count: never },
+    ],
+  };
+}
+
+/** 记着的值若已不在选项里（那条任务删了 / 换了库）就当没设 —— 否则会画出一个不存在的勾 */
+function schQuerySanitize(opts) {
+  const q = schQueryState();
+  if (q.status && !opts.statuses.some((o) => o.id === q.status)) q.status = '';
+  if (q.project && !opts.projects.some((o) => o.id === q.project)) q.project = '';
+  if (q.result && !opts.results.some((o) => o.id === q.result)) q.result = '';
+}
+
+/**
+ * 按条件过一遍任务：**不同条件之间是"且"**。
+ * 关键词认任务名、交代的话（`lead` 里含"交给谁 / 在哪个项目"）、动作名、项目名 ——
+ * 卡片上看得见的都该搜得到；把节拍也算进去会搜出"行里根本没写的东西"，反而让人猜。
+ */
+function schQueryRows(jobs, opts, actionLabelOf, projectNameOf) {
+  const q = schQueryState();
+  const kw = String(q.q ?? '').trim().toLowerCase();
+  const status = opts.statuses.some((o) => o.id === q.status) ? q.status : '';
+  const project = opts.projects.some((o) => o.id === q.project) ? q.project : '';
+  const result = opts.results.some((o) => o.id === q.result) ? q.result : '';
+  return jobs.filter((j) => {
+    if (status === 'on' && !j.enabled) return false;
+    if (status === 'off' && j.enabled) return false;
+    if (project && String(j.config?.projectId ?? '') !== project) return false;
+    if (result === 'ok' && j.lastStatus !== 'ok') return false;
+    if (result === 'fail' && (!j.lastStatus || j.lastStatus === 'ok')) return false;
+    if (result === 'never' && j.lastStatus) return false;
+    if (kw) {
+      const hay = [j.name, j.lead, actionLabelOf(j.action), projectNameOf(j.config?.projectId)]
+        .map((x) => String(x ?? ''))
+        .join('\n')
+        .toLowerCase();
+      if (!hay.includes(kw)) return false;
+    }
+    return true;
+  });
+}
+
 /*
  * 定时任务页的上一层 = 工作台宫格。页内那颗 ‹ 与**系统返回键**共用这一个函数
  * （navstack.mjs 的 registerUp，2026-11-11）：两处若各写一份，早晚会漂成两个去处。
@@ -3029,7 +3132,18 @@ registerUp('schedules', schBackToWorkbench);
 registerUp('codeRepos', () => setNav('plugins'));
 registerUp('skill', () => void openSettings('skills'));
 
-export async function openSchedules() {
+/**
+ * 定时任务页。
+ *
+ * `projectId` 是从哪儿点进来的上下文（2026-12-04 起）：项目主页的「定时任务」卡跳过来时
+ * 要能一眼看到"这个项目自己的几条"，落在全量清单里让他自己去找等于没跳。
+ * 2026-12-05 起它写成页头查询条里的「项目」那一格（不再是页内一枚独立胶囊），
+ * 归属字段本来就存在（`config.projectId`，team-task 必填、别的动作可空）——
+ * 纯前端内存过滤，改一下那个下拉就回到全量。
+ * **未关联任何项目的任务只在「未归属」这一项里**（任何项目都筛不到它，这是刻意的）。
+ * `projectName` 参数已不用（查询条自己按 `S.projects` 查名字），保留是为了不惊动调用方。
+ */
+export async function openSchedules({ projectId = null, projectName = null } = {}) {
   setRoute('schedules');
   // 它是工作台里的页面，不是插件也不是某个项目的看板 —— 清掉那几条路，
   // 否则刷新时会被它们抢走（项目列表 / 全局面板各自都有"恢复位置"的优先级）
@@ -3037,6 +3151,12 @@ export async function openSchedules() {
   S.projectList = false;
   S.projectId = null;
   S.boardAll = false;
+  /*
+   * 查询条件在这里**只初始化一次**（2026-12-05）：从项目主页进来时把它的项目灌进
+   * 「项目」那一格，从宫格进来就是空的（全量）。页面内部的刷新（跑一次、拨开关）不重置 ——
+   * 那些是重画 renderSchedules，读的是同一份 `S.schQuery`。
+   */
+  S.schQuery = { q: '', status: '', project: projectId ?? '', result: '' };
   savePlace();
   $('pluginView').classList.remove('kb-page'); // 列表页按普通长页面滚
   // 玻璃顶栏（body.no-list .detail-head）是整页视图的底座：宫格进来时多半已经带着，
@@ -3067,7 +3187,25 @@ export async function renderSchedules() {
     view.innerHTML = `<div class="empty" style="padding:24px 4px">取不到：${esc(e.message)}</div>`;
     return;
   }
-  const jobs = data.jobs ?? [];
+  const allJobs = data.jobs ?? [];
+  /*
+   * 项目名（2026-12-05）：卡上要能一眼看出"这条挂在哪个项目"——
+   * 原来只有 `lead` 那句描述里夹着项目名，扫一串卡片时看不见。
+   * 项目清单一般已随应用加载过（S.projects），没有才拉一次；拉不到就退回不显示名字。
+   */
+  if (!(S.projects ?? []).length) {
+    try {
+      S.projects = (await api('/api/projects')).projects ?? [];
+    } catch { /* 拿不到就不显示项目名，不影响这一页 */ }
+  }
+  const projectNameOf = (id) => (S.projects ?? []).find((p) => p.id === id)?.name ?? '';
+  /*
+   * 查询条件（2026-12-05，用户："加搜索条件"）。
+   * 选项从**全量**现取（项目下拉要能看见所有项目，哪怕当前筛在一个项目里）；
+   * 记着的值若已不存在（那条任务删了）先当没设 —— 否则会画出一个不存在的勾。
+   */
+  const qOpts = schQueryOptions(allJobs, projectNameOf);
+  schQuerySanitize(qOpts);
   // 列表里要写清"它到底要干什么、在哪个项目里干" —— 那句话由**动作自己**拼好下发（`lead`），
   // 卡片不再按字段名猜（加第二个通用动作时那段 if 就得重写）。
   const actionOf = (id) => (data.actions ?? []).find((a) => a.id === id);
@@ -3094,6 +3232,7 @@ export async function renderSchedules() {
       <div class="sch-card-top">
         <b>${esc(j.name)}</b>
         <span class="pill">${esc(actionOf(j.action)?.label ?? j.action)}</span>
+        ${j.config?.projectId && projectNameOf(j.config.projectId) ? `<span class="pill" title="关联项目：${esc(projectNameOf(j.config.projectId))}">${esc(projectNameOf(j.config.projectId))}</span>` : ''}
         ${j.ownedByRepo ? `<span class="pill" title="节拍跟着仓库走：工作台 › 代码托管 › 仓库设置">随仓库</span>` : ''}
         ${(j.repeat === 'once' && j.lastStatus === 'ok') ? '<span class="pill" style="color:var(--ok)">已完成</span>' : ''}
         ${j.running ? '<span class="pill" style="color:var(--warn)">在跑</span>' : ''}
@@ -3150,88 +3289,187 @@ export async function renderSchedules() {
         breadcrumb([{ label: '工作台', to: 'workbench' }, { label: '定时任务' }]),
         '<button class="primary" id="schNew">＋ 新建任务</button>',
       );
+  /*
+   * 页头下面就是**查询条**（2026-12-05 用户："加搜索条件，你设计一下"）。
+   * 原来这里是一行「任务 4 个」，现在它的位置让给查询条 —— 张数没有丢，
+   * 挪到这一排的最右端（"共 4 个"，查了就是"显示 2 / 共 4 个"），
+   * 与任务列表的脚注同一条口径：**两头都报**，查过之后人得知道筛掉了多少。
+   *
+   * 卡片区单独包一层 #schList：打字/换下拉只重画它（和右边那行计数），
+   * 查询条自己不重画 —— 整条重写会把焦点、光标、下拉展开态一起炸掉（同 tasks 列表的教训）。
+   */
   view.innerHTML = `
     ${narrowHead}
     <div class="detail-body">
-      <div class="group-title sch-count">任务 <span class="dim" style="font-weight:400">${jobs.length} 个</span></div>
-      ${
-        jobs.length
-          ? `<div class="sch-grid">${jobs.map(card).join('')}</div>`
-          /* 空状态只留一句（2026-11-03 用户：原版把四种动作全讲了一遍，"对用户不友好，且太啰嗦"）——
-             每个动作怎么填、结果去哪看，新建弹窗换动作时 schActionHint 现场讲，不在这里预习 */
-          : `<div class="sk-blank">还没有定时任务。</div>`
-      }
+      <div class="tl-q sch-q" data-sch-q>
+        <div class="tl-q-kw">${TL_ICON_SEARCH}
+          <input type="search" data-sch-q-kw autocomplete="off" spellcheck="false"
+                 aria-label="搜索定时任务" placeholder="搜索任务、交代的话、项目…"
+                 value="${esc(schQueryState().q)}" />
+        </div>
+        <div class="tl-q-sel" data-sch-q-sel="status"></div>
+        <div class="tl-q-sel" data-sch-q-sel="project"></div>
+        <div class="tl-q-sel" data-sch-q-sel="result"></div>
+        <button type="button" class="tl-q-clear" data-sch-q-clear hidden>清除</button>
+        <span class="sch-q-note" data-sch-q-note></span>
+      </div>
+      <div id="schList"></div>
     </div>`;
+
+  /* ---------------- 列表重画（查询条之外的整块） ----------------
+   * 卡片上的动作一律 onclick 赋值：卡片会被反复重画，addEventListener 会越积越多。
+   */
+  const paintCards = (shown) => {
+    const list = view.querySelector('#schList');
+    if (!list) return;
+    if (shown.length) {
+      list.innerHTML = `<div class="sch-grid">${shown.map(card).join('')}</div>`;
+    } else if (!allJobs.length) {
+      /* 一条都没有：只说没有（2026-11-03 用户：原版把四种动作全讲一遍，"太啰嗦"） */
+      list.innerHTML = '<div class="sk-blank">还没有定时任务。</div>';
+    } else {
+      // 有任务但被条件筛空了：必须给出"是筛掉的、不是丢了"和一条退路
+      list.innerHTML = `<div class="sk-blank">没有符合条件的定时任务。
+        <button type="button" class="mini auto" data-sch-q-clear>清除条件</button></div>`;
+    }
+
+    // 搜索框旁边的「清除」+ 空态里那颗，同一个动作
+    const clearAll = () => {
+      const q = schQueryState();
+      q.q = '';
+      q.status = '';
+      q.project = '';
+      q.result = '';
+      const input = view.querySelector('[data-sch-q-kw]');
+      if (input) input.value = '';
+      combos.forEach((c) => c.setValue(''));
+      paint();
+      input?.focus();
+    };
+    view.querySelectorAll('[data-sch-q-clear]').forEach((el) => { el.onclick = clearAll; });
+
+    view.querySelectorAll('[data-sch-run]').forEach((el) => {
+      el.onclick = async () => {
+        const id = el.dataset.schRun;
+        if (el.disabled) return; // 按钮变图标后没有「跑中…」文案了，连点两下要自己挡
+        el.disabled = true;
+        /* 图标按钮没有字可改：在跑的时候让三角换成一圈转的环（.busy 那条 CSS），
+           这是「点了、在跑、别急」的唯一可见反馈 —— 少了它，慢任务点下去像没反应 */
+        el.classList.add('busy');
+        try {
+          const r = await api(`/api/schedules/${encodeURIComponent(id)}/run`, { method: 'POST' });
+          await renderSchedules(); // 成功就整页重画，busy 态跟着节点一起没了
+          toast(r.ok ? `跑完了：${r.summary ?? '完成'}` : `这次没跑成：${r.error ?? '没有原因'}`);
+        } catch (e) {
+          el.disabled = false;
+          el.classList.remove('busy');
+          toast(e.message, 'error');
+        }
+      };
+    });
+    view.querySelectorAll('[data-sch-edit]').forEach((el) => {
+      el.onclick = () => scheduleDialog(shown.find((j) => j.id === el.dataset.schEdit) ?? null);
+    });
+    /* 启停开关：点下去就存（不确认），失败要把开关拨回去 —— 否则界面说的和库里存的是两回事 */
+    view.querySelectorAll('[data-sch-toggle]').forEach((el) => {
+      el.onchange = async () => {
+        const j = shown.find((x) => x.id === el.dataset.schToggle);
+        if (!j) return;
+        try {
+          await api(`/api/schedules/${encodeURIComponent(j.id)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: el.checked }),
+          });
+          await renderSchedules();
+        } catch (e) {
+          el.checked = !el.checked; // 拨回去
+          toast(e.message, 'error');
+        }
+      };
+    });
+    view.querySelectorAll('[data-sch-del]').forEach((el) => {
+      el.onclick = async () => {
+        if (!(await confirmDo('删掉这个定时任务？（已经写在看板上的卡不会删）'))) return;
+        try {
+          await api(`/api/schedules/${encodeURIComponent(el.dataset.schDel)}`, { method: 'DELETE' });
+          await renderSchedules();
+        } catch (e) {
+          toast(e.message, 'error');
+        }
+      };
+    });
+
+    /*
+     * 手机：点卡片进详情（2026-11-06 用户拍板）。卡上那三颗图标在 ≤600 的 CSS 里已经藏了，
+     * 动作全搬进详情页；开关是例外 —— 高频、二元、改完就想立刻看见，留在卡上。
+     * 桌面（>600）不接这条路：那块仍是 hover 显形的三颗图标，鼠标流程没变。
+     */
+    if (window.matchMedia('(max-width: 600px)').matches) {
+      view.querySelectorAll('[data-sch-card]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          if (e.target.closest('.switch, .sch-ic')) return;   // 拨开关 / 桌面残留的图标不吃这一下
+          const j = shown.find((x) => x.id === el.dataset.schCard);
+          if (j) schOpenJobDetail(j, { actions: data.actions ?? [] });
+        });
+      });
+    }
+  };
+
+  const paint = () => {
+    const shown = schQueryRows(allJobs, qOpts, (id) => actionOf(id)?.label ?? id, projectNameOf);
+    paintCards(shown);
+    const note = view.querySelector('[data-sch-q-note]');
+    if (note) note.textContent = schQueryActive() ? `显示 ${shown.length} / 共 ${allJobs.length} 个` : `共 ${allJobs.length} 个`;
+    const clearBtn = view.querySelector('[data-sch-q-clear]');
+    if (clearBtn) clearBtn.hidden = !schQueryActive();
+  };
+
+  /* 三个下拉：全站那套 createCombo（原生 <select> 的浮层高度不可控）。
+   * 每颗第一项「全部…」= 清掉这一维 —— 没有它就只能靠「清除」把四个条件一起抹掉。 */
+  const combos = [];
+  const input = view.querySelector('[data-sch-q-kw]');
+  const defs = [
+    { key: 'status', field: 'status', all: '全部状态', items: qOpts.statuses, search: false },
+    { key: 'project', field: 'project', all: '全部项目', items: qOpts.projects, search: true },
+    { key: 'result', field: 'result', all: '全部结果', items: qOpts.results, search: false },
+  ];
+  for (const d of defs) {
+    const host = view.querySelector(`[data-sch-q-sel="${d.key}"]`);
+    if (!host) continue;
+    combos.push(
+      createCombo({
+        mount: host,
+        items: [
+          { id: '', label: d.all },
+          // 张数写在右边：选之前就知道这一选会剩几条（"上次失败 1"这种一眼就是问题）
+          ...d.items.map((o) => ({ id: o.id, label: o.name, hint: String(o.count) })),
+        ],
+        value: schQueryState()[d.field] ?? '',
+        search: d.search,
+        placeholder: d.search ? '搜索项目…' : '搜…',
+        onChange: (id) => {
+          schQueryState()[d.field] = id || '';
+          paint();
+        },
+      }),
+    );
+  }
+  input?.addEventListener('input', () => {
+    schQueryState().q = input.value;
+    paint();
+  });
 
   // 返回只有一层含义（与看板同一口径）：定时任务 → 工作台
   view.querySelector('[data-sch-back]')?.addEventListener('click', schBackToWorkbench);
-  $('schNew')?.addEventListener('click', () => scheduleDialog(null));
-  view.querySelectorAll('[data-sch-run]').forEach((el) => {
-    el.onclick = async () => {
-      const id = el.dataset.schRun;
-      if (el.disabled) return; // 按钮变图标后没有「跑中…」文案了，连点两下要自己挡
-      el.disabled = true;
-      /* 图标按钮没有字可改：在跑的时候让三角换成一圈转的环（.busy 那条 CSS），
-         这是「点了、在跑、别急」的唯一可见反馈 —— 少了它，慢任务点下去像没反应 */
-      el.classList.add('busy');
-      try {
-        const r = await api(`/api/schedules/${encodeURIComponent(id)}/run`, { method: 'POST' });
-        await renderSchedules(); // 成功就整页重画，busy 态跟着节点一起没了
-        toast(r.ok ? `跑完了：${r.summary ?? '完成'}` : `这次没跑成：${r.error ?? '没有原因'}`);
-      } catch (e) {
-        el.disabled = false;
-        el.classList.remove('busy');
-        toast(e.message, 'error');
-      }
-    };
+  /* 新建时把查询条里选着的项目带上（2026-12-05）：这一页正筛在某个项目上，
+     在这儿建的任务自然也属于它 —— 不带的话，人得自己回弹窗里再选一次，忘了就挂成全局的。 */
+  $('schNew')?.addEventListener('click', () => {
+    const pid = schQueryState().project;
+    scheduleDialog(null, pid ? { projectId: pid } : {});
   });
-  view.querySelectorAll('[data-sch-edit]').forEach((el) => {
-    el.onclick = () => scheduleDialog(jobs.find((j) => j.id === el.dataset.schEdit) ?? null);
-  });
-  /* 启停开关：点下去就存（不确认），失败要把开关拨回去 —— 否则界面说的和库里存的是两回事 */
-  view.querySelectorAll('[data-sch-toggle]').forEach((el) => {
-    el.onchange = async () => {
-      const j = jobs.find((x) => x.id === el.dataset.schToggle);
-      if (!j) return;
-      try {
-        await api(`/api/schedules/${encodeURIComponent(j.id)}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ enabled: el.checked }),
-        });
-        await renderSchedules();
-      } catch (e) {
-        el.checked = !el.checked; // 拨回去
-        toast(e.message, 'error');
-      }
-    };
-  });
-  view.querySelectorAll('[data-sch-del]').forEach((el) => {
-    el.onclick = async () => {
-      if (!(await confirmDo('删掉这个定时任务？（已经写在看板上的卡不会删）'))) return;
-      try {
-        await api(`/api/schedules/${encodeURIComponent(el.dataset.schDel)}`, { method: 'DELETE' });
-        await renderSchedules();
-      } catch (e) {
-        toast(e.message, 'error');
-      }
-    };
-  });
+  paint();
 
-  /*
-   * 手机：点卡片进详情（2026-11-06 用户拍板）。卡上那三颗图标在 ≤600 的 CSS 里已经藏了，
-   * 动作全搬进详情页；开关是例外 —— 高频、二元、改完就想立刻看见，留在卡上。
-   * 桌面（>600）不接这条路：那块仍是 hover 显形的三颗图标，鼠标流程没变。
-   */
-  if (window.matchMedia('(max-width: 600px)').matches) {
-    view.querySelectorAll('[data-sch-card]').forEach((el) => {
-      el.addEventListener('click', (e) => {
-        if (e.target.closest('.switch, .sch-ic')) return;   // 拨开关 / 桌面残留的图标不吃这一下
-        const j = jobs.find((x) => x.id === el.dataset.schCard);
-        if (j) schOpenJobDetail(j, { actions: data.actions ?? [] });
-      });
-    });
-  }
 }
 
 
@@ -3510,7 +3748,7 @@ export function schComboItems(f, repos, projects, personas, flows, groups) {
   if (f.type === 'repo') return [{ id: '', label: f.empty ?? '全部' }, ...(repos ?? []).map((r) => ({ id: r.fullName, label: r.fullName }))];
   if (f.type === 'project') return [{ id: '', label: f.empty ?? '自动' }, ...(projects ?? []).map((p) => ({ id: p.id, label: p.name }))];
   if (f.type === 'flow') {
-    // 一条都没发布时给一行**说明**（禁用不住的下拉会像"坏了"）：去工作台 › 工作流里发布
+    // 一条都没发布时给一行**说明**（禁用不住的下拉会像"坏了"）：去「工作台 › 流程编排」里发布
     return (flows ?? []).length
       ? [{ id: '', label: f.empty ?? '选一条流程' }, ...(flows ?? []).map((x) => ({ id: x.id, label: x.name }))]
       : [{ id: '', label: '还没有已发布的流程' }];
@@ -4323,7 +4561,7 @@ export function schOpenJobDetail(job, meta = {}) {
  * 两种外壳（2026-11-06）：窄屏 = 整页 `.sch-page`（上面那套），桌面 = 原来的 `.sch-dlg` 弹窗。
  * 表单内容与接线只有一份，差别只在"装在哪、怎么关"。
  */
-export async function scheduleDialog(job) {
+export async function scheduleDialog(job, opts = {}) {
   let meta;
   try {
     meta = await api('/api/schedules');
@@ -4332,7 +4570,13 @@ export async function scheduleDialog(job) {
   }
   const repos = (await api('/api/git/repos').catch(() => ({ repos: [] }))).repos ?? [];
   const projects = (S.projects ?? []).length ? S.projects : (S.projects = (await api('/api/projects').catch(() => ({ projects: [] }))).projects ?? []);
-  const cfg = job?.config ?? {};
+  /*
+   * 预填（2026-12-05）：项目主页「为本项目建一个定时任务」进来时带上 `opts.projectId`，
+   * 参数区里的「项目」就默认是它 —— 从那页点的按钮，建完当然该落在那页的项目里。
+   * 只当默认值用：人可以在弹窗里改成别的项目（或换成不需要项目的动作），
+   * 服务端那边照旧按动作自己的必填规则校验（team-task 必填、其余可空）。
+   */
+  const cfg = job?.config ?? (opts.projectId ? { projectId: opts.projectId } : {});
   /*
    * 流程模板：只装**已发布**的（定时任务只跑已发布的，跟看板建卡同一口径）。
    * 走轻量清单而不是 `/api/workflows`：后者连带 100 条实例视图，只为一份名字不值。

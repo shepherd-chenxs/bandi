@@ -148,17 +148,32 @@ export const S = {
   designerRestored: false,  // 这次打开时是否恢复了本地草稿（界面上要提示）
   designerDraftAt: null,    // 草稿是什么时候存的（提示里说"3 分钟前"）
   dzPanelCollapsed: false,  // 属性面板收起来了（记在本地，下次进来还是收着的）
-  designerPublished: false, // 这个模板发布没有（按钮上显示"发布"还是"下架"）
-  designerRunCount: 0,      // 这个模板跑过多少次（页头「历史记录」按钮上的数字）
+  designerPublished: false, // 这个模板发布没有（按钮上显示"发布"还是"已发布"）
+  designerRunCount: 0,      // 这个模板跑过多少次（详情接口给的；页头那颗「历史记录 N」2026-12-05 已撤）
   designerName: '',
   // 流程运行态：工作台可点的已发布流程 / 单子 / 当前回复的是哪条
   flowPublished: [],
   flowMode: 'design',   // 工作流视图的两个模式：design = 编排模板，run = 看发起记录
+  /*
+   * 实例总览（2026-12-04）：`flowGlobal` 为真时左栏是**跨模板、跨项目**的全部实例，
+   * 副行先写项目名；`flowProjectId` 非空表示只这一项（从项目主页「查看全部」进来）。
+   * 它只影响**左栏怎么画**，详情页还是那一个 `paintRun`。
+   */
+  flowGlobal: false,
+  flowProjectId: null,
   flowTemplate: null,   // run 模式看的是哪个模板的发起记录
   flowRuns: [],
   flowRunId: null,
   flowRun: null,
   flowStarting: null,
+  /*
+   * 定时任务页的**查询条件**（2026-12-04 建，2026-12-05 换形状）：
+   * `{ q, status, project, result }` —— 关键词 / 启停 / 归属项目 / 上次结果。
+   * 原来只有一对项目筛选（`schedProjectId/Name` + 页头那枚「只看：X ×」胶囊），
+   * 2026-12-05 并进查询条的项目下拉：两个筛子同时存在就会各筛各的，清了一个另一个还在偷偷过滤。
+   * 由 openSchedules 初始化（从项目主页进来时把项目灌进 project 那一格），不进位置记忆。
+   */
+  schQuery: null,
 };
 
 /**

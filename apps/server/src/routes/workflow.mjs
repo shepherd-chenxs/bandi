@@ -38,6 +38,28 @@ export async function handleWorkflow(req, res, url) {
   }
 
   /*
+   * **实例总览**（2026-12-04）：`GET /api/workflows/runs?projectId=&status=&limit=`
+   *
+   * 为什么单开一口：原来实例只能从「某条模板的发起记录」里翻（`/templates/:id/runs`），
+   * 跨模板、跨项目的「所有在跑的活」在界面上没有入口。项目主页的「查看全部」和
+   * 流程页的「实例」页签都吃这一口。
+   *
+   * 与下面 `POST /api/workflows/runs`（发起一条）同路径不同方法；`one` / `act`
+   * 两个正则都要求 `/runs/` 后面还有一段，所以这个字面量路径不会被它们抢。
+   * 不带任何参数时返回的就是**原样**的 100 条（跟 `/api/workflows` 里的 runs 同口径）。
+   */
+  if (req.method === 'GET' && url.pathname === '/api/workflows/runs') {
+    const projectId = url.searchParams.get('projectId') || null;
+    const status = url.searchParams.get('status') || null;
+    const raw = Number(url.searchParams.get('limit'));
+    // limit 夹在 1..500：不传按 100；传字母/负数/0 一律回落默认，别把 NaN 交给 SQL
+    const limit = Number.isFinite(raw) && raw > 0 ? Math.min(Math.floor(raw), 500) : 100;
+    return sendJson(res, 200, {
+      runs: workflows.listWorkflowViews({ projectId, status, limit }),
+    });
+  }
+
+  /*
    * 模板清单（轻量）：只给 id / name / 发布状态 / 节点数。
    *
    * 为什么不能拿上面那口 `/api/workflows` 凑合：它连带 100 条实例视图和全部节点 JSON，

@@ -708,6 +708,8 @@ $('listAction').onclick = () =>
   : S.route?.view === 'codeRepos' ? openAddMenu(gitAddRepoItems(() => renderGitRepos($('pluginView'))))
   // 工作台：项目页的 ＋ = 新建项目；插件页的 ＋ = 插件 manifest 里的添加表单
   : S.nav === 'plugins' ? (S.projectList ? projectDialog() : openPluginAdd())
+  // 项目（2026-12-05 升成一级栏）：列表态 = 新建项目；看板态（no-list）那颗 ＋ 是隐藏的
+  : S.nav === 'projects' ? projectDialog()
   // 工作流两种模式：编排模板（＋ = 新建模板）/ 看发起记录（＋ = 发起一条）
   : S.nav === 'workflows' ? (S.flowMode === 'run' ? openFlowStart(S.flowTemplate) : newTemplateDialog())
   : openGroupDialog();
