@@ -3504,5 +3504,8 @@ auto，而是让描述框吃满 560px 里的剩余空间：`flex:1 1 auto; min-h
 - `sw.js` → v417（v416 是 v1.9.2 打版那次静态改动）。
 - 同一版补齐预缓存清单：`inbox.mjs` / `titlebar.mjs` / `update.mjs` 三颗都是静态 import
   （contacts→inbox、app→titlebar、settings→update），一直漏在 `JS_MODULES` 外 ——
-  弱网或离线时没有缓存兜底，表现是整页白 / 设置页残缺。清单注释说"新增模块必须进"，
+  弱网或离线时没有缓存兜底，表现是整页白 / 设置页残缺。
+- `sw.js` → v418（v1.9.4：项目升一级栏、项目主页统计卡、实例总览、工作台「工作流」区 ——
+  `index.html` / `projects.mjs` / `flowpages.mjs` / `skills.mjs` / `experts.mjs` / 各 `style*.css`
+  全动了，旧缓存的入口、页面和样式都对不上，必须整包重建）。清单注释说"新增模块必须进"，
   这三颗是漏登记，不是有意按需加载。

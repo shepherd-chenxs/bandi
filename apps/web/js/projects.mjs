@@ -19,6 +19,8 @@ import { createLiveAnswer } from './run-live.mjs';
 import { fmtElapsed } from './run-progress.mjs';
 import { $, S, statusText } from './core.mjs';
 import { registerLayer, registerUp } from './navstack.mjs';
+// 项目主页的「群」分区直接开群聊（groups.mjs 不反过来依赖本模块，静态引是安全的）
+import { openGroupDetail } from './groups.mjs';
 
 
 
@@ -39,24 +41,18 @@ import { registerLayer, registerUp } from './navstack.mjs';
  * 工作流设计器（画布拖节点）在窄屏没法用，仍是 PC 独有。调用方见 experts.mjs 的
  * renderWorkbenchGrid：手机形态的功能子集从"全都不给"放开到"给定时任务"这一格。
  *
- * 已发布的流程也摆在这一组（2026-11-16 用户："已经发布的流程，显示在自动化这个区域吧"）：
- * 它跟「工作流」是同一件事的两面 —— 一个是画流程，一个是把画好发布的流程拿来跑，
- * 放一起才找得到。之前（2026-10-26）以"任务面板里能直接建"为由撤掉了这些磁贴，
- * 结果发完流程想跑一条，得先记住去任务看板选「由流程执行」—— 现在把入口加回来。
- * 只列 `S.flowPublished`（state.load() 取回来的，服务端只给 publishedAt 非空的）：
- * 草稿/归档的发不起来，列出来只会让人点开吃一鼻子灰。点开进该流程的发起记录页，
- * 发起是那页上的「＋」（接线在 experts.mjs 的宫格渲染里）。
+ * 已发布的流程**不混进这一组**：自动化放的是**入口**（定时任务 / 流程编排），
+ * 一条已发布流程一格的话，发得越多这一组越长，入口反而被挤下去。
+ * 它们单独在下面的「工作流」区铺（`workflows.mjs` 的 `workbenchFlowSection`，2026-12-05）：
+ * 标题本身就分开了"入口"和"编好的流程"。`S.flowPublished` 还喂着那一区 ——
+ * 另外建卡弹窗的「由流程执行」、定时任务的「哪条流程」、任务卡上的流程名也都用它。
  */
 export function workbenchAutoSection({ schedulesOnly = false } = {}) {
-  const published = schedulesOnly ? [] : S.flowPublished ?? [];
   return `
     <div class="wb-sec">自动化</div>
     <div class="wb-grid">
       ${wbCard('cron', ICON_WB_CLOCK, '定时任务', '到点自动做一件事：指派人 / 团队协作 / 流程任务', 'data-schedules')}
       ${schedulesOnly ? '' : wbCard('flow', ICON_WB_FLOW, '流程编排', '画流程：节点、指派、发布', 'data-flow-design')}
-      ${published
-        .map((f) => wbCard('flow', ICON_WB_FLOW, f.name, '点开看这个流程的发起记录', `data-flow-start="${esc(f.id)}"`))
-        .join('')}
     </div>`;
 }
 
@@ -73,17 +69,25 @@ export function workbenchAutoSection({ schedulesOnly = false } = {}) {
  * 右边那个「任务看板」（2026-10-15）是**同一张看板，换个范围**：项目里看的是"这个项目的活"，
  * 这里看的是"所有的活"。所以它紧挨着「项目」放 —— 一个是"在哪儿干活"，一个是"都有什么活"。
  */
-export function workbenchProjectSection() {
+export function workbenchProjectSection({ withTasks = true, withProjects = true } = {}) {
   /* 分组名后面**不再挂计数**（2026-10-19 去掉）：`.wb-sec` 是一行小标题，
      上面写"项目 2"会被读成"有 2 个项目"，而它其实说的是"这一格有 2 块磁贴" ——
      两个意思撞在一个数字上。宫格里的东西一眼数得清，不需要计数。 */
+  /* 「项目」这块磁贴桌面撤了（2026-12-05）：项目已升成 rail 上的一级栏，
+     宫格里再放一块就是同一个列表两个入口 —— 跟 12-04「任务」升栏时的处理一模一样。
+     ⚠️ **手机必须留着**：手机底部 tab 只有 工作台/通讯录/会话/我的，宫格是唯一入口。
+     两块都撤（桌面）时整个分区不画 —— 不能留一行「项目」标题下面空空如也。 */
+  if (!withProjects && !withTasks) return '';
   return `
     <div class="wb-sec">项目</div>
     <div class="wb-grid">
-      ${wbCard('proj', ICON_FOLDER, '项目', '名字、目录、规矩都在这儿管', 'data-projects')}
-      ${/* 磁贴名叫「任务」（2026-12-04 用户："任务看板磁铁名称改成任务"）—— 宫格里这块就是
-           "所有的活"，进来才是一张看板；"看板"是它的形态，不是它的名字（跟上面「项目」对仗）。 */ ''}
-      ${wbCard('board', ICON_WB_BOARD, '任务', '所有项目的活，铺在同一张看板上', 'data-task-board')}
+      ${withProjects ? wbCard('proj', ICON_FOLDER, '项目', '名字、目录、规矩都在这儿管', 'data-projects') : ''}
+      ${/* 桌面**不给**「任务」这块（2026-12-04）：任务看板 12-04 已经升成一级栏，
+           宫格里再放一块就是同一个看板两个入口 —— 点哪个都对，那一下犹豫就是多余成本。
+         ⚠️ **手机必须留着**：手机底部 tab 只有 工作台/通讯录/会话/我的，没有「任务」，
+           这块磁贴是手机上进看板的唯一门。所以按形态分，不是一刀切删掉。
+         （磁贴名 2026-12-04 用户："任务看板磁铁名称改成任务" —— "看板"是形态，不是名字。） */ ''}
+      ${withTasks ? wbCard('board', ICON_WB_BOARD, '任务', '所有项目的活，铺在同一张看板上', 'data-task-board') : ''}
     </div>`;
 }
 
@@ -97,7 +101,7 @@ export function workbenchProjectSection() {
  * （`#search` 的输入事件是**挂在全站共用元素上**的，离开这页不会自动摘）。
  */
 export function renderProjectList() {
-  if (S.nav !== 'plugins' || !S.projectList) return;
+  if (!(S.nav === 'projects' || S.nav === 'plugins') || !S.projectList) return;
   const raw = String(S.filter ?? '').trim();
   const q = raw.toLowerCase();
   // 名字或目录命中都算（目录忽略大小写：Windows 路径本来就不分大小写）
@@ -156,6 +160,11 @@ export function renderProjectList() {
  * 「＋ 新建项目」也在左栏头上那颗 ＋ 上 —— 跟插件主从页一个路数。
  */
 export async function openProjectsPage(selectId) {
+  /* 2026-12-05：项目成了一级栏。桌面落「项目」，手机落「工作台」——
+     手机底部 tab 没有项目（宫格才是入口），nav 跟着工作台走，tab 才不会一整条都不亮。
+     `skipOpen`：本函数自己就是被打开的那一页，别让 setNav 再开一遍默认页抢渲染。 */
+  const pjNav = document.body.classList.contains('mb-narrow') ? 'plugins' : 'projects';
+  if (S.nav !== pjNav) setNav(pjNav, { skipOpen: true });
   setRoute('projects');
   S.projects = (await api('/api/projects')).projects ?? [];
   const view = $('pluginView');
@@ -172,15 +181,11 @@ export async function openProjectsPage(selectId) {
   // 2026-10-19 统一子页页头后撤掉了：**返回只留在页头最左边**。
   // 留着它等于同一件事两个地方能做，而且只有项目页有，别的子页没有 —— 这就是不统一。
   document.body.classList.remove('no-list');
-  /* 左栏顶上**只写到二级**「工作台 › 项目」（2026-10-19 用户：「项目这个只要二级目录就可以了，
-     不需要三级目录。因为右边的详情区有了」）：项目名就在右侧详情区的 p-head 里，
-     面包屑再写一遍是同一件事说两遍；而且左栏列表里当前项目本来就高亮着。
-     ⚠️ 右边再没有这一段了，所以项目改名时**不用**同步标题（名字只在详情里变）。 */
-  // 手机导航栏标题只写「项目」（2026-11-08 用户：「标题直接使用项目就可以」）——
-  // 「工作台」那段是回宫格的入口，手机上底部导航（工作台 tab）兜底，面包屑不用兼任；
-  // 桌面端保留完整两级。
+  /* 左栏顶上只写「项目」（2026-12-05 升成一级栏后）：它不再挂在「工作台」下面，
+     面包屑里那截「工作台」也就没有意义了（原来那两级是"从宫格进来的"留下的痕迹）。
+     项目名仍在右侧详情区的 p-head 里、左栏行也高亮着 —— 不重复。 */
   const onPhone = document.body.classList.contains('mb-narrow');
-  setListTitle(onPhone ? [{ label: '项目' }] : [{ label: '工作台', to: 'workbench' }, { label: '项目' }]);
+  setListTitle([{ label: '项目' }]);
   // 「＋ 新建项目」（2026-11-08 用户：「导航栏统一一下。+号去掉。」）：手机导航栏不再放这颗 ——
   // 消息 / 工作台 / 我的这些手机页导航栏都是干净的，就这页多一颗 ＋，看着不统一；
   // 桌面端保留原样（新建项目的高频入口还在左栏头上）。
@@ -369,16 +374,54 @@ export async function renderProjDetail(p) {
   const box = $('projDetail');
   if (!box) return;
   /*
-   * 只取任务统计（/tasks）—— 版本数/进度那一套随研发面板一起下线了（2026-11-19）。
+   * 一次拿全：任务统计 + 最近 5 张卡 + 流程实例 + 群 + 定时任务（`/overview`）。
+   * 2026-12-04 之前只取 `/tasks`，于是「流程实例 3」只是个数字、点不进去，
+   * 项目下的群和定时任务在这页根本看不见 —— 关系在数据里通、在界面上断。
    */
-  let data = null;
+  let ov = null;
   let err = '';
   try {
-    data = await api(`/api/projects/${encodeURIComponent(p.id)}/tasks`);
+    ov = await api(`/api/projects/${encodeURIComponent(p.id)}/overview`);
   } catch (e) {
     err = e.message;
   }
-  const stat = (label, n) => `<span class="kb-stat">${esc(label)} <b>${n ?? 0}</b></span>`;
+  const t = ov?.tasks ?? {};
+  const runs = ov?.runs ?? {};
+  const pjGroup = ov?.group ?? null;
+  const pjSchedules = ov?.schedules ?? [];
+
+  /*
+   * 四张统计卡的副行（2026-12-05 重设计）。
+   * 这一页的正事只有一句：**这个项目有几摊活在跑**。所以明细一律不铺，
+   * 副行只放"要人管的那几档"，全 0 就明说没有 ——
+   * 第一版把八列状态原样抄成一行（截图里那样），扫一眼什么也记不住，还把整页撑得很长。
+   */
+  const colCount = (k) => (t.columns ?? []).find((c) => c.key === k)?.count ?? 0;
+  const taskParts = [];
+  if (t.blocked_count) taskParts.push(`阻塞 ${t.blocked_count}`); // 要人管的排最前
+  for (const [k, label] of [['todo', '待办'], ['doing', '进行中'], ['review', '待验收']]) {
+    const n = colCount(k);
+    if (n) taskParts.push(`${label} ${n}`);
+  }
+  const taskHint = !t.total
+    ? '还没有任务'
+    : taskParts.slice(0, 3).join(' · ') || `全部收工 · 共 ${t.total} 张`;
+
+  // 三档由服务端按**实例**互斥给出（见 routes/project.mjs 的 tally）：
+  // 有步卡住的实例、只有待验收的实例、其余还在跑的实例 —— 加起来不会超过总数。
+  const runParts = [];
+  if (runs.stuck) runParts.push(`卡住 ${runs.stuck}`);
+  if (runs.doing) runParts.push(`进行中 ${runs.doing}`);
+  if (runs.review) runParts.push(`待验收 ${runs.review}`);
+  const runHint = !runs.total
+    ? '还没有跑过流程'
+    : runParts.slice(0, 3).join(' · ') || '都跑完了';
+
+  const groupHint = pjGroup ? pjGroup.title : '一项目一群，还没建';
+  const schedOn = pjSchedules.filter((j) => j.enabled).length;
+  const schedHint = pjSchedules.length
+    ? `启用 ${schedOn} · 停用 ${pjSchedules.length - schedOn}`
+    : '到点自动干活，还没设';
   // 手机端不输出页头行（2026-11-08 用户：「这一行去掉」）：名称/目录顶部导航栏已经有了，
   // 任务 / 删除是低频操作留给电脑。原来手机上只留「项目成员」tab，那个 tab 下线后
   // 手机上也直接显示基础信息。
@@ -389,7 +432,7 @@ export async function renderProjDetail(p) {
          已经有了，任务 / 删除是低频操作留给电脑；save-state 手机上不可见但 setPjState 有空值保护。 -->
     <div class="detail-head head-row fixed-head">
       <div class="head-title">
-        <b>${esc(p.name)}${p.builtIn ? '<span class="pill role">内置</span>' : ''}</b>
+        <b>${esc(p.name)}${p.builtIn ? '<span class="pill role pj-pill">内置</span>' : ''}</b>
         <!-- 目录 pill 整颗可点：点一下复制路径（设计稿 v1.0.1）。
              data-label 记着原始路径 —— 回执把字换成「已复制」之后，2 秒还得能换回来。 -->
         <button type="button" class="pill copy-pill" data-path="${esc(p.root ?? '')}"
@@ -402,26 +445,61 @@ export async function renderProjDetail(p) {
                  靠 text-align:right 让它从按钮左边往回长，永远不会被右边界截掉。
                  （样式在 style.css 的 .pj-save） -->
         <span class="save-state pj-save" id="pjSaveState"></span>
-        <!-- 2026-10-27 用户："任务和删除按钮改成这种风格" —— 导航条里统一用
-             .mini.auto 描边钮（同代码托管的 建 PR / 移除），不再用蓝底/红底大按钮 -->
-        <button class="mini auto" id="pjTasks">任务</button>
+        <!-- 2026-12-05 用户：「任务按钮去掉」—— 页头这颗与下面那张「任务」统计卡是同一个去处，
+             卡上还带着张数，留着就是两个门。进项目看板统一走统计卡（点数字那个）。
+             删除是低频且不可逆的操作，仍留在页头（内置项目不画）。 -->
         ${p.builtIn ? '' : '<button class="mini auto" id="pjDel">删除</button>'}
       </div>
     </div>`}
 
-    <!-- 任务统计挪到页头正下方（2026-10-24 用户：把任务标签提上去）—— 基础信息 tab 里不再放。
-         状态标签**跟着任务看板走**（2026-11-19 用户：「项目里的状态要和任务状态对应上」）：
-         不再手挑「待验收 / 已阻塞 / 失败」三样，而是把看板的全部状态列（想法…已取消）
-         按同一个顺序、同一个名字摊出来 —— 两处数字对不上时，人一眼就能看出是哪边错了。 -->
+    <!-- 项目主页的四张**统计卡**（2026-12-05 重设计）。
+         上一版是"四分区 + 每区 5 行明细"，一屏四堵墙；用户原话：「它不应该作为一些列表的
+         展示，而是应该作为一个统计的入口，点击跳转到相应的对面去页面去」。
+         所以：明细一行不留，只留"总数 + 一句要人管的那几档"，**整卡可点**去各自的页面
+         （任务 → 项目看板 / 流程实例 → 实例列表 / 群 → 群聊 / 定时任务 → 定时任务页带本项目筛选）。
+         四张卡右上角统一个「›」—— 定时任务那张原来挂的是「＋ 新建」，2026-12-05 用户
+         「改成箭头」：四张卡长得一样，人才不用先分辨"这一个是建东西还是跳页面"。
+         卡片用 <div role="button"> 而不是 <button>：卡里是多行块级内容 + 绝对定位的 ›，
+         键盘回车 / 空格由下面的 box.onkeydown 补。 -->
     ${err
-      ? `<div class="dim" style="margin-top:14px">任务统计取不到：${esc(err)}</div>`
-      : `<div class="kb-stats">
-          ${stat('任务共', data?.total)}
-          ${(data?.columns ?? []).map((c) => stat(c.label, c.count)).join('')}
-          ${stat('流程实例', data?.flow_count)}
-          ${stat('聊天派活', data?.chat_count)}
+      ? `<div class="dim" style="margin-top:14px">项目数据取不到：${esc(err)}</div>`
+      : `<div class="pj-stats">
+          <div class="pj-card" role="button" tabindex="0" data-pj-all="tasks">
+            <span class="pj-card-k">任务</span>
+            <span class="pj-card-n${t.total ? '' : ' is-zero'}">${t.total ?? 0}</span>
+            <span class="pj-card-s">${taskHint}</span>
+            <span class="pj-card-go" aria-hidden="true">›</span>
+          </div>
+
+          <div class="pj-card" role="button" tabindex="0" data-pj-all="runs">
+            <span class="pj-card-k">流程实例</span>
+            <span class="pj-card-n${runs.total ? '' : ' is-zero'}">${runs.total ?? 0}</span>
+            <span class="pj-card-s">${runHint}</span>
+            <span class="pj-card-go" aria-hidden="true">›</span>
+          </div>
+
+          <!-- 群：没建群就没有去处，这张卡不可点（不画 ›、hover 也不亮） -->
+          <div class="pj-card${pjGroup ? '' : ' is-dead'}" role="button" tabindex="0"${pjGroup ? ' data-pj-all="group"' : ''}>
+            <span class="pj-card-k">群</span>
+            <span class="pj-card-n${pjGroup ? '' : ' is-zero'}">${pjGroup ? pjGroup.memberCount : 0}<i class="pj-card-u">人</i></span>
+            <span class="pj-card-s">${esc(groupHint)}</span>
+            ${pjGroup ? '<span class="pj-card-go" aria-hidden="true">›</span>' : ''}
+          </div>
+
+          <div class="pj-card" role="button" tabindex="0" data-pj-all="schedules">
+            <span class="pj-card-k">定时任务</span>
+            <span class="pj-card-n${pjSchedules.length ? '' : ' is-zero'}">${pjSchedules.length}</span>
+            <span class="pj-card-s">${schedHint}</span>
+            <span class="pj-card-go" aria-hidden="true">›</span>
+          </div>
         </div>`}
 
+    <!-- 档案表单收进「项目设置」（2026-12-04）：这一页的正事是"这个项目有几摊活在跑"，
+         名称/目录/简介/起止是**偶尔来改一次**的东西，不该占首屏。
+         id 全部原样保留（pjName / pjRoot / pjSummary / pjStarted / pjEnded）——
+         自动保存那段接线一个字都不用改。 -->
+    <details class="pj-settings">
+      <summary>项目设置</summary>
     <section class="tab-panel">
       <div class="group">
         <div class="form-row">
@@ -469,7 +547,8 @@ export async function renderProjDetail(p) {
         </div>
       </div>
 
-    </section>`;
+    </section>
+    </details>`;
 
   // 只有一个面板了（2026-11-19 用户：「项目成员这个 tab 去掉」），不再有切页逻辑
 
@@ -604,13 +683,7 @@ export async function renderProjDetail(p) {
     });
   }
 
-  // 手机端页头不输出（见上面模板），任务 / 删除入口不存在 —— 必须可选链，否则 null.addEventListener 直接抛
-  $('pjTasks')?.addEventListener('click', async () => {
-    // 先落盘再走：不然刚改的目录/名字带不进看板（看板是另一个页面）
-    await pjSaveNow();
-    stopFlush();
-    openProjectDetail(p.id).catch((e) => toast(e.message, 'error'));
-  });
+  // 手机端页头不输出（见上面模板），删除入口不存在 —— 必须可选链，否则 null.addEventListener 直接抛
   $('pjDel')?.addEventListener('click', async () => {
     if (!(await confirmDo(`删掉项目「${p.name}」？\n\n绑在它上面的会话会自动解绑（回到员工默认工作目录），会话本身不删。`))) return;
     stopFlush();
@@ -622,6 +695,54 @@ export async function renderProjDetail(p) {
       toast(e.message, 'error');
     }
   });
+
+  /* ---------------- 统计卡的去处（2026-12-04 建，2026-12-05 改成整卡跳转） ----------------
+   * 原则：**摆在页面上的每一个数字，都必须点得动** —— 这一页只当"入口"，
+   * 明细都在各自的页面里（看板 / 实例列表 / 群聊 / 定时任务）。
+   *
+   * 用 onclick 赋值而不是 addEventListener：这个 box 是常驻节点，
+   * `innerHTML` 每次重画都会换内容，监听器挂在 box 上会**越积越多**。
+   *
+   * `closest` 从 target 往上找第一个匹配：四张卡各自带 `data-pj-all`，
+   * 卡里不再嵌小按钮（那颗「＋」2026-12-05 改成了箭头），所以点哪儿都是整卡的动作。
+   */
+  box.onclick = async (e) => {
+    const all = e.target.closest('[data-pj-all]');
+    if (!all) return;
+    try {
+      if (all.dataset.pjAll === 'tasks') {
+        await pjSaveNow(); // 先落盘再走（看板是另一个页面，刚改的目录要带过去）
+        stopFlush();
+        // 进项目看板 = 看这个项目的全量（卡片上的张数就是全量，见 openProjectDetail 注释）
+        await openProjectDetail(p.id, { fullBoard: true });
+      } else if (all.dataset.pjAll === 'runs') {
+        const { openRunBrowser } = await import('./flowpages.mjs');
+        await openRunBrowser({ projectId: p.id, projectName: p.name });
+      } else if (all.dataset.pjAll === 'group') {
+        if (pjGroup) await openGroupDetail(pjGroup.id);
+      } else if (all.dataset.pjAll === 'schedules') {
+        // skills.mjs 静态 import 了本模块（打开建卡弹窗要用），这里静态引会成环期炸
+        const { openSchedules } = await import('./skills.mjs');
+        // 带上项目 = 只列这个项目的（未挂项目的任务不会混进来）。
+        // 那张卡上的「＋」已撤（2026-12-05 用户改成箭头）：新建改在定时任务页点，
+        // 那一页带着本项目的筛选，新建时会把项目一起预填（见 skills.mjs 的 schNew）。
+        await openSchedules({ projectId: p.id, projectName: p.name });
+      }
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  };
+
+  /* 整卡是 <div role="button">（卡里是多行块级内容 + 绝对定位的 ›，用真 <button> 得压一堆
+   * 默认样式）：键盘也得能走 —— 焦点在卡片上时回车 / 空格等于点一下。
+   * 只在**焦点就是卡片本身**时触发，卡里的文字节点冒上来的按键不重复点。 */
+  box.onkeydown = (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const card = e.target.closest('.pj-card');
+    if (!card || e.target !== card) return;
+    e.preventDefault();
+    card.click();
+  };
 }
 
 
@@ -631,13 +752,28 @@ export async function renderProjDetail(p) {
  *
  * 只负责路由 + 位置记忆 + "项目不在了就回列表"；看板的渲染与接线在
  * `openBoardPage` 里 —— 跟全局任务看板共用同一份（2026-10-19 重构）。
+ *
+ * `fullBoard`（2026-12-05 用户定）：从**项目页**点「任务」统计卡进来时置 true ——
+ * 进来看全量。项目页上那颗「任务 12」数的是**这个项目的全部**，而看板默认的
+ * 「只看我的」只留我派/我验收的卡 —— 数字说 12、进来一片空，看着像数据丢了。
+ *
+ * 只在"进入"时置；`reload` / `refresh`（删卡、拖卡、建卡后的重画）**不传** ——
+ * 否则用户在看板里刚切回「只看我的」，一删卡又被弹成全量。
+ * 切「只看我的」那颗按钮本来就把选择记进位置记忆（savePlace），刷新照旧保留。
  */
-export async function openProjectDetail(id) {
+export async function openProjectDetail(id, { fullBoard = false } = {}) {
+  /* 项目看板同样属于「项目」这一栏（桌面；手机归工作台 tab，见 pjNav 的说明）：
+     从任务列表 / 通知 / 流程里点进某个项目时，rail 的亮格得跟着落到「项目」，
+     否则人看着像"哪儿都没选中"。skipOpen：本函数自己就是被打开的那一页。 */
+  const pjNav = document.body.classList.contains('mb-narrow') ? 'plugins' : 'projects';
+  if (S.nav !== pjNav) setNav(pjNav, { skipOpen: true });
   setRoute('project', { id });
   const view = $('pluginView');
   view.classList.add('kb-page'); // 这一页要满屏（见 style.css 的 #pluginView.kb-page）
   // 看板是满屏页，左栏收掉 —— 可能是从项目列表（左栏正放着项目清单）进来的
   document.body.classList.add('no-list');
+  // 置在 savePlace 之前：位置记忆记的是 kbMine，写晚了会记成旧的
+  if (fullBoard) S.kbMine = false;
   S.projectId = id;              // 位置记忆：刷新回到这个项目的看板
   S.projectList = false;
   S.boardAll = false;            // 这一页是"一个项目"的看板，不是全局面板
@@ -753,7 +889,7 @@ export async function openBoardPage({ project = null } = {}) {
          就是一格。照专家库那套写：`.detail-head.head-row` + `<b>任务</b>`（headRow 会包好）。 */
       ? '<b>任务</b>'
       : breadcrumb([
-          { label: '工作台', to: 'workbench' },
+          // 2026-12-05：项目升成一级栏 —— 面包屑第一段从「工作台」换成「项目」
           { label: '项目', to: 'projects' },
           { label: project.name, to: 'projects', arg: project.id },
           { label: '任务' },
@@ -856,8 +992,9 @@ export async function openBoardPage({ project = null } = {}) {
  * 每一行的跳转属性与 `kbCard` 一模一样，`wireBoard` 原样认 —— 不另写一份开卡逻辑。
  * 行内动作只给**手工卡**：流程/聊天的行是派生出来的，改完会被流程覆盖（见文件头三来源注释）。
  */
-/* 查询条的那枚放大镜（24 视窗 / stroke 1.9 / round cap —— 跟行首锚点、页头三颗是同一笔语汇） */
-const TL_ICON_SEARCH =
+/* 查询条的那枚放大镜（24 视窗 / stroke 1.9 / round cap —— 跟行首锚点、页头三颗是同一笔语汇）。
+   2026-12-05 定时任务页也用它（几乎同款查询条）—— 图标只留一份，别让两页各描一笔。 */
+export const TL_ICON_SEARCH =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m15.6 15.6 4.1 4.1"/></svg>';
 
 function taskListRows(data) {
@@ -869,7 +1006,7 @@ function taskListHtml(data, project = null) {
   const rows = taskListRows(data);
   if (!rows.length) return `<div class="tl-none">还没有任务</div>`;
   /* 查询条（2026-12-04 用户："在列表上加查询条件"）：表头上方一行 ——
-     关键词 / 状态 / 项目 / 执行人 / 清除。选项与命中口径在 tlQuery* 那几条里。
+     关键词 / 状态 / 项目 / 执行人 / 创建时间 / 清除。选项与命中口径在 tlQuery* 那几条里。
      一行都没有时整条不画（见上面早退）：空表上摆一排筛选项，点开每个都是空的。 */
   const opts = tlQueryOptions(rows, project);
   tlQuerySanitize(opts); // 记着的值若在这批行里不存在（换了范围/数据变了），先当没设
@@ -883,6 +1020,7 @@ function taskListHtml(data, project = null) {
       <div class="tl-q-sel" data-tl-q-sel="status"></div>
       ${opts.showProject ? '<div class="tl-q-sel" data-tl-q-sel="project"></div>' : ''}
       <div class="tl-q-sel" data-tl-q-sel="who"></div>
+      <div class="tl-q-sel" data-tl-q-sel="date"></div>
       <button type="button" class="tl-q-clear" data-tl-q-clear${tlQueryActive() ? '' : ' hidden'}>清除</button>
       ${/* 「＋ 新建任务」：列表模式下从页头搬到这一排的最右端（2026-12-04 用户："放在查询行右边，右对齐"）。
            它跟查询条件同一条基线，扫完条件顺手就能建卡；页头那颗在同一模式下不再画（见 openBoardPage）。 */ ''}
@@ -912,7 +1050,7 @@ function taskListHtml(data, project = null) {
  *
  * 跟看板的「筛选」是**两套**，别合并：看板筛的是"这块板哪几列摆哪些卡"
  * （`S.kbFilter`，四维多选，画在筛选弹层里）；这张表查的是"这几十行里看哪几行"
- * —— 一行四个条件（关键词 / 状态 / 项目 / 执行人），单值、随打随变。
+ * —— 一行五个条件（关键词 / 状态 / 项目 / 执行人 / 创建时间），单值、随打随变。
  * 共用一个状态会互相污染：看板勾了三个人，切到列表莫名只剩三行。
  *
  * 选项**从当前这批行现取**（跟看板筛选同一条纪律）：两套状态词、人和项目随数据长，
@@ -921,14 +1059,41 @@ function taskListHtml(data, project = null) {
 
 /** 查询条件的状态（懒建：老会话里的 S 对象没有这一格） */
 function tlQueryState() {
-  if (!S.tlQuery) S.tlQuery = { q: '', status: '', project: '', who: '' };
+  if (!S.tlQuery) S.tlQuery = { q: '', status: '', project: '', who: '', date: '' };
   return S.tlQuery;
 }
 
 /** 有没有在查（清除按钮的显隐就按它） */
 function tlQueryActive() {
   const q = tlQueryState();
-  return !!(String(q.q ?? '').trim() || q.status || q.project || q.who);
+  return !!(String(q.q ?? '').trim() || q.status || q.project || q.who || q.date);
+}
+
+/*
+ * 「创建时间」那格的档位（2026-12-05 用户："加日期筛选"）。
+ *
+ * 行上的 `created` 是服务端格式化好的**本地**时间「YYYY-MM-DD HH:mm」（见 taskListRow），
+ * 所以这里只比日期段字符串 —— 不 new Date() 反解再算一遍：那等于在浏览器时区上再叠一层，
+ * 跨时区 / 夏令时的时候"今天"会莫名其妙差一天。
+ *
+ * 只给相对区间，不做"选起止日"：这一排是 36px 高的行内下拉，绝对区间要么再塞一枚日历弹层、
+ * 要么两个日期框，代价跟"一张表上加个筛子"不相称。真要看更早的，用关键词/项目先缩范围。
+ */
+const TL_DATE_TIERS = [
+  { id: 'today', label: '今天', back: 0 },
+  { id: '7d', label: '近 7 天', back: 6 },
+  { id: '30d', label: '近 30 天', back: 29 },
+];
+/** 行属于哪一天（取 `created` 的日期段；没有时间的行返回 ''，不进任何档） */
+const tlDayOf = (r) => String(r.created || r.at || '').trim().slice(0, 10);
+/** 某个档位的起始日（含今天：近 7 天 = 今天往前数 7 个日历日） */
+function tlSinceDay(tierId, now = new Date()) {
+  const tier = TL_DATE_TIERS.find((t) => t.id === tierId);
+  if (!tier) return '';
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  d.setDate(d.getDate() - tier.back);
+  const p2 = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 }
 
 /**
@@ -966,6 +1131,15 @@ function tlQueryOptions(rows, project = null) {
     statuses: [...st].map(([status, count]) => ({ id: status, name: statusText(status), count })),
     projects: byName(projs),
     whos: byName(whos),
+    // 日期档的张数按"这个档位还剩几行"现算（档位之间会重叠，各算各的 —— 别指望它们相加等于总数）
+    dates: TL_DATE_TIERS.map((t) => {
+      const since = tlSinceDay(t.id);
+      return {
+        id: t.id,
+        name: t.label,
+        count: rows.filter((r) => { const d = tlDayOf(r); return !!d && d >= since; }).length,
+      };
+    }),
     showProject: project == null,
   };
 }
@@ -976,6 +1150,7 @@ function tlQuerySanitize(opts) {
   if (q.status && !opts.statuses.some((o) => o.id === q.status)) q.status = '';
   if (q.project && !opts.projects.some((o) => o.id === q.project)) q.project = '';
   if (q.who && !opts.whos.some((o) => o.id === q.who)) q.who = '';
+  if (q.date && !opts.dates.some((o) => o.id === q.date)) q.date = '';
 }
 
 /**
@@ -989,10 +1164,14 @@ function tlQueryRows(rows, opts) {
   const status = opts.statuses.some((o) => o.id === q.status) ? q.status : '';
   const project = opts.projects.some((o) => o.id === q.project) ? q.project : '';
   const who = opts.whos.some((o) => o.id === q.who) ? q.who : '';
+  const date = opts.dates.some((o) => o.id === q.date) ? q.date : '';
+  const since = date ? tlSinceDay(date) : '';
   return rows.filter((r) => {
     if (status && r.status !== status) return false;
     if (project && String(r.project_id ?? '') !== project) return false;
     if (who && String(r.assignee_id ?? '') !== who) return false;
+    // 「创建时间」档：没有时间戳的行（理论上不该有）不进任何一档，而不是被当成"更早"混进来
+    if (since) { const d = tlDayOf(r); if (!d || d < since) return false; }
     if (kw) {
       const hay = [r.task, r.project_name, r.assignee, r.creator]
         .map((x) => String(x ?? ''))
@@ -1183,6 +1362,7 @@ function wireTaskListQuery(view, { refresh, data = null, project = null }) {
     { key: 'status', field: 'status', all: '全部状态', items: opts.statuses, search: false },
     { key: 'project', field: 'project', all: '全部项目', items: opts.projects, search: true },
     { key: 'who', field: 'who', all: '全部执行人', items: opts.whos, search: true },
+    { key: 'date', field: 'date', all: '全部时间', items: opts.dates, search: false },
   ];
   for (const d of defs) {
     const host = bar.querySelector(`[data-tl-q-sel="${d.key}"]`);
@@ -1212,6 +1392,7 @@ function wireTaskListQuery(view, { refresh, data = null, project = null }) {
     q.status = '';
     q.project = '';
     q.who = '';
+    q.date = '';
     if (input) input.value = '';
     combos.forEach((c) => c.setValue('')); // 下拉按钮跟着回到「全部…」
     paint();
@@ -2040,7 +2221,7 @@ async function kbNewSubmit() {
   }
   const flow = st.mode === 'flow';
   if (flow && !st.flowId) {
-    toast('先选一条流程 —— 还没有已发布的流程就去工作台 → 流程 里发布一条');
+    toast('先选一条流程 —— 还没有已发布的流程就去「工作台 › 流程编排」里发布一条');
     // 焦点落到「执行对象」行（交互规格 §3.4 D3：说缺什么就把视线送过去）
     kbNewEl?.querySelector('[data-kb-pick="target"]')?.focus();
     return;
@@ -3916,7 +4097,7 @@ export async function paintTaskCardPage(taskId, opts = {}) {
               taskCardFromAll || !proj
                 ? breadcrumb([{ label: '工作台', to: 'workbench' }, { label: '任务看板', to: 'board' }, { label: '任务卡' }])
                 : breadcrumb([
-                    { label: '工作台', to: 'workbench' },
+                    // 2026-12-05：项目升成一级栏，第一段不再是「工作台」
                     { label: '项目', to: 'projects' },
                     { label: proj.name, to: 'projects', arg: proj.id },
                     { label: '任务卡' },
@@ -5798,7 +5979,7 @@ export function taskDialog(project, colKey, opts = {}) {
           <span id="tkWhoMount"></span>
           <span id="tkGroupMount" hidden></span>
           <span id="tkFlowMount" hidden></span>
-          <div class="dim" id="tkFlowEmpty" style="font-size:12px" hidden>还没有已发布的流程 —— 先去工作台 → 流程 里发布一条</div>
+          <div class="dim" id="tkFlowEmpty" style="font-size:12px" hidden>还没有已发布的流程 —— 先去「工作台 › 流程编排」里发布一条</div>
           <div class="dim" id="tkGroupEmpty" style="font-size:12px" hidden>还没有群助手是项目经理的群 —— 团队协作的活得由群助手（PM）承接</div>
           ${pick}
           <div class="dim" id="tkLockHint" style="font-size:12px" hidden>这张卡由流程执行 —— 状态和执行方式跟着流程走（去流程实例里推进 / 终止）；标题和描述可以改。</div>
@@ -5929,7 +6110,7 @@ export function taskDialog(project, colKey, opts = {}) {
     items: published.map((f) => ({ id: f.id, label: f.name })),
     value: editing ? String(task.flowTemplateId ?? '') : (published[0]?.id ?? ''),
     blank: '选流程',
-    empty: '还没有已发布的流程 —— 先去工作台 → 流程 里发布一条',
+    empty: '还没有已发布的流程 —— 先去「工作台 › 流程编排」里发布一条',
     onChange: () => {
       syncStart();
       syncFilterHint();
@@ -6161,7 +6342,7 @@ export function taskDialog(project, colKey, opts = {}) {
     const flow = flowMode();
     const flowId = flow ? flowCombo.value() : '';
     if (flow && !flowId) {
-      return toast('先选一条流程 —— 还没有已发布的流程就去工作台 → 流程 里发布一条');
+      return toast('先选一条流程 —— 还没有已发布的流程就去「工作台 › 流程编排」里发布一条');
     }
     const groupVal = String(groupCombo.value());
     if (groupMode() && !groupVal) {

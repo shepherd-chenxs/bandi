@@ -442,10 +442,21 @@ details.tc-replies[open] > .tc-replies-toggle .tc-replies-unfold { display: inli
    .tl-edit-dlg 的样式已删。 */
 
 @media (max-width: 1100px) {
-  /* 窄档先撤「创建时间」（信息密度最低），其余列各收一点：
-     src / 任务 / 项目 / 执行方式 / 执行 / 状态 / 创建人 / 操作 */
+  /* 窄档各列收一点，但**创建时间这列保下来**（2026-12-05 加日期筛选后改的）。
+     原来这一档直接把「创建时间」撤掉、腾宽给别的列；现在查询条里有「今天 / 近 7 天」，
+     筛完却看不见时间列 —— 人会以为任务被筛丢了一批、又找不到是按什么筛的。
+     真正放不下九列的是下面 940 那一档。
+     src / 任务 / 项目 / 执行方式 / 执行 / 状态 / 创建人 / 创建时间 / 操作 */
+  .tl-head,
+  .tl-row { grid-template-columns: 30px minmax(0, 1fr) 100px 72px 110px 80px 80px 96px 84px; }
+}
+
+@media (max-width: 940px) {
+  /* 这一档九列真的塞不下：撤「创建时间」，**同时**把那格日期筛选一起藏掉
+     （筛一个看不见的字段比不筛更糟）。已经选着的值不清空 —— 窗口拉回去它还在。 */
   .tl-head,
   .tl-row { grid-template-columns: 30px minmax(0, 1fr) 100px 80px 120px 84px 88px 88px; }
   .tl-h-time,
   .tl-time { display: none; }
+  .tl-q-sel[data-tl-q-sel='date'] { display: none; }
 }

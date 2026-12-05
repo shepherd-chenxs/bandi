@@ -7,7 +7,7 @@ import { breadcrumb, headRow } from './connectors.mjs';
 import { askText, confirmDo } from './machine.mjs';
 import { openConversationSafe } from './listmenu.mjs';
 import { renderList, showView } from './contacts.mjs';
-import { openWorkflows, wbCard } from './workflows.mjs';
+import { openWorkflows, wbCard, workbenchFlowSection } from './workflows.mjs';
 import { openProjectsPage, openTaskBoard, workbenchAutoSection, workbenchProjectSection } from './projects.mjs';
 import { openFlowRun, setListTitle } from './flowpages.mjs';
 import { openCodeRepoPage, openSchedules } from './skills.mjs';
@@ -20,6 +20,9 @@ import { registerUp } from './navstack.mjs';
    上一层就是宫格 —— 与桌面面包屑第一段同一个去处。 */
 registerUp('remote', () => setNav('plugins'));
 registerUp('plugin', () => setNav('plugins'));
+/* 专家库（2026-12-05）：rail 上那颗撤了，它现在是**通讯录的子页**（通讯录 ＋ › 添加员工
+   跳过来）。所以"上一层"是通讯录，桌面面包屑第一段、手机返回键都由这一行兜住。 */
+registerUp('experts', () => setNav('contacts'));
 import { applySource, calcVars } from './plugin-data.mjs';
 
 
@@ -205,7 +208,9 @@ export function openExpertDetail(key) {
 export function paintExperts() {
   if (S.experts === null) {
     $('expertsView').innerHTML = `
-      <div class="detail-head head-row"><div class="head-title"><b>专家库</b></div></div>
+      <div class="detail-head head-row"><div class="head-title">${breadcrumb([
+        { label: '通讯录', to: 'contacts' }, { label: '专家库' },
+      ])}</div></div>
       <div class="detail-body">
         <div class="empty" style="padding:36px 12px">
           专家目录没拉到 —— 多半是班底服务还没带上这个接口（旧进程没重启）。<br />
@@ -219,7 +224,9 @@ export function paintExperts() {
   }
 
   $('expertsView').innerHTML = `
-    <div class="detail-head head-row"><div class="head-title"><b>专家库</b></div>
+    <div class="detail-head head-row"><div class="head-title">${breadcrumb([
+      { label: '通讯录', to: 'contacts' }, { label: '专家库' },
+    ])}</div>
       <div class="expert-search"><input id="expertSearch" placeholder="搜花名 / 岗位 / 技能" value="${esc(expertQ)}" /></div>
     </div>
     <div class="detail-body"><div id="expertGrid"></div></div>`;
@@ -707,9 +714,9 @@ export function renderWorkbenchGrid() {
   $('pluginView').classList.remove('kb-page'); // 宫格是长页面，按普通滚动
   $('pluginView').innerHTML = `
     <div class="detail-head head-row"><div class="head-title"><b>工作台</b></div></div>
-    <div class="detail-body wb-page">${pluginSections}${workbenchProjectSection()}${
+    <div class="detail-body wb-page">${pluginSections}${workbenchProjectSection({ withTasks: onPhone, withProjects: onPhone })}${
       gridLite ? (phoneSchedules ? workbenchAutoSection({ schedulesOnly: true }) : '') : workbenchAutoSection()
-    }${
+    }${gridLite ? '' : workbenchFlowSection()}${
       broken.length
         ? `<div class="wb-sec">装不上台面</div>
            ${broken
@@ -734,12 +741,12 @@ export function renderWorkbenchGrid() {
     };
   });
   // 工作流：画节点、指派、发布（入口原来在 rail 的「工作流」，现在收进工作台）。
-  // 已发布流程的磁贴 2026-11-16 加回自动化区（见 workbenchAutoSection 注释）——
-  // 任务看板那条路（建卡选「由流程执行」）仍在，这里是"发完直接跑"的近路。
+  // 已发布流程单独在下面的「工作流」区（workbenchFlowSection）——
+  // 这一段只管**入口**，发得再多也不会把入口挤下去。
   view.querySelector('[data-flow-design]')?.addEventListener('click', () => {
     openWorkflows().catch((e) => toast(e.message, 'error'));
   });
-  // 已发布流程：点开看**这个流程的发起记录**，发起是那页上的「＋」（跟历史上撤掉前的行为一致）。
+  // 已发布的流程：点开看**这条流程的发起记录**，发起是那页上的「＋」
   view.querySelectorAll('[data-flow-start]').forEach((el) => {
     el.onclick = () => openFlowRun(el.dataset.flowStart).catch((e) => toast(e.message, 'error'));
   });

@@ -8,6 +8,7 @@ import * as store from '../store.mjs';
 import * as auth from '../auth.mjs';
 import { dispatchToThread } from '../dispatch.mjs';
 import { projectTasks, allTasks, createProjectTask, updateProjectTask, startProjectTask, afterMerged, upsertRepoCard, withTaskUserNames } from '../project-tasks.mjs';
+import * as schedules from '../schedules.mjs';
 import * as git from '../git-repos.mjs';
 import { verifyRunCredential } from '../agent-auth.mjs';
 // 岗位权限（2026-11-11）：运行钥匙能改哪些卡，除了归属还要看岗位有没有 card.advance
@@ -16,8 +17,108 @@ import { can } from '../roles.mjs';
 import { looksMangled, mangledMessage } from '../text-guard.mjs';
 import { ATT_MAX, safeName, validateAtts, uploadsRoot } from './conversation.mjs';
 
+/**
+ * 项目主页的聚合（2026-12-04）：**一次请求**把这个项目"现在有几摊活在跑"画完。
+ *
+ * 为什么不让前端自己拼三四个接口：项目页一开就同时要任务统计、流程实例、群、定时任务，
+ * 四个请求各自鉴权、各自出错，页面就会一块一块地跳。这里合成一份，只读、不写。
+ *
+ * 口径（与看板同源，别再另算一套）：
+ *   · 任务数 / 各列 / 阻塞 / 待验收 / 聊天派活 —— 全部取自 `projectTasks()` 的 board；
+ *   · 流程实例 total = `board.flow_count`（= 这个项目下的实例数，不是看板行数）；
+ *   · 实例的进行中 / 待验收 / 卡住 **按实例分、且三档互斥**（见下面 tally）——
+ *     2026-12-05 之前 total 按实例、失败按步，页面上就出现了"实例 4 · 卡住 2"的怪组合。
+ *   · 只给统计，不带明细：这一页是四张统计卡的入口，明细在各页面里（见 return 处的说明）。
+ */
+function projectOverview(p) {
+  const board = projectTasks(p);
+  if (!board) return null;
+
+  const flowRows = (board.rows ?? []).filter((r) => r.source === 'flow');
+
+  /*
+   * 实例卡的三档（2026-12-05 修口径）：**按实例、且三档互斥**。
+   *
+   * 上一版 total 按实例数、failed 按**步**数，于是项目页上出现过"流程实例 4"、
+   * 副行写"卡住 2"这种一眼自相矛盾的组合（4 条里怎么还能有 2 处？）。
+   * 现在一个实例只落一档，优先级：有步卡住 → 卡住；否则有待验收 → 待验收；
+   * 否则实例还在跑 → 进行中。三档加起来 ≤ total，跟卡片上的大数字对得上。
+   */
+  const byRun = new Map();
+  for (const r of flowRows) {
+    if (!r.flow_id) continue;
+    const list = byRun.get(r.flow_id) ?? [];
+    list.push(r);
+    byRun.set(r.flow_id, list);
+  }
+  const tally = { doing: 0, review: 0, stuck: 0 };
+  for (const rows of byRun.values()) {
+    const hasStep = (s) => rows.some((r) => r.status === s);
+    if (hasStep('failed') || hasStep('blocked')) tally.stuck += 1;
+    else if (hasStep('review')) tally.review += 1;
+    else if (rows.some((r) => r.flow_status === 'doing')) tally.doing += 1;
+  }
+
+  // 一项目一群（见 store/groups.mjs getGroupByProject 的口径）
+  const g = store.getGroupByProject(p.id);
+  const group = g
+    ? { id: g.id, title: g.title, memberCount: store.listGroupMembers(g.id).length }
+    : null;
+
+  /*
+   * 定时任务：归属写在 `config.projectId`（没有独立列）。
+   * **未关联项目的不出现在这里**（那是全局的自动化，不属于任何项目）——
+   * 所以各项目页加起来可能少于定时任务页的总数，这不是漏。
+   */
+  const schedulesOf = store
+    .listSchedules()
+    .map((j) => ({ job: j, cfg: schedules.parseConfig(j) }))
+    .filter(({ cfg }) => cfg?.projectId === p.id)
+    .map(({ job: j }) => ({
+      id: j.id,
+      name: j.name,
+      enabled: !!j.enabled,
+      text: schedules.describeRepeat(j),
+      lastStatus: j.lastStatus ?? null,
+      lastRunAt: j.lastRunAt ?? null,
+      lastSummary: j.lastSummary ?? null,
+      lastError: j.lastError ?? null,
+    }));
+
+  return {
+    project: { id: p.id, name: p.name ?? '', root: p.root ?? '' },
+    tasks: {
+      total: board.total,
+      // 概览只要"每列几张"，**不要把 cards 带出去** —— board 的列里挂着完整行，
+      // 一个项目几十张卡，这一份是给主页画数字用的，不是看板数据源。
+      columns: (board.columns ?? []).map((c) => ({ key: c.key, label: c.label, count: c.count })),
+      blocked_count: board.blocked_count,
+      failed_count: board.failed_count,
+      waiting_count: board.waiting_count,
+      chat_count: board.chat_count,
+      flow_count: board.flow_count,
+    },
+    /*
+     * 只给统计，**不再带最近 N 条明细**（2026-12-05）。
+     * 项目页现在只是四张统计卡的入口，明细全在各自的页面里；这里再算"最近 5 张卡 /
+     * 5 条实例"就是替没人看的列表付出查询成本（实例视图每条都要点查办理记录，最贵的一段）。
+     */
+    runs: {
+      total: board.flow_count,
+      // 三档互斥（见上面 tally 的说明）；`stuck` 是 2026-12-05 从 `failed` 改的名 ——
+      // 它数的是**条**卡住的实例，不是"几处失败"，旧名字会让人觉得是步数。
+      doing: tally.doing,
+      review: tally.review,
+      stuck: tally.stuck,
+    },
+    group,
+    schedules: schedulesOf,
+  };
+}
+
 export async function handleProject(req, res, url) {
   const detail = /^\/api\/projects\/([^/]+)$/.exec(url.pathname);
+  const overviewOf = /^\/api\/projects\/([^/]+)\/overview$/.exec(url.pathname);
   const tasksOf = /^\/api\/projects\/([^/]+)\/tasks$/.exec(url.pathname);
 
   if (req.method === 'GET' && url.pathname === '/api/projects') {
@@ -33,6 +134,16 @@ export async function handleProject(req, res, url) {
    */
   if (req.method === 'GET' && url.pathname === '/api/tasks') {
     return sendJson(res, 200, allTasks());
+  }
+
+  /*
+   * **项目主页的聚合数据**（2026-12-04）：任务统计 + 最近 5 张卡 + 流程实例 + 群 + 定时任务。
+   * 界面是 `renderProjDetail`（右侧详情）。老接口 `/tasks` 一个字节没动 —— 看板还在吃它。
+   */
+  if (req.method === 'GET' && overviewOf) {
+    const p = store.getProject(decodeURIComponent(overviewOf[1]));
+    if (!p) return fail(res, 404, 'E2023', '项目不存在');
+    return sendJson(res, 200, projectOverview(p));
   }
 
   /*

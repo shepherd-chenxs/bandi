@@ -150,19 +150,6 @@
     </svg>
     <span>消息</span>
   </button>
-  <!-- 任务（2026-12-04 用户："把任务做到侧边栏。因为这个功能高频使用"）：
-       它原来是工作台里的一块磁贴，每次都要先进工作台再点一下 —— 高频页面不该有这一跳。
-       升成**一级栏**（nav = 'tasks'，整页看板，左栏由 body.no-list 收起），紧跟消息。
-       工作台里那块磁贴**保留**：手机上 rail 是隐藏的，宫格是唯一入口（见 projects.mjs 的说明）。 -->
-  <button class="nav-btn" data-nav="tasks">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <rect x="4" y="4.4" width="16" height="15.6" rx="2.4" />
-      <path d="M8.2 9.6l1.5 1.5 2.8-2.8" />
-      <path d="M8.2 15.4l1.5 1.5 2.8-2.8" />
-      <path d="M15 10.4h2.2M15 16.2h2.2" />
-    </svg>
-    <span>任务</span>
-  </button>
   <button class="nav-btn" data-nav="contacts">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
       <circle cx="9" cy="8.2" r="3.3" />
@@ -172,16 +159,33 @@
     </svg>
     <span>通讯录</span>
   </button>
-  <!-- 专家库（2026-10-22 补回）：app.mjs 整条链路早就备好了（ROUTES.experts、
-       setNav('experts') 的分支、#expertsView 整页），唯独 rail 上这颗按钮一直没建 ——
-       专家库没有入口，用户看到的就是"专家库没了"。放在通讯录与工作台之间。 -->
-  <button class="nav-btn" data-nav="experts">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
-      <path d="M12 3.4 20 7.6v8.8L12 20.6 4 16.4V7.6z" />
-      <path d="M12 11.2 20 7.6M12 11.2v9.4M12 11.2 4 7.6" stroke-linecap="round" />
-      <circle cx="12" cy="11.2" r="1.5" />
+  <!-- 任务（2026-12-04 用户："把任务做到侧边栏。因为这个功能高频使用"）：
+       它原来是工作台里的一块磁贴，每次都要先进工作台再点一下 —— 高频页面不该有这一跳。
+       升成**一级栏**（nav = 'tasks'，整页看板，左栏由 body.no-list 收起）。
+       工作台里那块磁贴**保留**：手机上 rail 是隐藏的，宫格是唯一入口（见 projects.mjs 的说明）。
+       2026-12-05 用户要求与「通讯录」对调：通讯录在前、任务在后（自上而下 = 消息 → 通讯录 → 任务 → 项目）。 -->
+  <button class="nav-btn" data-nav="tasks">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="4" y="4.4" width="16" height="15.6" rx="2.4" />
+      <path d="M8.2 9.6l1.5 1.5 2.8-2.8" />
+      <path d="M8.2 15.4l1.5 1.5 2.8-2.8" />
+      <path d="M15 10.4h2.2M15 16.2h2.2" />
     </svg>
-    <span>专家库</span>
+    <span>任务</span>
+  </button>
+  <!-- 项目（2026-12-05 用户："专家库是不是应该去掉，然后改成项目"）。
+       项目是**一等对象**（有自己的列表、详情，下面挂着任务/流程实例/群/定时任务），
+       却一直住在工作台宫格里 —— 每次干活要先点工作台再点磁贴。
+       它顶掉的是「专家库」：那是一面"货架"，一辈子点开寥寥几次（雇人时），
+       而通讯录的 ＋ ›「添加员工」本来就是它的正当入口（语义还更准：我要招人）。
+       ⚠️ 工作台宫格里那块「项目」磁贴**手机上要留着**：手机底部 tab 没有「项目」，
+          宫格是唯一入口（同「任务」那条先例，见 projects.mjs 的 workbenchProjectSection）。 -->
+  <button class="nav-btn" data-nav="projects">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+      <path d="M3.4 7.4a2 2 0 0 1 2-2h3.3l1.9 2.1h6.9a2 2 0 0 1 2 2v8.1a2 2 0 0 1-2 2H5.4a2 2 0 0 1-2-2z" />
+      <path d="M3.4 10.6h17.1" stroke-linecap="round" />
+    </svg>
+    <span>项目</span>
   </button>
   <button class="nav-btn" data-nav="plugins">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">

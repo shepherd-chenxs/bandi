@@ -656,6 +656,10 @@ html.tb-shell .tb-update:not([hidden]) + .tb-controls { margin-left: 0; }
 .item .line1 .flow-t.ok { color: var(--ok); }
 .item .line1 .flow-t.bad { color: var(--bad); }
 .item .line2 { font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 第三行（2026-12-05）：**只在实例总览那种混排列**上出现 —— 第二行让给了「流程名 · 节点」，
+   项目 / 经办人 / 卡在哪挪到这行。比 .line2 再淡一档：两行小字同样深，扫起来会当成一句话。 */
+.item .line3 { font-size: 11.5px; color: var(--dim); opacity: .8; margin-top: 1px;
+               white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* 兜底：左栏行只认两种写法 —— 标准的 .line1/.line2，或简写的直接 b/.sub。
    简写也必须长得跟标准一模一样（2026-10-20 收口：「服务器与密钥」的行
    原来没有任何规则 —— 标题是浏览器默认的 16px 加粗、副标题全色还折行，
@@ -1842,6 +1846,13 @@ button.pill.dept-pill:focus-visible { outline: 2px solid var(--accent); outline-
 .pj-save { width: 0; margin-right: 0; text-align: right; justify-self: end;
            overflow: visible; pointer-events: none; }
 
+/* 标题后面那颗「内置」（2026-12-05 用户：「标签小一些，跟项目标题的间隙增加一些」）。
+   ⚠️ 它挂在 `<b>` **里面**（跟着标题一起吃省略号），不是 .head-title 的 flex 子项 ——
+   那 10px 的 gap 管不到它，间距只能自己 margin。原来的模板里两个字符串之间连空白都没有，
+   所以看着是紧贴在名字上。 */
+.head-row .head-title .pj-pill { margin-left: 9px; font-size: 10.5px; padding: 0 6px;
+                                 border-radius: 5px; line-height: 1.7; }
+
 /* 项目档案（2026-10-23）：tabs 上面那张常驻概览 —— 干什么 / 项目经理 / 成员 / 起止。
    跟建项目表单用同一套 .group + .form-row，不做特殊外观（两页之间切换时不该像换了个产品）。 */
 /* 日期那格（2026-10-24 起是**自绘日历**）：原生的 <input type=date> 弹层是浏览器
@@ -1854,6 +1865,55 @@ button.pill.dept-pill:focus-visible { outline: 2px solid var(--accent); outline-
 .pj-date-btn.is-live { color: var(--label); }   /* 结束没填 = 「进行中」，灰字 */
 .pj-dates-sep { color: var(--label); font-size: 12px; }
 .pj-dates-note { font-size: 12px; color: var(--label); }
+
+/* ── 项目主页（2026-12-04 建，2026-12-05 重设计）────────────────────────
+   这页原来只有一张档案表单，于是"这个项目有几摊活在跑"在界面上答不出来。
+   现在：顶部四张**可点的统计卡**（任务 / 流程实例 / 群 / 定时任务），
+   档案表单收进最下面那个 <details>。明细一律不铺，全在各页里。 */
+
+/* ── 项目主页的四张统计卡（2026-12-04 建，2026-12-05 重设计）──────────────
+   上一版是"四个分区 + 每区 5 行明细"，一屏四堵墙，用户原话：「显得这面很冗余」。
+   这一页的正事只有一句：**这个项目有几摊活在跑** —— 所以明细全撤，只留四张卡：
+   大数字 + 一句"要人管的那几档"，**整卡可点**去各自的页面（明细住在那里面）。
+   卡片是 <div role="button">（定时任务那张要嵌一颗「＋」，button 不能套 button）。 */
+.pj-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 10px; margin-top: 14px; }
+body.mb-narrow .pj-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.pj-card { position: relative; display: flex; flex-direction: column; gap: 1px;
+           padding: 11px 13px 12px; border: 1px solid var(--line); border-radius: 10px;
+           background: var(--input); font-family: inherit; text-align: left;
+           cursor: pointer; user-select: none;
+           transition: border-color .12s, background .12s; }
+.pj-card:hover { border-color: var(--accent); background: var(--hover); }
+.pj-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* 没有去处的卡（群还没建）：不亮、不画箭头，鼠标也不变手 */
+.pj-card.is-dead { cursor: default; }
+.pj-card.is-dead:hover { border-color: var(--line); background: var(--input); }
+
+.pj-card-k { font-size: 12px; color: var(--dim); }
+.pj-card-n { font-size: 23px; font-weight: 600; line-height: 1.2; color: var(--text);
+             font-variant-numeric: tabular-nums; }
+/* 0 不抢眼：大数字只在真有东西时才重墨 */
+.pj-card-n.is-zero { color: var(--dim); font-weight: 500; }
+.pj-card-u { font-size: 12px; font-weight: 400; font-style: normal; color: var(--dim); margin-left: 2px; }
+/* 副行：只有"要人管的那几档"，挤不下就省略号（别折成两行把卡片撑高） */
+.pj-card-s { font-size: 11.5px; color: var(--dim); min-height: 16px;
+             white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pj-card-go { position: absolute; right: 11px; top: 9px; font-size: 13px; line-height: 1;
+              color: var(--dim); transition: color .12s, transform .12s; }
+.pj-card:hover .pj-card-go { color: var(--accent); transform: translateX(2px); }
+/* 这里原来还有一颗卡内「＋」（2026-12-05 用户：「改成箭头」）—— 与四张卡统一的 ›
+   抢同一块右上角，而且一张卡里同时"跳页面"和"建东西"两种含义。已删，别再补回来。 */
+
+/* 「项目设置」折叠：改名字 / 目录 / 日期是偶尔一次的事，不该占首屏 */
+.pj-settings { margin-top: 22px; padding-top: 10px; border-top: 1px solid var(--line); }
+.pj-settings > summary { cursor: pointer; font-size: 12.5px; color: var(--dim);
+                         list-style: none; user-select: none; }
+.pj-settings > summary::-webkit-details-marker { display: none; }
+.pj-settings > summary::before { content: '▸ '; }
+.pj-settings[open] > summary::before { content: '▾ '; }
+.pj-settings > summary:hover { color: var(--text); }
 /* 日历弹层：页面 DOM 的一员，底色边框阴影全听我们的 —— 一天都不透 */
 .pj-cal { position: fixed; z-index: 120; width: 252px; padding: 10px;
           background: var(--input); border: 1px solid var(--line); border-radius: 10px;

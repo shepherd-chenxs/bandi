@@ -1,11 +1,11 @@
 /* workflows.mjs —— 工作流、流程：发布 / 发起 / 实例页。
  * 2026-10-22 由 app.js（15537 行单文件）拆出，原生 ESM、无打包器；逻辑逐字搬运。 */
 import { esc, setRoute, toast } from './shell.mjs';
-import { api } from './ui.mjs';
+import { ICON_WB_FLOW, api } from './ui.mjs';
 import { setNav } from './state.mjs';
 import { askText, confirmDo } from './machine.mjs';
 import { showView } from './contacts.mjs';
-import { openDesigner, setListTitle } from './flowpages.mjs';
+import { openDesigner, openRunBrowser, setListTitle } from './flowpages.mjs';
 import { $, S } from './core.mjs';
 import { registerUp } from './navstack.mjs';
 
@@ -26,6 +26,9 @@ registerUp('workflows', () => setNav('plugins'));
  */
 export async function openWorkflows(pickId = null, opts = {}) {
   S.flowMode = 'design'; // 编排模板（run 模式是看发起记录）
+  // 从「实例」总览切回来：左栏副行要恢复成"节点 · 经办人"，不能再按项目名画
+  S.flowGlobal = false;
+  S.flowProjectId = null;
   // **先把一级栏落定再画左栏**：左栏的渲染有"只属于当前一级栏"的守卫，
   // 从工作台进来时 S.nav 还是 plugins，不先切过来就会画出一片空白（踩过）。
   // keepView：归档视图里删完模板别把自己弹回主清单（消息模块 keepArchiveView 同款）。
@@ -90,6 +93,10 @@ export function renderFlowList() {
             <div class="who">
               <div class="line1"><b>${esc(t.name)}</b>${t.builtIn ? '<span>内置</span>' : ''}</div>
               <div class="line2">${[
+                // 发布状态放最前（2026-12-05）：这里和宫格的「工作流」区（workbenchFlowSection）
+                // 是"哪条画好了、能直接跑"的两个去处 —— 引导览时看这里，想直接点开跑看那边。
+                // 草稿不写（没写 = 还没发布），免得每条模板都顶着一句状态。
+                t.publishedAt ? '已发布' : null,
                 `${(t.nodes ?? []).length} 个节点`,
                 t.builtIn ? null : '自建',
                 // 跑过几次：数字由服务端 GROUP BY 算出（数列表会少，列表有上限）
@@ -131,8 +138,21 @@ export function renderFlowList() {
         (archived.length
           ? '<div class="empty" style="padding:24px 12px">现役流程都归档了<br /><span class="dim" style="font-size:12px">点底下的「已归档」翻看</span></div>'
           : '<div class="empty" style="padding:24px 12px">还没有流程模板<br />点右上角「＋」新建一个</div>');
-    if (foot && archived.length) {
-      foot.innerHTML = `<div class="arch-entry" id="archEntry" title="归档收起来的流程，点开能翻看、右键可取消归档">
+    if (foot) {
+      /*
+       * 「全部实例」入口（2026-12-04）：跨模板、跨项目的实例总览。
+       * 放底部固定条，跟「已归档」同一处 —— 清单再长、滚到哪儿它都看得见，
+       * 而且它**不是模板**，不该混进上面那列模板里（混进去就成了流水账）。
+       */
+      foot.innerHTML = `<div class="arch-entry" id="runEntry" title="所有流程的实例（跨模板、跨项目）">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+             stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4.5 7h15M4.5 12h15M4.5 17h9" />
+        </svg>
+        全部实例
+      </div>`
+        + (archived.length
+          ? `<div class="arch-entry" id="archEntry" title="归档收起来的流程，点开能翻看、右键可取消归档">
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
              stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
           <path d="M3.5 7.5h17v11.2a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8z" />
@@ -140,11 +160,14 @@ export function renderFlowList() {
           <path d="M9.4 12h5.2" />
         </svg>
         已归档<span class="arch-n">${archived.length}</span>
-      </div>`;
-      foot.querySelector('#archEntry').onclick = () => {
+      </div>`
+          : '');
+      foot.querySelector('#runEntry').onclick = () =>
+        openRunBrowser().catch((e) => toast(e.message, 'error'));
+      foot.querySelector('#archEntry')?.addEventListener('click', () => {
         S.flowArchivedView = true;
         renderFlowList();
-      };
+      });
     }
   }
   wire();
@@ -183,7 +206,7 @@ export async function newTemplateDialog() {
 
 /**
  * 归档 / 取消归档（右键菜单，2026-10-29）。归档 = 从主清单收进底下的「已归档」段，
- * **历史实例一条不动**（发起记录、设计器的历史记录都还看得到）；
+ * **历史实例一条不动**（发起记录照旧都在：设计器页头的「发起记录」、流程页底部的「全部实例」）；
  * 归档会顺带下架（工作台不能再起它），取消归档回成草稿、要发布重新点。
  */
 export async function archiveFlowTemplate(t, on) {
@@ -234,9 +257,36 @@ export const wbCard = (cls, icon, name, desc, attr, icoStyle = '') => `
 
 
 /**
- * 工作台磁贴的入口**已经不在这个文件**（2026-10-26 用户拍板）：
- * 「流程编排」改名「工作流」并进「自动化」那一组，磁贴由 `projects.mjs` 的
+ * 工作台磁贴的**入口**不在这个文件（2026-10-26 用户拍板）：
+ * 「流程编排」并进「自动化」那一组，入口磁贴由 `projects.mjs` 的
  * `workbenchAutoSection()` 一起画 —— 它本来就该跟定时任务做邻居（都是"让活自己动起来"）。
- * 原来这里有个 `workbenchFlowSection()` 单列一段，删掉时连 `<div class="wb-sec">工作流</div>`
- * 一起没了，工作台少一段标题。
  */
+
+/**
+ * 工作台里的「工作流」区（2026-12-05）：流程编排里**已发布**的流程在这儿铺成磁贴，
+ * 点一格进这条流程的发起记录（＋ 发起新的）。
+ *
+ * 为什么单开一段、不混进「自动化」：自动化那组放的是**入口**（定时任务 / 流程编排），
+ * 这一段放的是**编好的流程** —— 分组名本身就把"入口"和"数据"分开了。
+ * 一条都没发布时整段不画（不留一个空标题）；下架 / 归档后服务端不再下发，
+ * 重进工作台（`load()`）就自己消失。
+ */
+export function workbenchFlowSection() {
+  const published = S.flowPublished ?? [];
+  if (!published.length) return '';
+  return `
+    <div class="wb-sec">工作流</div>
+    <div class="wb-grid">
+      ${published
+        .map((f) =>
+          wbCard(
+            'flow',
+            ICON_WB_FLOW,
+            f.name,
+            `已发布 · ${f.nodeCount ?? 0} 个节点 · 点开看发起记录`,
+            `data-flow-start="${esc(f.id)}"`,
+          ),
+        )
+        .join('')}
+    </div>`;
+}

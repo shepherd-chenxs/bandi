@@ -180,6 +180,10 @@ export const ROUTES = [
     note: '手机建完群选人拉进来要用（2026-11-05 实机又 E4033）：建群时只勾了一部分人，事后补拉是同一动作的后半截；踢人（group.member.one）仍留桌面' },
   { id: 'group.member.one', m: ['DELETE'], path: p('/api/groups', id1, 'members', id1), auth: 'session' },
   { id: 'project.create', m: ['POST'], path: p('/api/projects'), auth: 'session' },
+  // 项目主页聚合（2026-12-04）：任务统计 + 最近 5 张卡 + 流程实例 + 群 + 定时任务，一次请求画完。
+  // 只读；`/tasks` 那口一个字节没动，看板仍在吃它。
+  { id: 'project.overview', m: ['GET'], path: p('/api/projects', id1, 'overview'), auth: 'session',
+    note: '项目主页：把"这个项目有几摊活在跑"一次给全（统计口径与看板同源）' },
   { id: 'project.update', m: ['PATCH', 'PUT'], path: p('/api/projects', id1), auth: 'session' },
   { id: 'project.delete', m: ['DELETE'], path: p('/api/projects', id1), auth: 'session' },
   { id: 'project.tasks', m: ['POST'], path: p('/api/projects', id1, 'tasks'), auth: 'session' },
@@ -194,6 +198,10 @@ export const ROUTES = [
   { id: 'wf.tpl.publish', m: ['POST'], path: p('/api/workflows/templates', id1, 'publish'), auth: 'session' },
   { id: 'wf.tpl.runs', m: ['GET'], path: p('/api/workflows/templates', id1, 'runs'), auth: 'session' },
   { id: 'wf.run.create', m: ['POST'], path: p('/api/workflows/runs'), auth: 'session' },
+  // 实例总览（2026-12-04）：跨模板、跨项目的一列。可按 projectId / status 筛。
+  // 项目主页的「流程实例 › 查看全部」和流程页的「全部实例」入口共用这一口。
+  { id: 'wf.run.list', m: ['GET'], path: p('/api/workflows/runs'), auth: 'session',
+    note: '实例总览（?projectId=&status=&limit=）；不带参数 = 原来那 100 条同口径' },
   { id: 'wf.run.one', m: ['GET', 'DELETE'], path: p('/api/workflows/runs', id1), auth: 'session' },
   { id: 'wf.run.act', m: ['POST'], path: p('/api/workflows/runs', id1, '(?:start|decide|retry|assign|status|abort)'), auth: 'session' },
   { id: 'wf.run.stepCard', m: ['POST'], path: p('/api/workflows/runs', id1, 'tasks', id1, 'card'), auth: 'session' },

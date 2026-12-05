@@ -3,7 +3,7 @@
 // openRoute：手机「直达实例页」返回时按来路画回上一层（见 flowDirectLeave）。
 // shell.mjs 也 import 本文件（ROUTES.flowRun）—— 本来就是环，两边都是函数声明，调用时才取。
 import { esc, openRoute, personLabel, savePlace, setRoute, toast } from './shell.mjs';
-import { api, createCombo, renderMarkdown, wireDialogHead } from './ui.mjs';
+import { api, createCombo, renderMarkdown } from './ui.mjs';
 import { load, setNav } from './state.mjs';
 import { headRow } from './connectors.mjs';
 import { confirmDo } from './machine.mjs';
@@ -25,7 +25,7 @@ export const flowStart = { titleTouched: false };
 
 export function openFlowStart(flowId) {
   const flow = (S.flowPublished ?? []).find((f) => f.id === flowId);
-  if (!flow) return toast('这条流程不在工作台上（可能被下架了）');
+  if (!flow) return toast('这条流程还没有发布（可能被下架了）');
   S.flowStarting = flow.id;
   flowStart.titleTouched = false;
   $('fsTitle').value = '';
@@ -260,6 +260,8 @@ export async function openFlowRun(templateId, pickRunId) {
    */
   const prevRoute = S.route && S.route.view !== 'flowRun' ? { ...S.route } : null;
   S.flowMode = 'run';
+  S.flowGlobal = false; // 模板下的发起记录（总览另走 openRunBrowser）
+  S.flowProjectId = null;
   S.flowTemplate = templateId ?? null;
   if (pickRunId) S.flowRunId = pickRunId;
   // **先把一级栏和"当前位置"落定** —— 从任务卡（看板的流程行）点进来的，不设的话 S.nav 还是
@@ -276,6 +278,9 @@ export async function openFlowRun(templateId, pickRunId) {
   // 左栏顶上的「＋」在这儿是**发起一条**（不是新建模板）
   $('listAction').classList.remove('hidden');
   $('listAction').title = '发起一条';
+  // 模板视图底部那两条（全部实例 / 已归档）不属于这一页，进来先收掉
+  const footBar = $('listFoot');
+  if (footBar) footBar.innerHTML = '';
   $('search').closest('.list-search')?.classList.add('hidden');
 
   let data = { runs: [], templates: [] };
@@ -287,8 +292,13 @@ export async function openFlowRun(templateId, pickRunId) {
   if (tpl) setListTitle([{ label: '工作台', to: 'workbench' }, { label: tpl.name }]);
 
   S.flowRuns = (data.runs ?? []).filter((r) => !templateId || r.templateId === templateId);
+  /*
+   * 点了具体一条就**信它**，不要按列表回落（2026-12-04）。
+   * `/api/workflows` 的 runs 有 100 条上限：项目主页点一条老实例时，它可能不在那 100 条里，
+   * 原来会静默回落成第一条 —— 人点 A 看到 B（数据一多就必现）。
+   */
   if (pickRunId) S.flowRunId = pickRunId;
-  if (!S.flowRuns.some((r) => r.id === S.flowRunId)) S.flowRunId = S.flowRuns[0]?.id ?? null;
+  else if (!S.flowRuns.some((r) => r.id === S.flowRunId)) S.flowRunId = S.flowRuns[0]?.id ?? null;
 
   renderRunList();
   if (S.flowRunId) await paintRun(S.flowRunId);
@@ -342,21 +352,60 @@ export function renderRunList() {
   // 于是左栏在「通讯录」和「发起记录」之间来回跳（用户实报）。
   // 与其逐个堵调用方，不如在这儿立规矩：不是工作流页就不许动左栏。
   if (S.nav !== 'workflows') return;
-  const runs = S.flowRuns ?? [];
+  /*
+   * 两种列（2026-12-04 起，2026-12-05 补「流程名」）：
+   *   · 模板下的「发起记录」——面包屑上就写着模板名，副行只写节点 / 经办人 / 卡在哪；
+   *   · **混着不同流程的列**（实例总览 S.flowGlobal，或从看板/任务卡直接点进实例、
+   *     模板 id 为空的那条路）——副行**先写流程名**。这些行标题是自由填的
+   *     （「水煮沉浮」「诸葛逆贼」），除了流程名，没有一个字段能回答"这是哪个流程"；
+   *     以前只写了项目 + 节点，用户截着这一列问的就是这件事。
+   *
+   * 于是混排时是一行标题 + **两行小字**：流程名·节点 / 项目·经办人·卡在哪。
+   * 单模板时不加第二行 —— 那一行只会把"模板名"重复一遍。
+   */
+  const global = !!S.flowGlobal;
+  const multiFlow = global || !S.flowTemplate;
+  const q = String(S.filter ?? '').trim().toLowerCase();
+  const all = S.flowRuns ?? [];
+  const runs = global && q
+    ? all.filter((r) =>
+        [r.title, r.projectName, r.templateName, r.nodeName, r.assigneeName]
+          .some((x) => String(x ?? '').toLowerCase().includes(q)))
+    : all;
   $('listBody').innerHTML = runs.length
     ? runs
         .map((r) => {
           const b = runBadge(r);
-          const sub = [r.nodeName, r.assigneeName, r.stuck].filter(Boolean).join(' · ');
+          // 模板被删过的老实例仍要占住这一段，否则副行会悄悄变成"节点 · 人"，看不出少了什么
+          const flow = r.templateName ?? (r.templateId ? '流程已删除' : '');
+          const sub = multiFlow
+            ? [flow, r.nodeName].filter(Boolean).join(' · ')
+            : [r.nodeName, r.assigneeName, r.stuck].filter(Boolean).join(' · ');
+          // 项目名在**按项目筛过的清单**上是面包屑，在这儿再说一遍是重复；全量时才写
+          // 「卡在哪」两档都认：stuck（等人处理/超时）与 waiting（没人办，等你指派）——
+          // 只看 stuck 的话，「已阻塞」这一档有半数的行会空掉第三行，行高忽高忽低。
+          // 与徽标同一个词的（比如都叫「等你验收」）不重复写第二遍。
+          const why = r.stuck || (r.waiting && r.waiting !== b.text ? r.waiting : '');
+          const sub2 = multiFlow
+            ? [global && !S.flowProjectId ? (r.projectName ?? '未归属') : '', r.assigneeName, why]
+                .filter(Boolean).join(' · ')
+            : '';
           return `<div class="item ${r.id === S.flowRunId ? 'active' : ''}" data-run="${esc(r.id)}">
             <div class="who">
               <div class="line1"><b>${esc(r.title)}</b><span class="flow-t ${b.cls}">${esc(b.text)}</span></div>
               <div class="line2">${esc(sub || '还没开始')}</div>
+              ${sub2 ? `<div class="line3">${esc(sub2)}</div>` : ''}
             </div>
           </div>`;
         })
         .join('')
-    : '<div class="empty" style="padding:24px 12px">还没有发起过<br />去工作台点这个流程</div>';
+    : (global
+        ? `<div class="empty" style="padding:24px 12px">${
+            q ? `没有对得上「${esc(S.filter.trim())}」的实例` : '还没有跑过流程'
+          }</div>`
+        // 单模板视图：左栏只说状态，**动作留给右页**（那边有一颗「发起一条」大按钮，
+        // 这里再写一句"点左栏顶上的 ＋"就是同一句话在两处各说一遍，2026-12-05 用户已经嫌过）。
+        : '<div class="empty" style="padding:24px 12px">还没有发起记录</div>');
   $('listBody').querySelectorAll('[data-run]').forEach((el) => {
     el.onclick = () => paintRun(el.dataset.run).catch((e) => toast(e.message, 'error'));
   });
@@ -380,6 +429,71 @@ export function renderRunEmpty() {
 
 
 
+/**
+ * **实例总览**（2026-12-04）：跨模板、跨项目的所有实例，左栏一列。
+ *
+ * 为什么单开这一页：以前实例只能从「某条模板的发起记录」里翻（`/templates/:id/runs`），
+ * 「这个项目现在有几条在跑」在界面上答不出来 —— 项目页的「流程实例 N」也就成了死数字。
+ *
+ * 入口两处，同一份实现：
+ *   · 项目主页「流程实例 › 查看全部」→ 带 `projectId`（只这一项）；
+ *   · 流程页页头的「实例」页签 → 不带（全部）。
+ * 点行仍走 `paintRun` —— 它自带详情请求和整页渲染，不另写一份详情页。
+ */
+export async function openRunBrowser({ projectId = null, projectName = null, pickRunId = null } = {}) {
+  S.flowMode = 'run';
+  S.flowGlobal = true;
+  S.flowProjectId = projectId;
+  if (pickRunId) S.flowRunId = pickRunId;
+  setNav('workflows', { skipOpen: true });
+  document.body.classList.remove('no-list');
+  // 面包屑：带项目就写项目名（"这是哪个项目的实例"），不带就是「流程实例」
+  setListTitle([{ label: '工作台', to: 'workbench' }, { label: projectName || '流程实例' }]);
+  setRoute('flowRun', { template: null, run: pickRunId ?? null });
+  // 总览页不发起新单：发起得先选模板，入口在模板页和看板
+  $('listAction').classList.add('hidden');
+  /*
+   * 左栏底部固定条在模板视图里挂着「全部实例 / 已归档」—— 进到总览必须清掉，
+   * 否则那两条还立在这儿，点「已归档」会跳回模板清单（同一个位置说着两件事）。
+   */
+  const foot = $('listFoot');
+  if (foot) foot.innerHTML = '';
+  const searchBox = $('search').closest('.list-search');
+  searchBox?.classList.remove('hidden');
+  if (searchBox) $('search').placeholder = '搜实例';
+
+  const qs = `?limit=200${projectId ? `&projectId=${encodeURIComponent(projectId)}` : ''}`;
+  const [tplRes, runRes] = await Promise.allSettled([
+    api('/api/workflows/templates'),
+    api('/api/workflows/runs' + qs),
+  ]);
+  S.flowTemplates = tplRes.status === 'fulfilled' ? (tplRes.value.templates ?? []) : [];
+  S.flowRuns = runRes.status === 'fulfilled' ? (runRes.value.runs ?? []) : [];
+
+  renderRunList();
+  if (pickRunId) await paintRun(pickRunId);
+  else renderRunBrowserEmpty(projectName);
+}
+
+function renderRunBrowserEmpty(projectName) {
+  // 空态只在**右页**说下一步去哪儿（左栏那行只写"还没有跑过流程"）——
+  // 两边各写一遍等于同一句话在屏幕上出现两次，而且左栏窄，写长了就折行。
+  $('flowView').innerHTML = `
+    <div class="detail-body run-wrap">
+      <div class="wip">${
+        (S.flowRuns ?? []).length
+          ? '从左栏挑一条，看它走到哪了'
+          : (S.flowProjectId
+              ? `「${esc(projectName || '这个项目')}」还没有跑过流程<br /><span class="dim" style="font-size:12px">发起入口在任务看板，或流程模板页的「发起一条」</span>`
+              : '还没有跑过流程<br /><span class="dim" style="font-size:12px">发起入口在任务看板，或流程模板页的「发起一条」</span>')
+      }</div>
+    </div>`;
+  S.view = 'flow';
+  showView('flow');
+}
+
+
+
 export async function paintRun(id) {
   // **重画整页会连对话栏一起冲掉**：runHTML 里那栏是 is-hidden 的，
   // 于是"发一条消息"或"5 秒轮询"都会把它变成收起状态（回车后自动关闭，踩过）。
@@ -396,7 +510,14 @@ export async function paintRun(id) {
   // 万一这条 run 属于别的模板（理论上不会，但数据是老的时候可能），标题别停在上一份。
   // 只到二级：工作台 › 模板名（中间没有「流程编排」，见 openFlowRun 的注释）。
   const tplNow = (S.flowTemplates ?? []).find((t) => t.id === S.flowTemplate);
-  setListTitle([{ label: '工作台', to: 'workbench' }, { label: tplNow?.name ?? '发起记录' }]);
+  if (S.flowGlobal) {
+    // 总览里第二段写**项目名**：写模板名会让人以为自己还在那条模板的发起记录里
+    const pid = v.projectId ?? S.flowProjectId;
+    const pname = v.projectName ?? (S.projects ?? []).find((x) => x.id === pid)?.name ?? null;
+    setListTitle([{ label: '工作台', to: 'workbench' }, { label: pname || '流程实例' }]);
+  } else {
+    setListTitle([{ label: '工作台', to: 'workbench' }, { label: tplNow?.name ?? '发起记录' }]);
+  }
   /*
    * **左栏那一行也要跟着换成这份新的。**
    *
@@ -857,14 +978,24 @@ export function runHTML(v) {
         </div>
         <div class="detail-body run-wrap">
 
-      ${/* 「这条流程是什么」：归属项目 / 创建时间 / 想法。
-             这三条原来散着、或者根本看不见：
+      ${/* 「这条流程是什么」：哪个流程 / 归属项目 / 创建时间 / 想法。
+             这四条原来散着、或者根本看不见：
+               · 流程：**原来压根没有**（2026-12-05 用户：截图圈着实例列问「显示是哪个流程」）——
+                 标题是发起时自己填的（「水煮沉浮」），看完全页也答不出这是哪条流程的单子；
                · 项目：顶栏挂了个小胶囊 —— 就在这块正上方，同一屏里说两遍 → 收到这儿
                · 想法：原来是时间轴「开始」节点里的那段 —— 那块就在这一块正下方，
                  同一句话上下挨着显示两遍 → 也收到这儿
                · 创建时间：以前压根没露出来（viewRun 只给当前任务的 startedAt）
              现在集中成一处；时间轴从「开始」往下就是纯粹的流转记录了。 */ ''}
       <div class="run-facts">
+        <div class="rf-row">
+          <span class="rf-k">所属流程</span>
+          <span class="rf-v">${
+            v.templateName
+              ? esc(v.templateName)
+              : '<span class="dim">流程已删除（只留了这条实例的记录）</span>'
+          }</span>
+        </div>
         <div class="rf-row">
           <span class="rf-k">归属项目</span>
           <span class="rf-v">${
@@ -1393,77 +1524,6 @@ export function hint(text) {
 }
 
 
-/* -------------------------------------------------- 模板的历史记录（弹窗） */
-
-/**
- * 这个模板跑过多少条、都是些什么（2026-10-27）。
- *
- * 为什么不直接跳到「发起记录」页：那页会把左栏整栏换成"这个模板下的记录"，
- * 看一眼数字再回编排就得多走两趟（工作台 › 工作流 › 再点回模板）。
- * 设计器里弹一层，看完关掉就回画布。
- *
- * 数字走 `GET /api/workflows/templates/:id/runs` —— **总数由服务端 COUNT(*) 算**，
- * 不拿前端那 100 条去数（跑过 300 次的模板会数成 100）。
- */
-export async function openFlowHistory(templateId = null) {
-  const id = templateId ?? S.designerId;
-  if (!id) return toast('还不知道是哪个模板');
-  let data;
-  try {
-    data = await api(`/api/workflows/templates/${encodeURIComponent(id)}/runs?limit=200`);
-  } catch (e) {
-    return toast(e.message, 'error');
-  }
-  const total = data.total ?? 0;
-  const runs = data.runs ?? [];
-  const name = (S.flowTemplates ?? []).find((t) => t.id === id)?.name ?? S.designerName ?? '这个模板';
-
-  const dlg = document.createElement('dialog');
-  dlg.className = 'mg-dlg';
-  dlg.innerHTML = `
-    <div class="mg-wrap">
-      <b>「${esc(name)}」的历史记录</b>
-      <p class="mg-hint">${
-        total
-          ? `一共跑过 ${total} 次${data.lastAt ? `，最近一次 ${esc(whenText(data.lastAt))}` : ''}。点一条看它当时走到哪了。`
-          : '这个模板还没跑过 —— 发布之后在任务卡上起一条就有了。'
-      }</p>
-      ${
-        runs.length
-          ? `<div class="mg-list">${runs
-              .map((r) => {
-                const b = runBadge(r);
-                const sub = [r.nodeName, r.assigneeName, whenText(r.createdAt)].filter(Boolean).join(' · ');
-                return `<div class="mg-item" data-fh-run="${esc(r.id)}" title="打开这条流程">
-                  <span class="mg-who">
-                    <span class="mg-name">${esc(r.title)}<span class="flow-t ${b.cls}">${esc(b.text)}</span></span>
-                    <span class="mg-sub">${esc(sub || '还没开始')}</span>
-                  </span>
-                </div>`;
-              })
-              .join('')}</div>`
-          : ''
-      }
-      <div class="mg-actions">
-        <span class="mg-count">${total > runs.length ? `显示最近 ${runs.length} 条 / 共 ${total} 条` : ''}</span>
-        <button type="button" id="fhClose">关闭</button>
-      </div>
-    </div>`;
-  document.body.append(dlg);
-  wireDialogHead(dlg.querySelector('.mg-wrap'));
-  dlg.addEventListener('close', () => dlg.remove());
-  dlg.querySelector('#fhClose').onclick = () => dlg.close();
-  dlg.querySelectorAll('[data-fh-run]').forEach((el) => {
-    el.onclick = () => {
-      dlg.close();
-      // 跳实例页：模板 id 照给，左栏那一列就是"这个模板的发起记录"
-      openFlowRun(id, el.dataset.fhRun).catch((e) => toast(e.message, 'error'));
-    };
-  });
-  dlg.showModal();
-}
-
-
 /* ---------------------------------------------------------- 流程设计器（纵向） */
 
 /**
@@ -1492,7 +1552,9 @@ export async function openDesigner(templateId = null) {
   S.designerOpen = id;
   S.designerName = tpl.name;
   S.designerPublished = !!tpl.publishedAt; // 发布状态：按钮上要显示"发布"还是"下架"
-  S.designerRunCount = tpl.runCount ?? 0;  // 这个模板跑过多少次（「历史记录」按钮上的数字）
+  /* 「历史记录 N」那颗按钮 2026-12-05 撤了（跟「发起记录」页重复），这个数暂时没有显示处；
+     留着是因为它来自详情接口、将来要在页头显示「跑过 N 次」时还得用。 */
+  S.designerRunCount = tpl.runCount ?? 0;
   S.designerDraft = tpl.nodes.map((n) => ({ ...n }));
   S.designerSel = S.designerDraft[0]?.id ?? null;
   S.designerRestored = false;
@@ -1702,8 +1764,19 @@ export function paintDesigner() {
       // 只留当前这一项：流程名。**看上去是标题、点上去能改**（不要输入框的样子，见 #dzName 的样式），
       // 再写一遍名字等于同一个东西三处各写一次。
       `<input id="dzName" value="${esc(S.designerName ?? '')}" placeholder="流程名字" spellcheck="false" title="点一下改流程名" />`,
-      `<button data-vd-history title="这个模板跑过的记录">历史记录${S.designerRunCount ? ` ${S.designerRunCount}` : ''}</button>
-       <button data-vd-publish title="${S.designerPublished ? '点击下架' : '点击发布到工作台'}">${S.designerPublished ? '已发布' : '已下架'}</button>
+      `${/* 「发起记录」只在已发布时出现（2026-12-05）：宫格里那排"已发布流程"磁贴撤掉了，
+            发完想跑一条得有近路 —— 从模板页一键到这条流程的发起记录页。
+          草稿不给：草稿是还在画的东西，跟"跑起来"是两件事。
+
+          **名字叫「发起记录」不叫「发起一条」**（2026-12-05 用户指出）：跳过去的是**那个页面**
+          （跑过的记录都在左栏，左栏顶上才是「＋ 发起一条」），叫"发起一条"会让人以为
+          点一下当场就起一单。同一份数据原来还有个「历史记录」弹窗 —— 跟这页完全重复，
+          用户要求去掉，已删（草稿模板的记录仍能从流程页底部的「全部实例」看）。 */ ''}
+       ${S.designerPublished ? '<button data-vd-start title="这条流程的发起记录：跑过的都在左栏，也能发起一条">发起记录</button>' : ''}
+       ${/* 按钮说的是**这颗按钮能干的事**（2026-12-05 用户：已下架改成 发布/已发布）。
+            旧文案草稿态写「已下架」，读起来像"已经下架了"的状态播报，可它其实是要你点下去发布；
+            宫格里的已发布磁贴撤掉之后，"发布到工作台"这个去处也不存在了，所以就叫「发布」。 */ ''}
+       <button data-vd-publish title="${S.designerPublished ? '点击取消发布（建卡和定时任务里就选不到它了）' : '点击发布（发布后才能发起、挂定时任务）'}">${S.designerPublished ? '已发布' : '发布'}</button>
        <button class="primary" data-vd-save>保存</button>`,
     )}
     <div class="detail-body dz-wrap">
@@ -1839,9 +1912,11 @@ export function wireDesigner() {
     S.designerRestored = false;
     openDesigner(S.designerId);
   });
-  // 「历史记录」：这个模板跑过多少条（只读弹窗，不动草稿、不发请求写库）
-  view.querySelector('[data-vd-history]')?.addEventListener('click', () => {
-    openFlowHistory(S.designerId).catch((e) => toast(e.message, 'error'));
+  // 「发起记录」：进这条流程的发起记录页（左栏是跑过的记录，顶上 ＋ 才是发起新的）。
+  // **不顺手保存草稿** —— 发起的实例跑的是**已发布的那个版本**（服务端按库里存的模板起），
+  // 这里悄悄存一次只会让人以为"我刚改的也生效了"，两本账。
+  view.querySelector('[data-vd-start]')?.addEventListener('click', () => {
+    openFlowRun(S.designerId).catch((e) => toast(e.message, 'error'));
   });
   view.querySelector('[data-vd-publish]')?.addEventListener('click', async () => {
     collectDesigner();
@@ -1855,16 +1930,24 @@ export function wireDesigner() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: S.designerName, nodes: S.designerDraft, start: S.designerDraft[0]?.id ?? null }),
       });
-      await api('/api/workflows/templates/' + encodeURIComponent(S.designerId) + '/publish', {
+      const pub = await api('/api/workflows/templates/' + encodeURIComponent(S.designerId) + '/publish', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ on }),
       });
+      // 左栏那条的「已发布」标记要**跟着这次点击变**（2026-12-05）：renderFlowList 吃的是
+      // S.flowTemplates 这份快照，而 load() 只刷 S.flowPublished、不动它 —— 不补这一行，
+      // 点完发布左栏还是旧状态，得刷新页面才更新（发布接口把 publishedAt 回给我们了，用它）。
+      S.flowTemplates = (S.flowTemplates ?? []).map((t) =>
+        t.id === S.designerId ? { ...t, publishedAt: pub?.publishedAt ?? null } : t,
+      );
       clearDraft();
       S.designerRestored = false;
-      await load(); // 工作台那批已发布流程要跟着变
+      await load(); // 已发布清单要跟着变（建卡弹窗的「由流程执行」、定时任务的流程下拉都吃它）
       await openDesigner(S.designerId);
-      hint(on ? '已发布 —— 去工作台点开就能起一条' : '已下架，工作台不再显示');
+      // 文案（2026-12-05）：发完要跑就在**这一页的页头**点「发起记录」，工作台「工作流」区
+      // 也会立刻多出这条流程的磁贴（`load()` 刷 S.flowPublished），或者去任务看板建卡。
+      hint(on ? '已发布 —— 页头多了「发起记录」，工作台的工作流区也能直接点开' : '已取消发布 —— 建卡和定时任务里都选不到它了');
     } catch (e) {
       toast(e.message, 'error');
     }

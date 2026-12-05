@@ -46,9 +46,18 @@ applyBreakpoints();
 
 let listScroll = 0;
 
-/** 从被点的列表行里取标题（会话/员工/群的行结构都是 `.who > .line1 > b`） */
+/** 从被点的列表行里取标题（会话/员工/群的行结构都是 `.who > .line1 > b`）
+ *
+ * ⚠️ 项目行是例外：手机版项目列表（2026-11-08 重设计）只剩「名字 + 内置小签」，
+ * 结构是 `.pj-name`，**没有** `.line1 b`。只认老结构的话，从项目列表点进详情，
+ * 返回栏右边是**空的**（一截白条加一个 ‹，实报过）。所以这里补一档。
+ */
 function rowTitle(row) {
-  return row?.querySelector('.line1 b')?.textContent?.trim() ?? '';
+  return (
+    row?.querySelector('.line1 b')?.textContent?.trim() ??
+    row?.querySelector('.pj-name')?.textContent?.trim() ??
+    ''
+  );
 }
 
 /** 进详情：记下列表滚动位置（返回时恢复 —— PRD P0-1"列表滚动位置在返回时保留"） */

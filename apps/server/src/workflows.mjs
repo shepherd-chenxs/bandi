@@ -1123,6 +1123,15 @@ export function viewRun(run, { withTasks = false, cache = null } = {}) {
   return {
     id: run.id,
     templateId: run.templateId,
+    /*
+     * 模板名（2026-12-05 用户：「显示是哪个流程」）。
+     * 以前只给 templateId，界面就只能拿它去模板数组里比对 —— 实例总览那种
+     * 「跨模板混排」的清单上，于是只能写项目名 + 节点名，**唯独说不出这是哪个流程**；
+     * 实例页的「这条单子是什么」那块也没有它。模板对象这里本来就取出来了（上面 tpl），
+     * 顺手带个名字，不为多查一次库（同一份 cache 里 tpl 已经缓过了）。
+     * 模板被删过则给 null，界面显示「流程已删除」而不是空白。
+     */
+    templateName: tpl?.name ?? null,
     title: run.title,
     status: run.status,
     threadId: run.threadId, // 场地：这条单子挂在哪个会话里
@@ -1304,14 +1313,19 @@ export function getWorkflowView(id) {
   return viewRun(store.getWorkflowRun(id), { withTasks: true });
 }
 
-export function listWorkflowViews() {
+export function listWorkflowViews({ projectId = null, status = null, limit = 100 } = {}) {
   /*
    * 一次请求共享模板/节点/员工/项目/会话缓存：原来每条实例把同一个模板 JSON.parse
    * 一遍、同一个员工/项目各点查一遍 —— 100 条实例一次请求就是上千次点查
    * （2026-10-28 性能审查 H2，全服务最重的一条读路径）。
+   *
+   * 筛条件透传给 store（2026-12-04）：项目主页的「最近 5 条实例」和实例总览
+   * 都走这一口，**视图口径只有一份** —— 别在前端再拼一遍。
    */
   const cache = new Map();
-  return store.listWorkflowRuns().map((r) => viewRun(r, { cache }));
+  return store
+    .listWorkflowRuns({ projectId, status, limit })
+    .map((r) => viewRun(r, { cache }));
 }
 
 /** 一步的产出摘要：取第一段有内容的话，别把整篇报告塞进列表 */

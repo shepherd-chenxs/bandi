@@ -166,14 +166,31 @@ export function listWorkflowRunsByTemplate(templateId, { limit = 200 } = {}) {
     .all(templateId, limit);
 }
 
-export function listWorkflowRuns({ limit = 100 } = {}) {
+/**
+ * 实例列表。可按项目 / 状态筛（2026-12-04，「项目主页」和「实例总览」要的）。
+ *
+ * 筛条件是**参数化拼的**，不拼字符串：`projectId` 来自 URL，拼进去就是注入面。
+ * 不传筛条件时 SQL 与从前**一字不差**（老调用方的行为、顺序、100 条上限都不动）。
+ */
+export function listWorkflowRuns({ limit = 100, projectId = null, status = null } = {}) {
+  const where = [];
+  const args = [];
+  if (projectId) {
+    where.push('projectId = ?');
+    args.push(String(projectId));
+  }
+  if (status) {
+    where.push('status = ?');
+    args.push(String(status));
+  }
   // 进行中的排前面：看板首先要看的是"还在跑的"
   return db
     .prepare(
       `SELECT * FROM workflow_runs
+        ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
         ORDER BY CASE status WHEN 'doing' THEN 0 ELSE 1 END, updatedAt DESC LIMIT ?`,
     )
-    .all(limit);
+    .all(...args, limit);
 }
 
 /**

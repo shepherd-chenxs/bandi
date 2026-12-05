@@ -210,6 +210,13 @@ export function renderList() {
      body.no-list 整列收起 —— 这儿没有清单可画。不接住的话会掉到最底下按消息页兜底，
      在隐藏的左栏里画一份会话列表（看不见，但白跑一趟数据、还会把标题/搜索框状态带歪）。 */
   if (S.nav === 'tasks') return;
+  /* 项目（2026-12-05 升成一级栏）：左栏 = 项目列表，画法与「工作台 › 项目」那套**同一份**
+     （renderProjectList）。看板态（projectList=false）左栏整列收起，没有清单可画 ——
+     不接住的话会掉到最底下按消息页兜底，在隐藏的左栏里白画一份会话列表。 */
+  if (S.nav === 'projects') {
+    if (S.projectList) renderProjectList();
+    return;
+  }
   /*
    * 左栏底部固定条（#listFoot）每次重画都先清空：它挂的是「已归档」这种**跨列表**的入口，
    * 不该跟着某一份数据残留到通讯录/设置页上。哪个分支需要，自己再往里写。
