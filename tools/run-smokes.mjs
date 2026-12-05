@@ -150,6 +150,9 @@ const RUN = [
   'apps/server/src/smoke-pr-review.mjs',
   'apps/server/src/smoke-project-profile.mjs',
   'apps/server/src/smoke-project-tasks.mjs',
+  // 项目主页聚合（2026-12-04/05）：一次给全统计、明细不下发、实例三档按实例互斥、
+  // 定时任务只收挂在本项目的；实例总览带 projectId/status 筛选与 templateName。
+  'apps/server/src/smoke-project-overview.mjs',
   'apps/server/src/smoke-repo-cards.mjs',
   'apps/server/src/smoke-repo-patrol.mjs',
   'apps/server/src/smoke-run-events.mjs',
