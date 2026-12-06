@@ -105,14 +105,19 @@ export const ROUTES = [
   { id: 'notices.delete', m: ['POST'], path: p('/api/notices/delete'), auth: 'session' },
   // 岗位清单（2026-11-11）：岗位系统内置、权限挂在岗位上 —— 只读下发，界面画岗位下拉与权限矩阵
   { id: 'roles.list', m: ['GET'], path: p('/api/roles'), auth: 'session' },
+  // 2026-12-06 员工权限页：能力清单 + 按人过滤 + 运行钥匙 API 路径查询
+  { id: 'permissions.list', m: ['GET'], path: p('/api/permissions'), auth: 'session' },
+  { id: 'permissions.byPersona', m: ['GET'], path: p('/api/permissions/by-persona/:id'), auth: 'session' },
+  { id: 'routes.runtime', m: ['GET'], path: p('/api/routes/runtime'), auth: 'session', run: true,
+    call: 'GET /api/routes/runtime',
+    note: '运行钥匙可读：查自己能调的接口路径（?k=关键词过滤；路径不确定时先查这里，别猜）' },
   { id: 'workflows.list', m: ['GET'], path: p('/api/workflows'), auth: 'session' },
   { id: 'projects.list', m: ['GET'], path: p('/api/projects'), auth: 'session', run: true, call: 'GET /api/projects', note: '运行钥匙可读（PM brief：拿项目 id / 目录；秘书台账）' },
   { id: 'tasks.list', m: ['GET'], path: p('/api/tasks'), auth: 'session', run: true, call: 'GET /api/tasks', note: '运行钥匙可读（秘书台账：全部任务卡）' },
-  { id: 'prefs.read', m: ['GET'], path: p('/api/prefs'), auth: 'session', note: '平台偏好读（回复风格 + 国内镜像）：设备也放行（手机设置页要画）' },
-  // 2026-11-04 补登（用户实报 E4090）：v2.8 默认拒绝时漏了 PUT —— 设置 › 偏好的
-  // 「言简意赅」开关点的就是它，一点就 404 E4090。语义：改**全体数字员工**的沟通
-  // 偏好（存 config.json，下一轮派活生效），登录用户可改、设备不给 —— 与 settings.mjs
-  // 「设备形态不渲染那一节」的前端口径对齐（设备打它 → E4033，不是 404）。
+  { id: 'prefs.read', m: ['GET'], path: p('/api/prefs'), auth: 'session', note: '平台偏好读（国内镜像）：设备也放行（手机设置页要画）' },
+  // 2026-11-04 补登（用户实报 E4090）：当时设置 › 偏好还有「言简意赅」开关，PUT 漏登
+  // 会一点就 404 E4090。2026-12-05 回复风格撤掉（全员固定言简意赅），PUT 现在只剩
+  // 国内镜像一颗开关，路径语义不变：改**这台机器**的偏好，登录用户可改、设备不给。
   { id: 'prefs.write', m: ['PUT'], path: p('/api/prefs'), auth: 'session' },
   { id: 'events.sse', m: ['GET'], path: p('/api/events'), auth: 'session', note: '全局 SSE；panel 禁（只许单运行流）' },
   { id: 'runtimes.list', m: ['GET'], path: p('/api/runtimes'), auth: 'session', run: true, call: 'GET /api/runtimes', note: '分机模式页要机器名/版本；运行钥匙可读（值班手册：CLI 配没配好）' },

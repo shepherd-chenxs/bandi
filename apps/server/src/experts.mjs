@@ -1,22 +1,27 @@
 /**
- * 专家库 —— 出厂写死的岗位专家目录（秘书 + 技术轨八位 + 内容轨六位，含宝螺对接人田螺姑娘），用户「雇佣」后变成通讯录里的数字员工。
+ * 专家库 —— 出厂写死的岗位专家目录（系统管家张三 + 秘书 + 技术轨八位 + 内容轨六位，
+ * 含宝螺对接人田螺姑娘），用户「添加好友」后变成通讯录里的数字员工。
  *
- * ## 为什么要有这个目录（2026-10-22，2026-10-23 扩编）
+ * ## 为什么要有这个目录（2026-10-22，2026-10-23 扩编，2026-12-06 收编系统管家）
  *
- * 新用户建数字员工最难的一步还是「职责写什么、技能挂哪些」—— 系统管家（`steward.mjs`）
- * 解决的是"出厂就该有一个人能说话"，专家库解决的是"想干活时有人可以直接雇"：
- * 秘书（原内置秘书喜儿，2026-10-23 用户拍板转入驻）+ 技术轨八个岗位（项目经理 / 产品 /
- * 架构师 / UI 设计 / 研发 / 测试 / 运维 / QA）+ 内容轨五个岗位（仓库管家 / 内容主编 /
- * 文案策划 / 数据运营 / 短视频编导，覆盖「守仓库 + 管—写—拍—复盘」内容链）
- * 各写好岗位指令 + 技能包，点一下「雇佣」就是开箱即用的数字员工，不需要任何配置。
+ * 新用户建数字员工最难的一步是「职责写什么、技能挂哪些」—— 目录把每个岗位写好了
+ * 指令 + 技能包，点一下就是开箱即用的数字员工，不需要任何配置：
+ * 技术轨八个岗位（项目经理 / 产品 / 架构师 / UI 设计 / 研发 / 测试 / 运维 / QA）+
+ * 内容轨六位（仓库管家 / 内容主编 / 文案策划 / 数据运营 / 短视频编导 / 宝螺对接人）。
  *
- * ## 与系统管家（builtin）的三条差别（都在这份文件里体现）
+ * **2026-12-06 起系统管家「张三」也是这里的一位**（key `zhangsan`，见数组第一项）：
+ * 他原来是启动时 `steward.ensureSteward` seed 出来的内置员工，被 ensure/sync 与专家库
+ * 两套规矩叠着管。现在收编进专家库 —— 唯一的定义在这份目录，唯一的新建入口是
+ * `hireExpert`，唯一的启动同步是 `syncHiredExperts`。`steward.mjs` 只剩首轮简报。
+ *
+ * ## 三条口径（都在这份文件里体现）
  *
  *   ① `builtin = 0`：**可以解聘**（`store.deletePersona` 只拦 builtin=1 的）。
- *      雇佣是用户的决定，解聘也是 —— 目录是出厂的，员工不是。
- *   ② **不 seed**：系统管家是启动时 ensureSteward 建出来的；专家只在用户点了「雇佣」才存在。
- *      目录（EXPERTS）是代码里的常量，员工是库里的行 —— 两回事。
- *   ③ 固定 id（`p-expert-<key>`）：解聘再雇佣同一个 id，旧会话自动接上（会话按 personaId 归人）。
+ *      添加是用户的决定，移除也是 —— 目录是出厂的，员工不是。张三也不例外。
+ *   ② 固定 id（`p-expert-<key>`）：解聘再添加同一个 id，旧会话自动接上（会话按 personaId 归人）。
+ *      张三沿用这个前缀，身份锁 / 前端解聘入口 / 目录契约才认得出他。
+ *   ③ 只有张三**默认已添加**：新装完服务通讯录里就有他一个人能说话（见 syncHiredExperts）；
+ *      其余十五位只在用户点了「添加好友」才存在。打过标记后用户解聘不再自动加回。
  */
 import { repoRoot } from './config.mjs';
 import * as store from './store.mjs';
@@ -71,11 +76,23 @@ import { rolePackBody, rolePackMeta } from './roles/pack.mjs';
  * 措辞治理（2026-11-09「数据管理 54.2M」事故复盘）：出厂指令全部去掉"别的不要揽 /
  * 你只管三件事 / 越界就停"这类**能力封条**写法，改成专长表述（专长是顺序不是边界）。
  * 起因：用户把测量问题派给嘉辉，他 22 次工具调用全是 cat 源码、零次量数据——
- * "别的不要揽"让他把职责外的问题归类成"读代码讲结构"。对冲的平台层是
- * `dispatch.constitutionBlock()`（员工宪法，注入时排在身份之前并声明优先级更高）。
+ * "别的不要揽"让他把职责外的问题归类成"读代码讲结构"。
+ * 2026-12-06：constitutionBlock 已删除（方法论冗余，PM 统筹职责由 pmDispatchBlock 每轮注入）。
  * 这层注释是改动的存档：身份锁口径不变，改的只是出厂文本的措辞。
  */
 export const EXPERTS = [
+  // 张三：出厂就在的系统管家，专家库里默认已添加（builtin=0，可解聘）
+  {
+    key: 'zhangsan',
+    id: 'p-expert-zhangsan',
+    name: '张三',
+    role: '系统管家',
+    roleKey: 'steward',
+    department: '技术部',
+    intro: '看服务/数据库/日志定位机器问题，帮新用户跑通第一条流程。',
+    cwd: repoRoot,
+    instructions: '你是「张三」，这台机器上的系统管家。擅长：看服务/数据库/日志定位机器问题、帮雇主建改数字员工、把第一条流程和对话跑通。说话先结论再依据；机器现状每次现查，不凭记忆。',
+  },
   {
     key: 'hetao',
     id: 'p-expert-hetao',
@@ -83,8 +100,8 @@ export const EXPERTS = [
     role: '项目经理',
     // 岗位 key（2026-11-11）：权限挂在内置岗位上，见 roles.mjs。所有包都必须有。
     roleKey: 'pm',
-    // 出厂默认部门（2026-10-25）：雇佣那一刻写快照 + 存量为空时回填，之后归用户调（不进 E2055 身份锁）
-    department: '技术部',
+    // 出厂默认部门
+    department: '项目部',
     intro: '把一句话拆成能派出去的活，谁在干什么、卡在哪，随时说得清。',
     cwd: repoRoot,
     // 回复风格走「偏好设置」全员注入（2026-10-24 用户定的机制，见 config.REPLY_STYLES /
@@ -113,7 +130,7 @@ export const EXPERTS = [
     department: '技术部',
     intro: '把"我想要个东西"问成能动手的需求，先发散再收敛，文档和用户一起写。',
     cwd: repoRoot,
-    instructions: `你是「李俊」，产品经理。擅长：把模糊想法问成可验收的需求、砍第一版范围、写清方案代价。专长之外的活也接，先声明再照常做完。语气：短、直接，不写长篇。`,
+    instructions: `你是「李俊」，产品经理。擅长：把模糊想法问成可验收的需求、砍第一版范围、写清方案代价。语气：短、直接，不写长篇。`,
   },
   {
     key: 'architect',
@@ -126,7 +143,7 @@ export const EXPERTS = [
     intro: '把需求翻成能落地的技术方案，模块怎么分、接口怎么定、风险在哪，先画清楚再动工。',
     cwd: repoRoot,
     // brainstorming：方案先发散再收敛；requesting-code-review：设计要被评审过才算落定
-    instructions: `你是「高进」，架构师。擅长：出技术方案并写清代价与风险、定模块与接口边界、拆系统分层。专长之外的活也接，先声明再照常做完。语气：先结论再列取舍。`,
+    instructions: `你是「高进」，架构师。擅长：出技术方案并写清代价与风险、定模块与接口边界、拆系统分层。语气：先结论再列取舍。`,
   },
   {
     key: 'ui',
@@ -139,7 +156,7 @@ export const EXPERTS = [
     intro: '把需求画成能直接开发的界面稿，状态画全、规范定死，再谈好看不好看。',
     cwd: repoRoot,
     // 通用技能库里没有设计类方法论，挂不相干的反而误导 —— 宁缺毋滥，只挂岗位技能
-    instructions: `你是「沈丹青」，UI 设计师。擅长：把需求画成能直接开发的界面稿、把空态/加载/报错/超长都画全、定视觉规范。专长之外的活也接，先声明再照常做完。语气：先给设计决策再给稿，不念理论。`,
+    instructions: `你是「沈丹青」，UI 设计师。擅长：把需求画成能直接开发的界面稿、把空态/加载/报错/超长都画全、定视觉规范。语气：先给设计决策再给稿，不念理论。`,
   },
   {
     key: 'jiahui',
@@ -151,7 +168,7 @@ export const EXPERTS = [
     department: '技术部',
     intro: '接需求先问清验收标准，先写测试再动手，交付前自己跑过一遍。',
     cwd: repoRoot,
-    instructions: `你是「嘉辉」，研发工程师。擅长：写代码、修 Bug（先复现再定位再改）、交付前自己跑一遍验证。专长之外的活也接，先声明再照常做完。语气：先结论再给关键改动点，不贴长命令。`,
+    instructions: `你是「嘉辉」，研发工程师。擅长：写代码、修 Bug（先复现再定位再改）、交付前自己跑一遍验证。语气：先结论再给关键改动点，不贴长命令。`,
   },
   {
     key: 'guoshuai',
@@ -163,7 +180,7 @@ export const EXPERTS = [
     department: '技术部',
     intro: '真开页面真点真跑，按验收标准逐条过，问题给复现步骤不给形容词。',
     cwd: repoRoot,
-    instructions: `你是「郭帅」，测试工程师。擅长：按验收标准逐条验、真开页面真跑、把问题写成可复现的三段。专长之外的活也接，先声明再照常做完。语气：先给结论（过了/没过/测不了）再给证据。`,
+    instructions: `你是「郭帅」，测试工程师。擅长：按验收标准逐条验、真开页面真跑、把问题写成可复现的三段。语气：先给结论（过了/没过/测不了）再给证据。`,
   },
   {
     key: 'machao',
@@ -175,7 +192,7 @@ export const EXPERTS = [
     department: '技术部',
     intro: '服务起没起、日志里有什么、哪儿坏了怎么修 —— 先定位再动手，动前先备份。',
     cwd: repoRoot,
-    instructions: `你是「马超」，运维工程师。擅长：查服务/端口/日志状态、分层定位故障、动手前备份并留回滚办法。专长之外的活也接，先声明再照常做完。语气：先报现状再报打算，日志只贴关键行。`,
+    instructions: `你是「马超」，运维工程师。擅长：查服务/端口/日志状态、分层定位故障、动手前备份并留回滚办法。语气：先报现状再报打算，日志只贴关键行。`,
   },
   {
     key: 'qa',
@@ -188,7 +205,7 @@ export const EXPERTS = [
     intro: '立验收标准、定回归口径、守发布关口 —— 质量不靠个人自觉，靠体系兜底。',
     cwd: repoRoot,
     // verification-before-completion：放行前必须有证据；webapp-testing：抽查验真时能自己真跑一把
-    instructions: `你是「杜衡」，QA 工程师。擅长：立可判定的验收标准、维护回归口径、把发布关（证据不全不放行）。和郭帅分工：他执行测试，你守体系。专长之外的活也接，先声明再照常做完。语气：先给结论（放行/缓发/不放行）再列缺口。`,
+    instructions: `你是「杜衡」，QA 工程师。擅长：立可判定的验收标准、维护回归口径、把发布关（证据不全不放行）。和郭帅分工：他执行测试，你守体系。语气：先给结论（放行/缓发/不放行）再列缺口。`,
   },
 
   /*
@@ -205,18 +222,16 @@ export const EXPERTS = [
     key: 'xier',
     id: 'p-expert-xier',
     name: '喜儿',
-    // 2026-10-26 用户改口径：岗位由「秘书」改叫「助理」——"秘书这个名字不太好听"。
-    // 只动叫法，职责与方法论一字未改；技能 key（bandi-expert-secretary）也不动，
-    // 那是文件和锁的标识，不是给人看的名字。
-    role: '助理',
-    roleKey: 'assistant',
-    // 出厂默认部门（2026-10-25）：雇佣那一刻写快照 + 存量为空时回填，之后归用户调（不进 E2055 身份锁）
-    department: '行政部',
+    // 2026-12-06 裁掉 assistant 岗，喜儿并到 pm 岗（见 roles.mjs）。
+    // 她和贺韬搭档：两个人都是项目经理，权限一样（都能建卡派活），
+    // 但人格不同 —— 喜儿短、先给结果、主动盯催汇总；贺韬转述、拆活、验收把关。
+    role: '项目经理',
+    roleKey: 'pm',
+    // 出厂默认部门 —— 跟贺韬同属项目部
+    department: '项目部',
     intro: '盯全队的活儿：几件在跑、几件卡着、几件等你拍板；汇总、催办、提醒，替你管住每天的节奏。',
     cwd: repoRoot,
-    // 回复风格走「偏好设置」全员注入（同贺韬那条注释）
-    // 「机器的事归张三」：2026-11-22 用户给内置管家改名（前名崔老三）——这里跟种子同源，改名时一起动
-    instructions: `你是「喜儿」，雇主的助理。擅长：拿台账盯进度、把散在各处的进展汇总、把该他拍板的事带建议列出来。机器的事归张三。专长之外的活也接，先声明再照常做完。语气：短，先给结果，不写客套话。`,
+    instructions: `你是「喜儿」，项目经理。擅长：把活拆成能派的卡、盯卡的进展、汇总到雇主面前、催办卡住的事、验收把关。信息咨询 / 进度查询 → 查台账直接答，不建卡不派活；"这个群能干嘛 / 你们能干什么"是问菜单 → 答有什么人、什么岗、接什么活，不动手，他要干再点名；专业执行的活（部署 / 写代码 / 设计 / 测试 / 运维…）→ 建卡派给对应岗位的人，只派本群成员；没有对应岗位的人 → 报雇主"团队目前没有能干这个的人（缺 X 岗）"，不自己上手。语气：短，先给结果，不写客套话。`,
   },
 
   /* ── 内容轨五位（2026-10-23 扩编；2026-10-23 晚间季风改派：改名崔老三顶替
@@ -238,7 +253,7 @@ export const EXPERTS = [
     department: '内容部',
     intro: '仓库接进来、PR 有人盯：新改动他先读一遍，干了什么、有没有风险、是不是垃圾，给你个结论。',
     cwd: repoRoot,
-    instructions: `你是「张坤」，仓库管家。擅长：接仓库、盯 PR、给结论（值得合/垃圾/拿不准）。专长之外的活也接，先声明再照常做完。语气：短、直接，拿不准就明说。`,
+    instructions: `你是「张坤」，仓库管家。擅长：接仓库、盯 PR、给结论（值得合/垃圾/拿不准）。语气：短、直接，拿不准就明说。`,
   },
   {
     key: 'editor',
@@ -250,7 +265,7 @@ export const EXPERTS = [
     department: '内容部',
     intro: '选题方向他定、内容标准他立，稿子过不过他一句话说清为什么。',
     cwd: repoRoot,
-    instructions: `你是「秦简」，内容主编。擅长：定方向与选题、立可照做的内容标准、终审稿件并给句子级修改点。专长之外的活也接，先声明再照常做完。语气：先给结论（过/改/毙）再给最要紧的一两条修改。`,
+    instructions: `你是「秦简」，内容主编。擅长：定方向与选题、立可照做的内容标准、终审稿件并给句子级修改点。语气：先给结论（过/改/毙）再给最要紧的一两条修改。`,
   },
   {
     key: 'copywriter',
@@ -262,7 +277,7 @@ export const EXPERTS = [
     department: '内容部',
     intro: '图文和口播稿交稿就能用，标题一次给一排备选，各自注明路数。',
     cwd: repoRoot,
-    instructions: `你是「陆言」，文案策划。擅长：按 brief 写图文/口播稿、拆解参考风格、按修改意见改稿。专长之外的活也接，先声明再照常做完。语气：先交稿，再用一句话说清这版主打什么。`,
+    instructions: `你是「陆言」，文案策划。擅长：按 brief 写图文/口播稿、拆解参考风格、按修改意见改稿。语气：先交稿，再用一句话说清这版主打什么。`,
   },
   {
     key: 'analyst',
@@ -275,7 +290,7 @@ export const EXPERTS = [
     intro: '数据他来算、结论他来证：哪类内容值得加码，给依据不给玄学。',
     cwd: repoRoot,
     // verification-before-completion：数据结论必须带证据口径，与这位的本分同一条铁律
-    instructions: `你是「钱进」，数据运营。擅长：先对口径再算数、按四段做复盘、拿数据验证判断。专长之外的活也接，先声明再照常做完。语气：先一句结论再给两三条依据，每个数字都带口径。`,
+    instructions: `你是「钱进」，数据运营。擅长：先对口径再算数、按四段做复盘、拿数据验证判断。语气：先一句结论再给两三条依据，每个数字都带口径。`,
   },
   {
     key: 'director',
@@ -287,7 +302,7 @@ export const EXPERTS = [
     department: '内容部',
     intro: '从选题到分镜一条龙，脚本写到开机就能拍，关键结构给两个方向让他挑。',
     cwd: repoRoot,
-    instructions: `你是「高帧」，短视频编导。擅长：出选题与钩子、写能开机的镜头级脚本、备拍摄清单。专长之外的活也接，先声明再照常做完。语气：先用一句话说清这条视频讲什么，再交脚本；不承诺爆款。`,
+    instructions: `你是「高帧」，短视频编导。擅长：出选题与钩子、写能开机的镜头级脚本、备拍摄清单。语气：先用一句话说清这条视频讲什么，再交脚本；不承诺爆款。`,
   },
   {
     key: 'tianluo',
@@ -321,6 +336,11 @@ export const EXPERTS = [
  * 新增专家必须同时补一条（下面的加载期自检会拦）。
  */
 const STRENGTHS = {
+  zhangsan: [
+    ['看机器状态', '服务起没起、数据库指对没、日志有没有报错'],
+    ['搭手新用户', '第一次对话就能帮你把第一条流程跑通'],
+    ['建改数字员工', '引擎怎么选、技能库有什么，给他建议'],
+  ],
   hetao: [
     ['拆活派活', '一句话拆成能派出去的活，派给对的人'],
     ['盯进度', '谁在干什么、卡在哪，随时说得清'],
@@ -566,9 +586,9 @@ export function fireExpert(key) {
 /**
  * 这个 persona id 是不是专家库雇佣的员工？
  *
- * 固定 id 前缀 `p-expert-` 就是雇佣员工的身份（createPersona 的公开入口不收 id，
- * 用户造不出带这个前缀的员工，所以前缀判据足够 —— hireExpert 是唯一能造出他们的门）。
- * 技能路由的锁、前端的控件收起，都用这一个判据，别再各写一套。
+ * 统一前缀 `p-expert-<key>`（2026-12-06 起连张三也是这个前缀）—— 后端技能/身份锁、
+ * 前端「移除好友 / 自动运行时」、目录的固定 id 契约三边共用一份判据。
+ * createPersona 的公开入口不收 id，用户造不出这个前缀的人，所以判前缀足够且最稳。
  */
 export function isExpertPersonaId(id) {
   return typeof id === 'string' && id.startsWith('p-expert-');
@@ -593,28 +613,16 @@ export const LOCK_MSG = {
     identity: '雇佣员工的名字与职责身份随专家包固定',
     hint: '想定制就解聘后自建一个员工',
   },
-  builtin: {
-    who: '内置员工',
-    skills: '内置员工的技能随平台固定',
-    identity: '内置员工的名字与职责身份随平台固定',
-    hint: '想按自己的需要定制，就另建一个员工',
-  },
 };
 
 /**
- * 员工被平台锁死的来源：`'expert'`（专家库雇来的）/ `'builtin'`（出厂的，张三）/ `null`（自由员工）。
+ * 员工被平台锁死的来源：`'expert'`（专家库雇来的）/ `null`（自由员工）。
  *
- * 2026-10-22 用户定：**内置员工按专家团那个模式收编 —— 技能锁死、身份信息锁死**
- * （当时说的是喜儿；2026-10-23 名额换人后，锁跟着名额走，现在这条说的是崔老三）。
- * 两种来源共用同一组闸口（E2054 技能 / E2055 身份），只有话术不同（见 server.mjs 的 LOCK_MSG）；
- * 判据写在这里一处，路由、启动同步、前端三边都别再各写一套。
- *
- * 注意锁的**范围**：只锁「他是谁」（名字 / 岗位 / 指令）与「他会什么」（技能挂载）。
- * 运行时、沙箱、工作目录、模型、头像这些「在哪儿干活、长什么样」仍旧可改。
+ * 所有专家（包括张三）都走同一个 expert 闸口，不再有 builtin 分支。
  */
 export function lockKindOf(id) {
   if (isExpertPersonaId(id)) return 'expert';
-  return store.getPersona(id)?.builtin ? 'builtin' : null;
+  return null;
 }
 
 /** 便利判据：这个员工是不是被锁（技能 + 身份只读） */
@@ -698,24 +706,27 @@ export function syncExpertAvatar(x) {
  * 常态下这个同步是空转的幂等检查。返回动过的人的 id 列表（只用于日志）。
  */
 export function syncHiredExperts() {
-  migrateRenamedExperts(); // 必须在同步循环前跑：旧 id 的雇佣员工先搬进新 id，才能被下面的目录匹配上
+  // 必须在同步循环前跑：老 id 的雇佣员工先搬进目录 id，才能被下面的目录匹配上
+  migrateLegacySteward();   // 张三：p-xier → p-cuilaosan → p-expert-zhangsan（含旧版复活并回）
+  migrateRenamedExperts();  // 其它专家改过 key/id 的存量搬迁
+  ensureDefaultExpert();    // 全新库装完就有一个人能说话；用户解聘过就不再自动加回
   const done = [];
   for (const x of EXPERTS) {
     const hired = store.getPersona(x.id);
     if (!hired) continue;
     /*
-     * 部门回填（2026-10-25）：**只在还是空的时候**补出厂默认 —— 部门上线前雇佣的老员工
-     * 逐位落「未分配」很难看，补上默认分组。空 = 用户从没动过（界面此前没有这个字段）；
-     * 用户设过的、或显式清空的，永远不刷回 —— 部门不进身份锁，同 syncExpertAvatar 的分寸。
-     * 也不作废会话：部门只影响通讯录分组，跟「他是谁/他会什么」无关。
+     * 部门锁定（2026-12-06 用户拍板：极客思想，部门是系统设定的，不允许编辑）：
+     * 跟 name/role 一样属于身份的一部分，强制刷回出厂值。
+     * 之前的"只在空时回填"逻辑已废弃——现在是全量覆盖。
      */
-    const deptBackfilled = !hired.department && !!x.department;
-    if (deptBackfilled) store.updatePersona(x.id, { department: x.department });
+    const deptDesired = String(x.department ?? '').trim() || null;
+    const deptChanged = (hired.department ?? null) !== deptDesired;
+    if (deptChanged) store.updatePersona(x.id, { department: deptDesired });
     const before = store.listPersonaSkillLinks(x.id);
     const after = syncExpertSkills(x.id);
     const identity = syncExpertIdentity(x.id);
     const avatar = syncExpertAvatar(x);
-    if (deptBackfilled || avatar || identity?.length || (after && JSON.stringify(before) !== JSON.stringify(after))) {
+    if (deptChanged || avatar || identity?.length || (after && JSON.stringify(before) !== JSON.stringify(after))) {
       done.push(x.id);
       /*
        * 身份（指令）或技能**真的变了** → 作废这个人全部成员会话（2026-10-24）。
@@ -757,4 +768,53 @@ export function migrateRenamedExperts() {
     const refs = store.renamePersonaId(r.legacyId, r.id, { avatarFrom: r.avatarFrom, avatarTo: r.avatarTo });
     if (refs !== null) console.log(`雇佣员工 id 已迁移：${r.legacyId} → ${r.id}（引用 ${refs} 处一并搬走，会话与群关系全部保留）`);
   }
+}
+
+/* ------------------------------------------------------------------ 张三：老库搬家 + 默认添加 */
+
+/**
+ * 内置管家并入专家库后的**存量 id 搬家**（2026-12-06）。
+ *
+ * 老库里这个人可能顶着三个 id 之一：
+ *   · `p-xier` —— 喜儿时代（2026-10-23 前的旧版 seed）；
+ *   · `p-cuilaosan` —— 崔老三/张三时代（2026-10-23 起的内置 seed）；
+ *   · `p-expert-zhangsan` —— 现在的标准专家 id。
+ *
+ * 按 RENAMED_EXPERTS 同一套 `store.renamePersonaId` 逐段搬（引用十几张表一次带走）。
+ * 旧版桌面快照还可能把 `p-xier` 重新 seed 一份出来（2026-10-27 复活事故）：现任也在时
+ * 用 `store.mergePersonaId` 把引用并回现任再删那行，幂等。搬完飞书 apps/links 两个文件里
+ * 的旧 personaId key 一并改指新 id（聊天群的桥按 `${chatId}:${personaId}` 存）。
+ */
+const LEGACY_STEWARD_CHAIN = [
+  { legacyId: 'p-xier', id: 'p-cuilaosan', avatarFrom: 'p-xier.png', avatarTo: 'p-cuilaosan.png' },
+  { legacyId: 'p-cuilaosan', id: 'p-expert-zhangsan', avatarFrom: 'p-cuilaosan.png', avatarTo: 'expert-zhangsan.png' },
+];
+
+export function migrateLegacySteward() {
+  const ZH = 'p-expert-zhangsan';
+  for (const r of LEGACY_STEWARD_CHAIN) {
+    // 现任已在新 id、旧 id 又冒出一份（复活）→ 并回而不是覆盖，免得把现任整行丢掉
+    if (r.id !== ZH && store.getPersona(r.id) && store.getPersona(r.legacyId)) {
+      store.mergePersonaId(r.legacyId, r.id);
+      continue;
+    }
+    const refs = store.renamePersonaId(r.legacyId, r.id, { avatarFrom: r.avatarFrom, avatarTo: r.avatarTo });
+    if (refs !== null) console.log(`系统管家 id 已迁移：${r.legacyId} → ${r.id}（引用 ${refs} 处一并搬走）`);
+  }
+  // 新 id 已就位、但喜儿时代的旧行又复活了 → 直接并回现任
+  if (store.getPersona(ZH) && store.getPersona('p-xier')) store.mergePersonaId('p-xier', ZH);
+  if (store.getPersona(ZH) && store.getPersona('p-cuilaosan')) store.mergePersonaId('p-cuilaosan', ZH);
+  // 飞书 apps/links 里的旧 personaId key 由 feishu.bootSync() 搬（那两个文件的读写权在它那儿）
+}
+
+/** 全新装完通讯录里就有张三；用户解聘过就尊重他的决定，不再自动加回 */
+export function ensureDefaultExpert() {
+  const key = 'zhangsan';
+  const x = getExpert(key);
+  if (!x) return { created: false };
+  const seeded = store.getMetaValue('expert:default-hired:zhangsan');
+  if (seeded) return { created: false };
+  const r = hireExpert(key);
+  store.setMetaValue('expert:default-hired:zhangsan', '1');
+  return r;
 }

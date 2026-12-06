@@ -54,7 +54,6 @@ console.log('\n③ 岗位默认挂载（不需要人工去技能库点）');
 // 2026-11-11 Phase 3：技能清单从专家包搬到**岗位**上（roles.mjs），雇佣/同步时自动挂载。
 // 2026-11-22：岗位方法论搬去 roles/packs/，通用技能包只剩跨岗位技能（bandi-report 仍在）。
 check('PM 岗位技能包里有 bandi-report', /key: 'pm'[\s\S]*?skills: \[[^\]]*'bandi-report'/.test(roles), '');
-check('助理岗位技能包里有 bandi-report', /key: 'assistant'[\s\S]*?skills: \[[^\]]*'bandi-report'/.test(roles), '');
 check('专家包不再各写一份技能清单（单一来源在 roles.mjs）', !/^\s*skills: \[/m.test(experts), '');
 
 console.log('\n④ 平台注入与 PM 技能都指向它（一处维护）');

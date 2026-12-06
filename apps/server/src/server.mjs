@@ -336,13 +336,12 @@ const routes = {
     sendJson(res, 200, { experts: experts.listExperts() });
   },
 
-  /**
-   * 岗位清单（2026-11-11）：岗位是系统内置的，权限挂在岗位上（见 roles.mjs / 设计文档）。
-   * 只读一下发：界面据此画岗位下拉与"这个岗能干什么"的只读矩阵；改口径只能发版。
+  /*
+   * 岗位清单（GET /api/roles）2026-12-06 搬到 routes/roles.mjs 的链式处理器（返回裸数组）。
+   * ⚠️ 这里原来还有一份同键的**内联静态路由**：静态表在链之前匹配（见下方 routes[key] →
+   * runChain 的顺序），留着它新处理器永远不生效、且返回的是另一个形状
+   * （{roles, permissions}）—— 前端按数组用，直接炸。已删，别再补回来。
    */
-  'GET /api/roles': async (req, res) => {
-    sendJson(res, 200, { roles: roles.publicRoles(), permissions: roles.PERMISSIONS });
-  },
 
   'POST /api/conversations': async (req, res) => {
     const body = await readBody(req);
@@ -709,8 +708,8 @@ prReview.ensurePrReviewTemplate();
 prCreate.ensurePrDeliveryTemplate();
 // 自主交付流程（2026-11-13）：保证内建模板存在并发布，全程无人工拍板节点
 selfDelivery.ensureSelfDeliveryTemplate();
-// 出厂就有一个人能说话：内置系统管家「张三」（2026-11-22 用户改名，前名崔老三；2026-10-23 前是秘书「喜儿」；幂等，已有则只补 builtin 标记；
-// 存量库的名字由下面的 syncSteward 刷成新出厂值 —— 2026-10-23 喜儿→崔老三的名额换人走的同一条路）
+// 出厂就有一个人能说话：张三（系统管家，专家库里默认已添加，builtin=0 可解聘）。
+// syncHiredExperts 自动 hire 并同步，新用户装完服务通讯录里就有他。
 // **部署即装**（2026-10-22）：不管谁部署、用什么方式起（安装包 / 源码 start.cmd /
 // systemd / 开机自启），服务起来那一刻「bandi」全局命令就在。幂等 —— 装好了什么都不写。
 // 闸门与实现见 cli-install.mjs（BANDI_DATA 显式指定 = 测试/沙箱，默认不动真实用户目录）。
@@ -718,30 +717,13 @@ try {
   const cliNote = await ensureCliInstalled();
   if (cliNote) console.log(cliNote);
 } catch { /* 上面保证不抛，这里兜一层：装命令失败不能拦启动 */ }
-try {
-  const seeded = steward.ensureSteward();
-  if (seeded.created) console.log(`新建了内置员工「${seeded.persona.name}」`);
-} catch (err) {
-  // seed 失败不该拦住整个服务：她能做的事少，服务起不来才是大事
-  console.log(`内置员工创建失败（不影响启动）：${err?.message ?? err}`);
-}
-// 锁定同步（2026-10-23）：雇佣员工的技能挂载回专家包清单 + 名字/岗位/指令回出厂值
-// （存量重置 + 日常幂等检查）。路由层从此锁死（E2054 技能 / E2055 身份），
-// 这里负责"上线那一刻库里已有的改动"拉回出厂。
+// 专家同步：存量库迁移 + 张三自动 hire + 全部雇佣员工拉回出厂值（技能 / 身份 / 部门 / 头像）。
+// 启动即跑，幂等。
 try {
   const synced = experts.syncHiredExperts();
   if (synced.length) console.log(`雇佣员工已重置回专家包出厂（技能挂载 / 名字 / 职责 / 指令）：${synced.join('、')}`);
 } catch (err) {
   console.log(`雇佣员工同步失败（不影响启动）：${err?.message ?? err}`);
-}
-// 内置员工同理（2026-10-22 用户定：按专家团模式收编）——技能挂载与身份三件回出厂，
-// 路由层同步锁死（E2054 技能 / E2055 身份）。他比专家早一步 seed，这里紧跟着做增量重置。
-// 2026-10-23 名额换人（喜儿→崔老三）的存量迁移也走的这段：启动即把库里的旧身份刷成新出厂值。
-try {
-  const reset = steward.syncSteward();
-  if (reset?.length) console.log(`内置员工已重置回出厂（${reset.join(' / ')}）`);
-} catch (err) {
-  console.log(`内置员工同步失败（不影响启动）：${err?.message ?? err}`);
 }
 // dsh 下线迁移（2026-11-24 v1.7.3）：绑在 dsh 实例上的员工改绑 claude（这台机器没有
 // 能用的 claude 就落 'auto'），runtimes.json 里的 dsh 实例一并清掉。幂等：没有 dsh 痕迹不写。

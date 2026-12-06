@@ -112,12 +112,10 @@ export function expertCard(x) {
     </div>
     <div class="expert-intro">${esc(x.intro || '')}</div>
     ${hired
-      // 已雇佣（2026-10-23 三改）：胶囊本身可点 = 解聘入口（用户要求"再点击一下解聘，
-      // 显示雇佣"）—— 点了先过 confirmDo 确认，解聘完原地退回「雇佣」。
-      // 员工详情「⋯」菜单里的解聘入口保留，两处等价。
-      ? '<button type="button" class="pill expert-hired expert-fire" data-expert-fire="' + esc(x.key) + '" title="已雇佣 —— 点击解聘">已雇佣</button>'
-      // 未雇佣：右上角同一位置的「雇佣」胶囊（2026-10-21 用户要求：跟已雇佣胶囊一样大）
-      : '<button type="button" class="pill expert-hired expert-hire" data-expert-hire="' + esc(x.key) + '">雇佣</button>'}
+      // 已添加（2026-10-23 三改；2026-12-06 文案：雇佣→添加好友）：胶囊本身可点 = 移除入口
+      ? '<button type="button" class="pill expert-hired expert-fire" data-expert-fire="' + esc(x.key) + '" title="已添加 —— 点击移除">已添加</button>'
+      // 未添加：右上角同一位置的「添加好友」胶囊（2026-10-21 用户要求：跟已添加胶囊一样大）
+      : '<button type="button" class="pill expert-hired expert-hire" data-expert-hire="' + esc(x.key) + '">添加好友</button>'}
   </div>`;
 }
 
@@ -150,7 +148,7 @@ function paintExpertDetail(x) {
       <div class="exd-who">
         <div class="exd-name-row">
           <span class="exd-name">${esc(name)}</span>
-          <span class="exd-role">${esc(x.role || '')}${x.department ? ' · ' + esc(x.department) : ''} · ${hired ? '<span class="exd-on">已雇佣</span>' : '待雇佣'}</span>
+          <span class="exd-role">${esc(x.role || '')}${x.department ? ' · ' + esc(x.department) : ''} · ${hired ? '<span class="exd-on">已添加</span>' : '待添加'}</span>
         </div>
         ${x.intro ? `<div class="exd-intro">${esc(x.intro)}</div>` : ''}
       </div>
@@ -161,7 +159,7 @@ function paintExpertDetail(x) {
           .join('')}</div></div>`
       : ''}
     <div class="dlg-actions">
-      <button type="button" class="${hired ? 'danger' : 'primary'}" id="exdAct">${hired ? '解聘' : '雇佣'}</button>
+      <button type="button" class="${hired ? 'danger' : 'primary'}" id="exdAct">${hired ? '移除好友' : '添加好友'}</button>
       <button type="button" value="cancel">关闭</button>
     </div>`;
   $('exdAct').onclick = async (e) => {
@@ -237,11 +235,28 @@ export function paintExperts() {
   const paintGrid = () => {
     const q = expertQ.trim().toLowerCase();
     const list = q ? S.experts.filter((x) => expertMatches(x, q)) : S.experts;
-    $('expertGrid').innerHTML = `<div class="expert-grid">${list.map(expertCard).join('')}</div>${
-      list.length
-        ? ''
-        : `<div class="empty" style="padding:36px 12px">没有匹配「${esc(expertQ.trim())}」的专家 —— 试试花名（张坤）、岗位（运维）或技能名。</div>`
-    }`;
+
+    // 按部门分组（2026-12-06）：部门是专家包写死的，已雇未雇统一看专家包
+    // 的 x.department —— syncHiredExperts 启动时会把已雇的刷回出厂值，两边永远一致。
+    // 组间按部门名拼音排，未分配殿后。
+    const UNASSIGNED = '未分配';
+    const col = new Intl.Collator('zh');
+    const groups = new Map();
+    for (const x of list) {
+      const d = String(x.department ?? '').trim() || UNASSIGNED;
+      if (!groups.has(d)) groups.set(d, []);
+      groups.get(d).push(x);
+    }
+    const sections = [...groups.entries()]
+      .sort(([a], [b]) => (a === UNASSIGNED ? 1 : b === UNASSIGNED ? -1 : col.compare(a, b)))
+      .map(([dept, items]) => `
+        <section class="expert-section">
+          <div class="expert-section-title">${esc(dept)}<span class="dim" style="font-weight:normal;margin-left:6px;font-size:12px">${items.length} 人</span></div>
+          <div class="expert-grid">${items.map(expertCard).join('')}</div>
+        </section>`)
+      .join('');
+
+    $('expertGrid').innerHTML = sections || `<div class="empty" style="padding:36px 12px">没有匹配「${esc(expertQ.trim())}」的专家 —— 试试花名（张坤）、岗位（运维）或技能名。</div>`;
     $('expertGrid').querySelectorAll('[data-expert-hire]').forEach((el) => {
       el.onclick = () => hireExpert(el.dataset.expertHire).catch((e) => toast(e.message, 'error'));
     });
@@ -268,31 +283,30 @@ export function paintExperts() {
 
 
 
-/** 雇佣一位专家：成功后目录 + 人员两边重拉，本页重画（卡片原地变「已雇佣」，墙上的位置不动） */
+/** 添加一位好友：成功后目录 + 人员两边重拉，本页重画（卡片原地变「已添加」，墙上的位置不动） */
 export async function hireExpert(key) {
   const x = (S.experts ?? []).find((e) => e.key === key);
   await post(`/api/experts/${encodeURIComponent(key)}/hire`);
-  toast(`已雇佣 ${x?.name ?? key}`);
+  toast(`已添加 ${x?.name ?? key}`);
   await afterExpertAction();
 }
 
 
 
 /**
- * 解聘一位专家：破坏性动作，先走全站统一的确认弹窗（confirmDo）。
- * 入口在员工详情的「⋯」菜单（2026-10-21 用户要求：卡片上不再摆解聘），
- * 专家库页只管雇佣；解聘完回到通讯录空态，目录重拉让卡片退回「雇佣」。
+ * 移除一位好友：破坏性动作，先走全站统一的确认弹窗（confirmDo）。
+ * 入口在员工详情的「⋯」菜单 + 专家库卡片右上角胶囊。
  */
 export async function fireExpert(key, { stayContacts = false, name = null } = {}) {
   const x = (S.experts ?? []).find((e) => e.key === key);
   const nm = x?.hiredPersona?.name || x?.name || name || key;
   const ok = await confirmDo(
-    `解聘「${nm}」？\n他会从通讯录移除，聊天记录保留；再雇佣会接上旧会话。`,
-    { title: '解聘专家', ok: '解聘' },
+    `移除「${nm}」？\n他会从通讯录移除，聊天记录保留；再添加会接上旧会话。`,
+    { title: '移除好友', ok: '移除' },
   );
   if (!ok) return false;
   await post(`/api/experts/${encodeURIComponent(key)}/fire`);
-  toast(`已解聘 ${nm}`);
+  toast(`已移除 ${nm}`);
   await afterExpertAction();
   if (stayContacts) {
     // 从详情页解聘的：别留一个指向已解聘员工的面板（同 dDelete 的收尾）

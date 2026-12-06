@@ -16,7 +16,7 @@
  */
 import fs from 'node:fs';
 import { ROUTES } from './security/route-policy.mjs';
-import { runCredentialBrief } from './capabilities.mjs';
+import { runCredentialBrief, capabilityRouteIds } from './capabilities.mjs';
 
 let failed = 0;
 const check = (label, ok, detail = '') => {
@@ -35,11 +35,12 @@ check('对运行钥匙开放', !!r && r.run === true);
 check('有 call 文案', !!r && typeof r.call === 'string' && r.call === 'POST /api/agent/files');
 check('note 写清了体格式', !!r && /path/.test(r.note ?? ''));
 
-console.log('\n② 能力清单每轮都注入这条');
+console.log('\n② 能力清单覆盖这条（按岗位过滤后仍在）');
 const brief = runCredentialBrief();
-check('注入文本提到 POST /api/agent/files', brief.includes('POST /api/agent/files'));
-check('注入文本写明了怎么带参（{path:…}）', /\{path:/.test(brief));
-check('老通道没被挤掉', brief.includes('POST /api/agent/cards/batch'));
+check('能力清单覆盖 agent.files（id 在清单里）', capabilityRouteIds().includes('agent.files'));
+check('注入文本写了用途（发文件进聊天）', /本地文件发进聊天/.test(brief));
+check('注入文本给了发现口（路径不靠猜）', brief.includes('/api/routes/runtime'));
+check('PM 清单没把建卡通道挤掉', capabilityRouteIds({ pm: true }).includes('agent.cards.batch'));
 
 console.log('\n③ 安全边界：会话从 run 取、目标锁 uploads、幂等');
 check('会话 id 从工作证的 run 取', /getRunRow\(cred\.runId\)/.test(src) && /conversationId/.test(src));

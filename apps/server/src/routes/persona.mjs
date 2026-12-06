@@ -47,15 +47,6 @@ export async function handlePersona(req, res, url) {
     const persona = store.getPersona(id);
     if (!persona) return fail(res, 404, 'E2005', '员工不存在');
 
-    /*
-     * 内置员工先拦在这儿（2026-10-18）。`store.deletePersona` 里也有一道 —— 那道是底线
-     * （别处绕过接口直接调 store 也删不掉），这道负责**把话说清楚、给对的状态码**：
-     * 到 store 里抛出来只会变成 500，前端弹一句"服务端出错"，人会以为是 bug。
-     */
-    if (persona.builtin) {
-      return fail(res, 403, 'E1075', `「${persona.name}」是内置员工，不能删 —— 名字与职责身份随平台固定，想按自己的需要定制就另建一个员工。`);
-    }
-
     const asAssistant = store.groupsWhereAssistant(id);
     if (asAssistant.length) {
       return fail(
@@ -323,10 +314,12 @@ export async function handlePersona(req, res, url) {
     if (lockKind) {
       const role = body.role === undefined ? before.role : String(body.role ?? '').trim() || null;
       const roleKey = roleKeyInput === undefined ? before.roleKey : roleKeyInput;
+      const dept = body.department === undefined ? before.department : String(body.department ?? '').trim() || null;
       if (
         String(body.name ?? '').trim() !== String(before.name ?? '') ||
         (role ?? null) !== (before.role ?? null) ||
         (roleKey ?? null) !== (before.roleKey ?? null) ||
+        (dept ?? null) !== (before.department ?? null) ||
         String(body.instructions ?? '') !== String(before.instructions ?? '')
       ) {
         return fail(res, 403, 'E2055', `${LOCK_MSG[lockKind].identity}，不能改 —— ${LOCK_MSG[lockKind].hint}`);
@@ -346,6 +339,17 @@ export async function handlePersona(req, res, url) {
         return fail(res, 403, 'E2055', '岗位不能改 —— 岗位固定、权限跟着岗位走；要换岗请解聘后重新雇佣');
       }
     }
+    /*
+     * **部门锁定（2026-12-06 用户拍板）：极客思想，部门是专家包设定的组织归属，
+     * 不允许任何人（含自建员工）编辑。同步由 syncHiredExperts 启动时把已雇员工
+     * 的 department 刷回专家包出厂值。
+     */
+    {
+      const dept = body.department === undefined ? before.department : String(body.department ?? '').trim() || null;
+      if ((dept ?? null) !== (before.department ?? null)) {
+        return fail(res, 403, 'E2055', '部门不能改 —— 部门由系统专家包设定，不允许用户编辑');
+      }
+    }
     const name = String(body.name ?? '').trim();
     if (!name) return fail(res, 400, 'E1011', '名字不能空');
     if (body.avatar !== undefined && body.avatar !== null && body.avatar !== '' && !AVATAR_FILE.test(String(body.avatar))) {
@@ -360,8 +364,8 @@ export async function handlePersona(req, res, url) {
       role: body.role === undefined ? undefined : String(body.role ?? '').trim() || null,
       // 岗位 key（2026-11-11）：没带就不动（store 层在只改 role 文本时按旧文本映射一次，过渡期）
       roleKey: roleKeyInput,
-      // 部门：同岗位口径。**不进 E2055 身份锁** —— 组织归属是用户的权，
-      // 专家包只给出厂默认（雇佣时写入），之后用户随便调（见 experts.mjs 的回填说明）
+      // 部门（2026-12-06 锁死）：部门是专家包设定的，上面身份锁 + 全员锁已拦，
+      // 这里正常写入就是原值；自建员工没部门字段。
       department: body.department === undefined ? undefined : String(body.department ?? '').trim() || null,
       instructions: String(body.instructions ?? ''),
       runtime,

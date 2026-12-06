@@ -16,7 +16,7 @@
 import fs from 'node:fs';
 import { ROUTES } from './security/route-policy.mjs';
 import { ROLES, PERMISSIONS } from './roles.mjs';
-import { runCredentialBrief } from './capabilities.mjs';
+import { runCredentialBrief, capabilityRouteIds } from './capabilities.mjs';
 
 let failed = 0;
 const check = (label, ok, detail = '') => {
@@ -46,11 +46,14 @@ check('仓库管家有 repo.deliver', !!keeper && keeper.permissions.includes('r
 check('项目经理没有 repo.deliver', !!pm && !pm.permissions.includes('repo.deliver'));
 check('研发工程师没有 repo.deliver', !!dev && !dev.permissions.includes('repo.deliver'));
 
-console.log('\n③ 能力清单注入文本里真的出现这两条');
-const brief = runCredentialBrief();
-check('注入文本提到 POST /api/agent/gate', brief.includes('POST /api/agent/gate'));
-check('注入文本提到 POST /api/agent/deliver', brief.includes('POST /api/agent/deliver'));
-check('注入文本仍保留原有接口（没把老通道挤掉）', brief.includes('POST /api/agent/cards/batch'));
+console.log('\n③ 能力清单覆盖这两条（按岗位/权限过滤后仍在）');
+const keeperPersona = { roleKey: 'repo-keeper' };
+const keeperBrief = runCredentialBrief({ persona: keeperPersona });
+const keeperIds = capabilityRouteIds({ persona: keeperPersona });
+check('能力清单覆盖 agent.gate', keeperIds.includes('agent.gate'));
+check('能力清单覆盖 agent.deliver', keeperIds.includes('agent.deliver'));
+check('仓库管家注入文本写清交付能力', /提交 → 推送 → 开 PR/.test(keeperBrief));
+check('PM 清单仍带建卡通道（没把老通道挤掉）', capabilityRouteIds({ pm: true }).includes('agent.cards.batch'));
 
 console.log('\n④ 只到 PR 为止，绝不自动合并');
 check('源码不调合并', !/\.mergePull\(|mergeOne\(|pulls\/\$\{[^}]*\}\/merge/.test(src));

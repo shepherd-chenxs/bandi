@@ -55,9 +55,8 @@ export const zhNameCollator = () => {
 /**
  * 通讯录「数字员工」按部门分组：[{ dept, rows }]。
  *
- * 部门是 `personas.department` 上的**自由文本**（2026-10-25，跟岗位同待遇 —— 可空、
- * 只用于看人）：有部门的按部门名分组（组间按拼音排），没部门的落「未分配」殿后；
- * 组内按人名拼音排。
+ * 部门是 `personas.department` 上的**自由文本**；2026-12-06 起部门锁死到专家包。
+ * 组间按部门名拼音排，未分配殿后；组内按人名拼音排。
  */
 export function groupPeopleByDepartment(people) {
   const col = zhNameCollator();
@@ -534,11 +533,9 @@ export function renderList() {
 
   const groupRows = groups.map(groupRowHTML).join('');
 
-  /* 数字员工按部门分组（2026-10-25 用户拍板：部门是给人看的分组，替代原 A–Z 字母头）。
-     部门头是**可折叠的子段**（复用 sec 机制，各自的收起状态记住）：人多时把不关心的
-     部门收起来，找部门就不用滚长列表；搜索框也匹配部门名（上面 match 那行）——
-     搜「技术部」直接出这个部门的人，比滚着找更快。搜索时不画部门头：结果少而散，
-     再切开反而碎；且 sec 搜索时强制展开。 */
+  /* 数字员工按部门分组（2026-10-25 用户拍板；2026-12-06 简化：部门是专家包写死的，
+     不做"部门管理"入口，直接在列表里展开所有部门）。部门头是**可折叠的子段**
+     （复用 sec 机制，各自的收起状态记住）。搜索框也匹配部门名。 */
   const personRows = groupPeopleByDepartment(people)
     .map((g) => (q
       ? g.rows.map(personRowHTML).join('')
@@ -546,8 +543,8 @@ export function renderList() {
     .join('');
 
   /*
-   * 手机（≤900px）换成手机通讯录形态（2026-10-31 用户："通讯录不是手机的风格，
-   * 改成手机那种 ABC 的"）：上面群聊 / 部门入口，下面按拼音首字母 A–Z 分组。
+   * 手机（≤900px）换成手机通讯录形态（2026-10-31 用户定的；2026-12-06 简化：
+   * 去掉"部门"子入口，首页直接按系统部门分组展开，跟桌面端同一个分组口径）。
    * 桌面继续走部门分组 —— 下面这一整段一行不动。
    */
   if (S.nav === 'contacts' && isNarrowScreen()) {
@@ -813,19 +810,22 @@ function bindContactRows() {
 /* ---------------------------------------------------- 通讯录（手机）：ABC 索引 */
 
 /*
- * 形态（2026-10-31，对着手机系统通讯录 / 主流通讯录 App 做的）：
+ * 形态（2026-10-31，对着手机系统通讯录 / 主流通讯录 App 做的；2026-12-06 简化）：
  *
- *   ┌ 群聊   2  › ┐      ← 容器入口：点进去是各自的列表（列表内换页，不是详情态）
- *   ┌ 部门   3  › ┐
- *   A                     ← 字母条吸顶
- *   [头像] 安宁   岗位
- *   B
- *   ...                   ← 右侧一条 A–Z 索引，点或滑直接跳
+ *   ┌ 群聊   2  › ┐      ← 容器入口：点进去是群聊列表
+ *   技术部（8）            ← 部门直接展开在首页（系统预设，不做入口子页）
+ *   [头像] 贺韬   项目经理
+ *   [头像] 李俊   产品经理
+ *   内容部（6）
+ *   ...
  *
- * 页面状态只有本模块知道（`mbCv`）：home / groups / depts / dept。不做 URL 路由，
+ * 部门是专家包写死的（极客思想），不允许用户新建/编辑/删除，也不做单独的"部门管理"入口。
+ * 全部部门 + 全部员工在首页一次展示，按部门分组、按拼音排。
+ *
+ * 页面状态只有本模块知道（`mbCv`）：home / groups / search。不做 URL 路由，
  * 切走一级栏就回 home（renderList 顶部会重置）。
  */
-const mbCv = { view: 'home', dept: '' };
+const mbCv = { view: 'home' };
 
 /*
  * 底部 tab 点「通讯录」= 明确要回一级页（事件由 mobile.mjs 派发）。
@@ -833,37 +833,29 @@ const mbCv = { view: 'home', dept: '' };
  */
 document.addEventListener('mb-cv-home', () => {
   mbCv.view = 'home';
-  mbCv.dept = '';
   document.body.classList.remove('mb-cv-sub');
 });
 
-const CV_TITLE = { home: '通讯录', groups: '群聊', depts: '部门', search: '搜索' };
+const CV_TITLE = { home: '通讯录', groups: '群聊', search: '搜索' };
 
 /*
- * 子页的历史格（2026-11-17 用户实报"部门页按系统返回跳到工作台"）：
- * 子页原先只换画面不进历史 —— 壳的返回键问 navstack，这层没登记，
- * 一路落到"非首页 tab 回家"，直接被送回工作台。照 me-set 那套规矩补上：
+ * 子页的历史格（2026-11-17 用户实报"部门页按系统返回跳到工作台"；
+ * 2026-12-06 简化：只保留 groups 和 search，部门直接在首页展开）：
  *   · 进子页 pushState({mbCvSub:1}) 一格 + body.mb-cv-sub 视觉标记；
  *   · ‹ 按钮 / Esc：cvHome(false) —— 自己退格再收画面；
- *   · 手势/系统返回键：那格历史已经退了（popstate 落地的格不再带 mbCvSub），只收画面；
- *   · mobile.mjs 对 body.mb-cv-sub 放行（Esc 派 mb-cv-sub-leave、popstate 不抢不补井）。
- * 子页之间（首页→部门列表→某部门）共用同一格：只有从 home 出发才 push，
- * 返回也统一回首页 —— 与页内那颗「←」同一个去处，语义一致。
+ *   · 手势/系统返回键：那格历史已经退了（popstate 落地的格不再带 mbCvSub），只收画面。
  */
 let cvPopping = false; // 自己 history.back() 触发的 popstate，别当手势再收一次画面
 
-function cvEnter(view, dept = '') {
+function cvEnter(view) {
   mbCv.view = view;
-  mbCv.dept = dept;
   document.body.classList.add('mb-cv-sub');
-  // 当前格已带标记（reload 直落的场景）就复用，不重压 —— 多压一格，返回就得多按一次空的
   if (!history.state?.mbCvSub) history.pushState({ mbCvSub: 1 }, '');
   renderList();
 }
 
 function cvHome(alreadyPopped) {
   mbCv.view = 'home';
-  mbCv.dept = '';
   document.body.classList.remove('mb-cv-sub');
   if (!alreadyPopped && history.state?.mbCvSub) {
     cvPopping = true;
@@ -904,12 +896,11 @@ function paintCvHead() {
   const head = document.querySelector('.list-head');
   head?.querySelector('.mb-head-back')?.remove();
   head?.querySelector('.mb-head-search')?.remove();
-  const title = mbCv.view === 'dept' ? (mbCv.dept || '部门') : (CV_TITLE[mbCv.view] ?? '通讯录');
+  const title = CV_TITLE[mbCv.view] ?? '通讯录';
   const el = $('listTitle');
   if (el) el.innerHTML = `<b title="${esc(title)}">${esc(title)}</b>`;
-  // 「＋」（发起群聊/添加员工）只在**首页**摆（2026-11-17 用户："部门页不要发起群聊的加号"）：
-  // 子页（群聊/部门/搜索）是纯浏览与查找，新建动作不属于那里；
-  // 回首页时照常还回来（setNav 只在换栏时管它，同栏内的视图切换归这儿）
+  // 「＋」（发起群聊/添加员工）只在**首页**摆；子页（群聊/搜索）是纯浏览与查找，
+  // 新建动作不属于那里；回首页时照常还回来（setNav 只在换栏时管它，同栏内的视图切换归这儿）
   $('listAction')?.classList.toggle('hidden', mbCv.view !== 'home');
   if (!head) return;
   /*
@@ -1057,46 +1048,18 @@ function renderMobileContacts({ q, groups, people }) {
 
   const depts = groupPeopleByDepartment(people);
 
-  if (mbCv.view === 'depts') {
-    body.innerHTML = depts.length
-      ? depts.map((g) => `<div class="item mb-cv-row" data-cv-dept="${esc(g.dept)}">
-          ${CV_ICON_DEPT}
-          <!-- 2026-11-17 用户："人数放到部门后面，放到括号里显示"——右侧独立数字（.mb-cv-n）撤掉 -->
-          <div class="who"><div class="line1"><b>${esc(g.dept)}（${g.rows.length}）</b></div></div>
-        </div>`).join('')
-      : '<div class="empty" style="padding:36px 12px">还没有部门<br />部门在员工资料里填</div>';
-    body.querySelectorAll('[data-cv-dept]').forEach((el) => {
-      el.onclick = () => cvEnter('dept', el.dataset.cvDept);
-    });
-    return;
-  }
-
-  if (mbCv.view === 'dept') {
-    const g = depts.find((x) => x.dept === mbCv.dept);
-    body.innerHTML = g && g.rows.length
-      ? g.rows.map(personRowHTML).join('')
-      : '<div class="empty" style="padding:36px 12px">这个部门还没有人</div>';
-    bindContactRows();
-    return;
-  }
-
-  // 首页：入口卡 + A–Z 名单
-  const az = groupPeopleByInitial(people);
+  // 首页：群聊入口 + 按系统部门分组的全部员工（排序已在 groupPeopleByDepartment 里做过）
   const entry = `<div class="mb-cv-entry">
-      <!-- 2026-11-05 用户：「群聊和部门不要显示数字」——
-           入口行是导航（点进去才是内容），右侧只该有箭头；数字在这里既不是状态
-           也不可操作，纯占位。 -->
       <div class="item mb-cv-row" data-cv="groups">
         ${CV_ICON_GROUP}
         <div class="who"><div class="line1"><b>群聊</b></div></div>
       </div>
-      <div class="item mb-cv-row" data-cv="depts">
-        ${CV_ICON_DEPT}
-        <div class="who"><div class="line1"><b>部门</b></div></div>
-      </div>
     </div>`;
-  const list = az
-    .map((g) => `<div class="mb-az-head" data-letter="${g.letter}">${g.letter}</div>${g.rows.map(personRowHTML).join('')}`)
+  const list = depts
+    .map((g) => `
+      <div class="mb-dept-head">${esc(g.dept)}（${g.rows.length}）</div>
+      ${g.rows.map(personRowHTML).join('')}
+    `)
     .join('');
   body.innerHTML =
     entry +
@@ -1106,13 +1069,6 @@ function renderMobileContacts({ q, groups, people }) {
   body.querySelectorAll('[data-cv]').forEach((el) => {
     el.onclick = () => cvEnter(el.dataset.cv);
   });
-  if (az.length) {
-    /* 卡的下缘（相对面板）：索引条要避开它 —— 见 mountAzIndex 里 avoidTop 的注释 */
-    const panelBox = document.querySelector('.list-panel')?.getBoundingClientRect();
-    const entryBox = document.querySelector('.mb-cv-entry')?.getBoundingClientRect();
-    const avoidTop = panelBox && entryBox ? Math.max(0, entryBox.bottom - panelBox.top) : 0;
-    mountAzIndex(az.map((g) => g.letter), avoidTop);
-  }
 }
 
 /*
@@ -1355,7 +1311,7 @@ export function openAddMenu(items, anchor = null, opts = {}) {
  *  桌面端同样监听这个事件（mobile.mjs 的 setNav 转发不分屏宽）。 */
 export const contactAddItems = () => [
   { label: '发起群聊', hint: '拉几个人组个项目群，@ 谁谁接话', icon: ICON_CHAT, run: openGroupDialog },
-  { label: '添加员工', hint: '去专家库挑一位雇佣', icon: ICON_PERSON, run: () => document.dispatchEvent(new CustomEvent('mb-nav', { detail: { nav: 'experts' } })) },
+  { label: '添加好友', hint: '去专家库挑一位添加', icon: ICON_PERSON, run: () => document.dispatchEvent(new CustomEvent('mb-nav', { detail: { nav: 'experts' } })) },
 ];
 
 

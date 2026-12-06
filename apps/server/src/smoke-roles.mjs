@@ -53,7 +53,7 @@ try {
   console.log('① 岗位表口径');
   const keys = ROLES.map((r) => r.key);
   check('岗位 key 不重复', new Set(keys).size === keys.length, keys.join(','));
-  check('内置岗位只有助理 / 系统管家', ROLES.filter((r) => r.kind === 'builtin').map((r) => r.key).sort().join(',') === 'assistant,steward',
+  check('内置岗位只有系统管家', ROLES.filter((r) => r.kind === 'builtin').map((r) => r.key).sort().join(',') === 'steward',
     ROLES.filter((r) => r.kind === 'builtin').map((r) => r.key).join(','));
   const badPerm = ROLES.flatMap((r) => r.permissions.filter((p) => !Object.hasOwn(PERMISSIONS, p)));
   check('每个岗位的权限都在 PERMISSIONS 清单里', !badPerm.length, badPerm.join(','));
@@ -114,7 +114,6 @@ try {
     ['文案策划', 'copywriter'],
     ['短视频编导', 'director'],
     ['仓库管家', 'repo-keeper'],
-    ['助理', 'assistant'],
     ['系统管家', 'steward'],
     // 简写（存量自由文本里出现过）
     ['研发', 'dev'],
@@ -229,7 +228,7 @@ try {
   check('统筹合同：雇主已授权可逆执行动作', /被雇主授权/.test(pmBlock));
   check('建卡通道：只收码、省略 = todo、idea 只用于真拍板', /status 只收码/.test(dispatchSrc) && /省略 = `todo`/.test(dispatchSrc) && /`idea` 只用于真正要雇主定的/.test(dispatchSrc));
   check('平台契约：例行部署/迁移不用等雇主拍板', /例行部署 \/ 迁移/.test(contractSrc));
-  check('员工宪法对 PM 有统筹岗特别约定（覆盖"超常项照接"）', /统筹岗的特别约定/.test(contractSrc) && /constitutionBlock\(\{ roleKey/.test(dispatchSrc));
+  // 2026-12-06 起 PM 统筹职责全在 pmDispatchBlock（每轮注入），不再靠 constitutionBlock（首轮注入）
 } finally {
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 删不掉就算了 */ }
 }

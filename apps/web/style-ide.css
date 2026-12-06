@@ -1034,6 +1034,15 @@ input, select, textarea { width: 100%; background: var(--input); color: var(--te
    位置改不了、会跑出弹窗（2026-10-20 用户实报）。浮层宽 252px：
    日历 7 列 × 32px + 两侧内边距 8px，跟 .combo-pop 一样不留 padding 直接给内容。 */
 .dt-pop { width: 252px; padding: 8px; }
+/* 日期弹窗的浮层被 portal 到 body 顶层（createDatePick 打开时 append），
+   fixed + 高层级，彻底不受 #pluginView.kb-page 的 overflow:hidden 裁切
+   （2026-12-05 用户："高度被遮挡"）。
+   ⚠️ 必须把 min-width 钉回 252px：.combo-pop 原写的是 `min-width: max(100%,145px)`，
+   挂到 body 后那个 `100%` 参照的是整个 body 宽度，框会被撑满全屏（用户实报）。 */
+.dt-portal { position: fixed; z-index: 200; min-width: 252px; }
+/* 通用下拉（createCombo）的 portal 浮层：同样被 portal 到 body 顶层、fixed + 高层级。
+   min-width 由 JS 按按钮宽度内联设置（不能写死 —— 各下拉宽窄不一）。 */
+.combo-portal { position: fixed; z-index: 200; }
 .dt-head { display: flex; align-items: center; gap: 4px; margin-bottom: 2px; }
 .dt-title { flex: 1; text-align: center; font-size: 12.5px; font-weight: 600; }
 .dt-nav { width: 24px; height: 24px; padding: 0; border: 0; background: none; border-radius: 6px;
@@ -1045,6 +1054,9 @@ input, select, textarea { width: 100%; background: var(--input); color: var(--te
    整个挪到「日」外面（2026-11-16 用户："标题和内容对不上了"）。固定 7×32px + 居中，
    并把按钮 padding 清零，两边列心严格重合。 */
 .dt-week, .dt-grid { display: grid; grid-template-columns: repeat(7, 32px); justify-content: center; }
+/* 日期的行高显式钉成 32px：只有 aspect-ratio 时，在某些父容器（如查询条那颗窄下拉）里
+   行高会塌、整月挤成一行。显式 grid-auto-rows 让日历无论挂在哪里都排满 5~6 行。 */
+.dt-grid { grid-auto-rows: 32px; }
 .dt-week span { text-align: center; font-size: 11px; color: var(--dim); padding: 3px 0 1px; }
 .dt-day { aspect-ratio: 1; display: grid; place-items: center; border: 0; padding: 0; min-width: 0;
           background: none; font: inherit; font-size: 12.5px; color: var(--text); border-radius: 6px; cursor: pointer; }
@@ -1061,6 +1073,15 @@ input, select, textarea { width: 100%; background: var(--input); color: var(--te
 .dt-foot button { border: 0; background: none; padding: 3px 6px; border-radius: 6px;
                   color: var(--accent); font-size: 12px; cursor: pointer; font-family: inherit; }
 .dt-foot button:hover { background: var(--hover); }
+/* 日期选择顶部的快捷档（全部时间 / 今天 / 最近 7 天 / 最近 1 个月）——
+   2×2 等宽网格：四项在 252px 浮层里 flex 换行会碎成三行、左右还参差，
+   网格两列两行最稳，任何文案长度都对齐。 */
+.dt-quick { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px;
+            margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.dt-quick button { border: 0; background: none; padding: 6px 4px; border-radius: 6px;
+                   font: inherit; font-size: 12px; color: var(--dim); cursor: pointer; text-align: center; }
+.dt-quick button:hover { background: var(--hover); color: var(--text); }
+.dt-quick button.on { background: var(--btn-solid); color: var(--on-solid); }
 textarea { resize: vertical; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -1944,6 +1965,11 @@ dialog .member:has(input:disabled) span { color: var(--dim); }
            max-height: min(74vh, 560px); overflow: auto;
            background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
            box-shadow: 0 14px 34px var(--shadow); padding: 8px; text-align: left; }
+/* 右侧固定栏里的内联筛选（2026-12-05）：从页头弹层搬下来，永远摊开在统计面板下面。
+   .kbf-* 组件原样复用，只是容器不再是绝对定位的弹层 —— 跟统计区一条细分隔线切开。
+   二级选项自己的滚动上限压低一点：栏本身也能滚，别让两层嵌套滚动打架。 */
+.kbf-inline { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.kbf-inline .kbf-rows { max-height: 300px; }
 .kbf-head { display: flex; align-items: center; font-size: 12px; color: var(--dim); padding: 2px 4px 6px; }
 /* 三组（状态 / 负责人 / 项目）的分组小标题（2026-10-18）。
    组标题只是分隔，不加边框 —— 弹层本来就矮，多加线会碎 */

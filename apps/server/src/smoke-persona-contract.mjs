@@ -3,8 +3,9 @@
  *
  * 用户实拍：数字员工回复信息一大堆、不利于管理者决策；怀疑"职责与身份设定"起了反作用。
  * P0 的修法是**把行为规则从身份里搬出来、改成每轮注入**：
- *   ① 15 个专家 + 系统管家的出厂身份卡只回答"我是谁"（≤240 字，不写边界/流程/禁令）；
- *   ② 平台行为契约（platformContractBlock）每轮注入，优先级声明高于身份；
+ *   ① 16 个专家 + 系统管家的出厂身份卡只回答"我是谁"（≤240 字，不写边界/流程/禁令）；
+ *   ② 平台业务红线（platformContractBlock）每轮注入；2026-12-06 从 14 条方法论精简为
+ *      4 条硬红线（交付标记 / @群主 / 用户视角 / 禁杀 node），方法论交给运行时原生能力；
  *   ③ 本轮任务合同（taskContractBlock）每轮注入，卡评论区带上卡标题与验收标准；
  *   ④ 汇报口径不再只给项目经理（旧 pmCardBrief 里的那段已搬走）；
  *   ⑤ P5 交付形态（2026-11-09）：问问题先直接回答（多问拆答、权责分层、每个判断落源），
@@ -14,6 +15,9 @@
  *      "每个人回复都是一大堆依据"）。依据降为兜底（默认不写，只在追问 / 改变决定 / 不可逆确认时附，
  *      一行以内），第一行改三态结论（顺利 / 有问题 / 卡住），并要求交代"要不要他动手"；
  *      验收同步改为"用过程代替结论算没交付"。防错的底线（真源 / 未验证 / 不编数）保留在第 4 条。
+ *   ⑦ **2026-12-06 再收敛**：平台契约只留业务红线（交付标记 / @群主 / 用户视角 / 禁杀 node），
+ *      三态 / 依据 / 多问 / 过程决策等方法论交给运行时原生 —— 测试跟着只钉红线 + 任务合同，
+ *      旧 14 条的逐句断言随契约一起删掉（别再按旧文案补回来）。
  *
  * 隔离：临时数据目录 + 临时库，不起服务、不碰真实 data/。
  * 跑法：node apps/server/src/smoke-persona-contract.mjs
@@ -32,6 +36,7 @@ process.env.BANDI_DB = path.join(tmp, 'bandi.db');
 const { dbPath } = await import('./config.mjs');
 const experts = await import('./experts.mjs');
 const dispatch = await import('./dispatch.mjs');
+const { ROUTES } = await import('./security/route-policy.mjs');
 const repoRootOfApp = path.resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const steward = await import('./steward.mjs');
 
@@ -50,61 +55,41 @@ const BANNED = /核心三件事|分寸（|只管|不要揽|别的不要揽|红�
 
 try {
   console.log('① 出厂身份卡只回答"我是谁"（≤240 字，不写边界/流程/禁令）');
-  check('专家目录还是 15 位', experts.EXPERTS.length === 15, String(experts.EXPERTS.length));
+  check('专家目录还是 16 位（2026-12-06 起含张三）', experts.EXPERTS.length === 16, String(experts.EXPERTS.length));
   const tooLong = experts.EXPERTS.filter((x) => x.instructions.length > 240).map((x) => `${x.name}:${x.instructions.length}`);
-  check('15 张身份卡都 ≤240 字', tooLong.length === 0, tooLong.join(', '));
+  check('16 张身份卡都 ≤240 字', tooLong.length === 0, tooLong.join(', '));
   const bannedHit = experts.EXPERTS.filter((x) => BANNED.test(x.instructions)).map((x) => x.name);
   check('身份卡里没有"只管/别揽/核心三件事/红线"这类边界话术', bannedHit.length === 0, bannedHit.join(', '));
   check('系统管家身份卡也 ≤200 字', steward.STEWARD_INSTRUCTIONS.length <= 200, `${steward.STEWARD_INSTRUCTIONS.length} 字`);
   check('系统管家身份卡没有边界话术', !BANNED.test(steward.STEWARD_INSTRUCTIONS));
 
-  console.log('\n② 平台行为契约（每轮注入，优先级高于身份；2026-11-12 改为 10 条 + 三态结论）');
+  console.log('\n② 平台业务红线（每轮注入；2026-12-06 从 14 条方法论精简为 4 条硬红线）');
   const contract = dispatch.platformContractBlock();
-  check('有"优先级高于身份设定"的声明', /优先级高于身份设定/.test(contract));
-  check('总纲：每轮只办"结果是什么 + 要不要他出手"',
-    /三秒内知道/.test(contract) && /(要不要他出手|要不要他动手)/.test(contract));
-  check('① 第一行 = 结论，按三态写（顺利 / 有问题 / 卡住）',
-    /第一行\s*=\s*结论/.test(contract) && /顺利/.test(contract) && /有问题/.test(contract) && /卡住/.test(contract),
-    contract.split('\n').find((l) => /三态/.test(l)) ?? '');
-  check('① 问问题 → 第一行直接回答（谁 / 哪个 / 能不能 / 归谁）',
-    /第一行/.test(contract) && /直接回答/.test(contract) && /谁/.test(contract) && /哪个/.test(contract) && /能不能/.test(contract) && /归谁/.test(contract),
-    contract.split('\n').find((l) => /直接回答/.test(l)) ?? '');
-  check('① 问答题不许拿工作报告顶替答案 + 指向 bandi-report',
-    /(答案|结论)/.test(contract) && /(工作报告|工作汇报)/.test(contract) && /bandi-report/.test(contract));
-  // 2026-11-19 用户实报（「为什么总是有"不用你动"这句话，很奇怪」）：这句以前是**模板**，现在改成
-  // 例外 —— 只在他可能以为要自己动手时说，一轮最多一次；顺利态直接给结果，句尾不许挂它。
-  check('② 归谁动手：默认不写，「不用你动」是例外不是结语',
-    /归谁动手：默认不写/.test(contract) && /(例外|不是结语)/.test(contract) && /(一轮最多一次|能不说就不说)/.test(contract) && /(给权限|拍板)/.test(contract) && /(那我要干嘛|没交付)/.test(contract),
-    contract.split('\n').find((l) => /归谁动手/.test(l)) ?? '');
-  check('② 顺利态第一行直接给结果，模板里不再有「顺利，不用你动」',
-    !/顺利，不用你动/.test(contract) && /顺利[^\n]*直接说结果/.test(contract),
-    contract.split('\n').find((l) => /三态/.test(l)) ?? '');
-  check('③ 依据默认不写，只三种情况附（追问 / 改变决定 / 不可逆确认）',
-    /依据默认不写/.test(contract) && /为什么/.test(contract) && /改变他的决定/.test(contract) && /确认/.test(contract),
-    contract.split('\n').find((l) => /依据默认不写/.test(l)) ?? '');
-  check('③ 依据不进第一行、附就一行以内；整轮超过 5 行先删依据',
-    /(一行以内|一行内)/.test(contract) && /超过 5 行/.test(contract) && /先删依据/.test(contract));
-  check('④ 要附就附真的：真源 + 行号可翻 + 未验证（防 pt-7c6d4229 复发）',
-    /只引真源/.test(contract) && /未验证/.test(contract) && /(函数名|不写估算行号)/.test(contract) && /apps\/desktop\/runtime/.test(contract));
-  check('⑤ 多问拆答，但每问一句（不再摊四层机制）',
-    /(多问|拆答)/.test(contract) && /逐条答/.test(contract) && /(每问一句|每条一个结论)/.test(contract) && !/归属方/.test(contract));
-  // P4 交付声明协议（2026-11-09）：P5 起标记单独放**最后一行**（第一行留给答案/结果）。
-  check('④ 交付声明：跑完 ≠ 完成，标记单独放最后一行 [完成] / [受阻]',
-    /\[完成\]/.test(contract) && /\[受阻\]/.test(contract) && /跑完[^。\n]*≠/.test(contract) && /最后一行/.test(contract),
-    contract.split('\n').find((l) => /\[完成\]/.test(l)) ?? '');
-  check('④ 交付声明：平台只按这个标记判卡状态 / 不写标记不进待验收 / 没做完不许写 / 不替雇主宣布',
-    /只按这个标记判/.test(contract) && /卡/.test(contract) && /不写标记/.test(contract) && /待验收/.test(contract) &&
-      /没做完不许写/.test(contract) && /不许替雇主宣布/.test(contract));
-  check('⑤ 问进度只答台账（状态/更新/下一步，不追细节）', /只答台账/.test(contract) && /(不要|别)为了补细节/.test(contract));
-  check('⑤ 够答即回（别为"更完整"继续翻）', /够答即回/.test(contract));
-  check('⑥ 不空转（先做完再回话）+ Next: 禁令', /(不空转|先做完再回话)/.test(contract) && /Next:/.test(contract));
-  check('⑥ 不编数 + 不猜接口（别 foreach 试路径）', /不编数/.test(contract) && /不猜接口/.test(contract) && /foreach/.test(contract));
-  check('⑦ 红线：删数据 / 动生产 / 对外发布', /删数据/.test(contract) && /(动生产|生产)/.test(contract) && /对外发布/.test(contract));
+  check(
+    '声明了这是平台独有红线、只管"交什么"，方法论交给运行时',
+    /业务红线/.test(contract) && /运行时原生不会懂/.test(contract) && /与回复风格冲突/.test(contract),
+  );
+  check('保持精炼（≤1200 字，别再长回方法论清单）', contract.length <= 1200, `${contract.length} 字`);
 
-  console.log('\n②-a 要雇主拍板必须 @ 群主（2026-11-16 用户："这种要我决策的事情，要@我"；2026-11-21 实报：照抄「雇主本人」= 谁也没 @ 到）');
-  check('⑨ 红线请雇主拍板 → 回话里 @ 群主', /红线/.test(contract) && /@ 群主/.test(contract) && /请他拍板/.test(contract));
-  check('⑩ 拍板 / 决策 / 确认 / 授权 / 卡住等人 → 必须 @ 群主，不带 @ = 没交付',
-    /拍板 \/ 决策 \/ 确认/.test(contract) && /@ 群主/.test(contract) && /没叫到他/.test(contract));
+  console.log('\n②-a 交付标记 + 看板同步');
+  check('最后一行给 [完成] / [受阻]', /最后一行/.test(contract) && /\[完成\]/.test(contract) && /\[受阻\]/.test(contract));
+  check(
+    '做完顺手把卡推到 review（接口同步，不只写标记）',
+    /PATCH \/api\/projects\/tasks/.test(contract) && /review/.test(contract) && /别只写标记/.test(contract),
+  );
+  check('done 只有派活的人能点', /done/.test(contract) && /只有派活的人能点/.test(contract));
+
+  console.log('\n②-b 拍板必须 @ 群主（2026-11-16 用户："这种要我决策的事情，要@我"）');
+  check('群 @ 双向生效', /人 @ 你会叫醒你/.test(contract) && /平台也会把谁叫起来/.test(contract));
+  check(
+    '拍板 / 决策 / 确认 / 授权 → 必须 @ 群主，不带 @ = 没叫到他',
+    /(拍板|决策|确认|授权)/.test(contract) && /@ 群主/.test(contract) && /没叫到他/.test(contract),
+  );
+  check(
+    '红线要拍板：删数据 / 生产 / 发布 / 花钱 / 改范围',
+    /删数据/.test(contract) && /生产/.test(contract) && /对外发布/.test(contract) && /花钱/.test(contract) && /改范围/.test(contract),
+  );
+  check('例行部署 / 迁移 / 迭代（可回滚）直接做', /例行部署/.test(contract) && /直接做/.test(contract) && /可回滚/.test(contract));
   {
     // 群主名注入群聊 prompt：让 AI 知道 @ 谁（续接轮也要有，不只首轮）
     const grp = dispatch.buildGroupTask({
@@ -117,21 +102,23 @@ try {
     check('群聊 prompt 每轮带群主提示（续接轮也有，不只首轮）', /群主/.test(grp) && /拍板/.test(grp) && /@/.test(grp), grp.split('\n').find((l) => /群主/.test(l)) ?? '');
   }
 
-  console.log('\n②-b 过程决策是本职（2026-11-14 甲方口径：我只要结果，别拿过程问我）');
-  check('⑪ 方案 / 设计 / 实现 / 派下一张卡 = 自己定，不问雇主',
-    /过程决策是你的本职/.test(contract) && /要不要给下游派下一张卡/.test(contract) && /不要拿这些问雇主/.test(contract));
-  check('⑪ 中间产物最多一行路径，不许"你先看看"',
-    /落盘归档/.test(contract) && /最多一行路径/.test(contract) && /你先看看/.test(contract));
-  check('⑪ 只剩三种情况找雇主：红线 / 真阻塞 / 交验收',
-    /三种情况找他/.test(contract) && /真阻塞/.test(contract) && /交验收/.test(contract));
-  check('⑪ "要不要我继续 / 要不要我派 / 你先看文档吗" = 没交付',
-    /要不要我继续/.test(contract) && /算没交付/.test(contract));
-check('⑪ 对雇主用用户视角：代码路径 / 构建指令不进对雇主的回话（2026-11-15 验收实报）',
-  /用户视角/.test(contract) && /(代码路径|构建编译指令)/.test(contract) && /不进对雇主的回话/.test(contract));
-check('⑪ 建卡轮：卡票就是交付，回话一行即止（别再发安排叙述）',
-  /卡票就是交付/.test(contract) && /一行即止/.test(contract));
+  console.log('\n②-c 对雇主说人话 / 执行声明要真');
+  check(
+    '代码路径 / 文件名 / 构建指令不进回话',
+    /代码路径/.test(contract) && /文件名/.test(contract) && /构建编译指令/.test(contract) && /不许出现/.test(contract),
+  );
+  check(
+    '执行声明必须真调过工具（平台核对工具事件）',
+    /真调过工具/.test(contract) && /核对本轮工具事件/.test(contract) && /算没交付/.test(contract),
+  );
 
-  console.log('\n②-c 统筹块：派下一张卡不用请示（PM 本职，2026-11-14 李俊实报）');
+  console.log('\n②-d 不许按进程名杀 node');
+  check(
+    '点名三种错误杀法，只杀自己核对过 PID 的',
+    /按进程名杀/.test(contract) && /taskkill \/IM node\.exe/.test(contract) && /killall node/.test(contract) && /命令行核对过 PID/.test(contract),
+  );
+
+  console.log('\n②-e 统筹块：派下一张卡不用请示（PM 本职，2026-11-14 李俊实报）');
   const pm = dispatch.pmDispatchBlock({ persona: { id: 'p-pm' }, thread: { kind: 'group', members: [] }, project: { name: 'x' } });
   check('⑦ 方案定了直接建卡派下游（统筹本职）', /派下一张卡不用请示/.test(pm) && /统筹本职/.test(pm), pm.split('\n').at(-1) ?? '');
   check('⑦ 派卡不请示、回话一行即止（卡票即交付，安排叙述=重复）', /不用请示/.test(pm) && /一行即止/.test(pm) && /功课/.test(pm));
@@ -204,6 +191,7 @@ check('⑪ 建卡轮：卡票就是交付，回话一行即止（别再发安排
 
   console.log('\n④ 本轮任务合同（每轮注入；P5 起按交付形态给交付与验收）');
   const tc = dispatch.taskContractBlock();
+  check('任务合同带当前本机时间（问时间不用跑命令）', /当前本机时间/.test(tc) && /\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(tc));
   check('无参：仍有目标 / 受众 / 交付 / 验收四段', /目标/.test(tc) && /受众/.test(tc) && /交付/.test(tc) && /验收/.test(tc));
   check('无参：默认验收不把"结论先行"硬塞给问答题',
     !/结论先行/.test(tc) && /(逐条|依据可核|有交代)/.test(tc), tc.split('\n').find((l) => /验收/.test(l)) ?? '');
@@ -230,6 +218,17 @@ check('⑪ 建卡轮：卡票就是交付，回话一行即止（别再发安排
     /流程节点：写代码/.test(tcw) && /第 2 次到站/.test(tcw) && /本步要求：按验收标准实现/.test(tcw), tcw.split('\n').slice(2, 4).join(' / '));
   const tcp = dispatch.taskContractBlock({ project: { name: '甲项目' } });
   check('普通聊天带项目名', /项目：甲项目/.test(tcp));
+
+  console.log('\n④-b 轻量轮次判据（简单问答不注入仓库地图 / git 状态 / PM 块）');
+  check('「现在几点了」「你好」→ 轻量', dispatch.isSimpleChatTrigger({ text: '现在几点了' }) && dispatch.isSimpleChatTrigger({ text: '你好' }));
+  check(
+    '代码 / 仓库 / 项目 / 卡 → 不轻量',
+    !dispatch.isSimpleChatTrigger({ text: '本地和仓库一致吗' }) &&
+      !dispatch.isSimpleChatTrigger({ text: '这个项目怎么启动' }) &&
+      !dispatch.isSimpleChatTrigger({ text: '现在几点了', card: { title: 'x' } }) &&
+      !dispatch.isSimpleChatTrigger({ text: '现在几点了', projectId: 'p1' }),
+  );
+  check('长句 → 不轻量', !dispatch.isSimpleChatTrigger({ text: '现在几点了'.repeat(20) }));
 
   console.log('\n⑤ 挂线：每轮派活都拼契约（不是首轮/不是 PM 专属）');
   const src = fs.readFileSync(new URL('./dispatch.mjs', import.meta.url), 'utf8');
@@ -263,14 +262,35 @@ check('⑪ 建卡轮：卡票就是交付，回话一行即止（别再发安排
     /BANDI_RUN_TOKEN/.test(briefSrc) &&
       /BANDI_CONTROL_URL/.test(briefSrc) &&
       /X-Bandi-Run-Token/.test(briefSrc) &&
-      /别抄历史命令/.test(briefSrc),
+      /别抄旧值/.test(briefSrc),
   );
-  check('能力清单由路由表生成，不是手写第二份', /from '\.\/security\/route-policy\.mjs'/.test(briefSrc));
+  check('能力清单锚在 route-policy（不手写第二份路径）', /from '\.\/security\/route-policy\.mjs'/.test(briefSrc));
   // 查**运行时输出**而不是源码：capabilities.mjs 的注释里留着那句旧文案当反例，
   // 源码断言会被注释误伤（第一版就踩了）。
   const briefText = (await import('./capabilities.mjs')).runCredentialBrief({ pm: false });
   check('运行时文案里没有"要查全部卡就调…"的诱导句', !/要查全部卡/.test(briefText));
   check('运行时文案带基址变量与头名', /BANDI_CONTROL_URL/.test(briefText) && /X-Bandi-Run-Token/.test(briefText));
+  /*
+   * 能力清单的对账（2026-12-06）：清单是人话分组 + 路由 id，最容易出的问题是
+   * "路由加了/撤了，文案没跟" —— 这里按 run:true 的 id 集做覆盖检查，漏一条就红。
+   * 发现口 routes.runtime 不在清单里（它自己就是查清单的口），单独断言它开着。
+   */
+  const capsApi = await import('./capabilities.mjs');
+  const runIds = ROUTES.filter((r) => r.run && r.call && r.id !== 'routes.runtime').map((r) => r.id);
+  const covered = new Set([
+    ...capsApi.capabilityRouteIds({ pm: false, persona: { roleKey: 'repo-keeper' } }),
+    ...capsApi.capabilityRouteIds({ pm: true, persona: { roleKey: 'repo-keeper' } }),
+  ]);
+  const missing = runIds.filter((id) => !covered.has(id));
+  check('每一条 run:true 路由都进了能力清单（新增路由必须补文案）', !missing.length, missing.join(','));
+  check(
+    '发现口对运行钥匙开放（routes.runtime = run:true + call）',
+    ROUTES.some((r) => r.id === 'routes.runtime' && r.run === true && r.call === 'GET /api/routes/runtime'),
+  );
+  check(
+    '运行时文案给了发现口与 E4090（路径不靠猜）',
+    /\/api\/routes\/runtime/.test(briefText) && /E4090/.test(briefText),
+  );
   console.log('\n⑥ 任务台账：每个员工都能看到自己未完的卡（P3a，不是只给某个人）');
   const store = await import('./store.mjs');
   const dev = store.createPersona({ name: '台账测试员', runtime: 'codex', cwd: tmp, instructions: '' });
@@ -295,7 +315,11 @@ check('⑪ 建卡轮：卡票就是交付，回话一行即止（别再发安排
   check('任务台账进了合同（卡号 / 标题 / 状态）',
     /你的任务台账/.test(ledger) && /团队卡/.test(ledger) && /待办/.test(ledger) && /pt-/.test(ledger));
   const emptyLedger = dispatch.taskContractBlock({ tasks: [] });
-  check('没有未完卡时也说清楚（不让去仓库翻）', /当前没有未完的卡/.test(emptyLedger));
+  check(
+    '没有未完卡时给的是快照（派活时刻 + 收尾前仍可现场查）',
+    /没有未完的卡/.test(emptyLedger) && /派活时刻/.test(emptyLedger) && /快照/.test(emptyLedger) && /现场查询/.test(emptyLedger),
+    emptyLedger.split('\n').find((l) => /任务台账/.test(l)) ?? '',
+  );
 } catch (err) {
   failed += 1;
   console.error('\n✗ 冒烟跑挂了：', err?.message ?? err);

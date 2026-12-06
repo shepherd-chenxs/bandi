@@ -1,13 +1,16 @@
 /**
- * 内置员工（系统管家「崔老三」，2026-10-23 前是秘书「喜儿」）的离线验收（2026-10-18 建，2026-10-23 随名额换人更新）。
+ * 系统管家「张三」的离线验收（2026-12-06 重写）。
+ *
+ * 2026-12-06 起张三不再有「内置员工」那一套：他是专家库里的一位（experts.mjs 的 zhangsan 包），
+ * 出厂默认已添加、builtin=0、可解聘、身份/技能/部门随专家包锁定。ensure/sync/不可删/
+ * 复活清理那套旧逻辑整条删掉，只剩 steward.mjs 的首轮「机器现状」简报。
  *
  * 分两段：
- *   ① 直接 import —— seed 幂等、内置不可删、`auto` 运行时、首轮注入那段「机器现状」、
- *      `syncSteward` 把存量身份拉回出厂（2026-10-22 收编 + 2026-10-23 换人都靠它迁移）；
- *   ② 真起一个控制面（临时数据目录）—— 接口层：出厂就在、删他 403、身份锁死（E2055）但部署配置可改。
- *
- * 为什么 ② 非跑不可：①验的是函数，而人踩的是**接口**。删不掉这条曾经靠前端藏按钮，
- * 接口照删 —— 现在两道都得有，那就两道都得测。
+ *   ① 直接 import —— 目录契约、默认添加只一次（尊重解聘）、启动同步刷回出厂、
+ *      老库 id 三段迁移（p-xier → p-cuilaosan → p-expert-zhangsan）、可解聘、auto 运行时、
+ *      首轮注入那段「机器现状」；
+ *   ② 真起一个控制面（临时数据目录）—— 接口层：出厂就在、身份锁 E2055、解聘 200，
+ *      且**重启之后不会把人加回来**（解聘是用户的决定）。
  *
  * 跑法：node apps/server/src/smoke-steward.mjs
  */
@@ -19,8 +22,8 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..', '..');
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bandi-xier-'));
-const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'bandi-xier-http-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bandi-zhangsan-'));
+const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'bandi-zhangsan-http-'));
 
 let failed = 0;
 const check = (label, ok, detail = '') => {
@@ -33,51 +36,67 @@ process.env.BANDI_DATA = tmp;
 process.env.BANDI_DB = path.join(tmp, 'bandi.db');
 
 const store = await import('./store.mjs');
+const experts = await import('./experts.mjs');
 const steward = await import('./steward.mjs');
 const runtimes = await import('./runtimes.mjs');
 const dispatch = await import('./dispatch.mjs');
 const { rolePackBody } = await import('./roles/pack.mjs');
 
-/* ------------------------------------------------- ① seed：出厂就在，且只建一次 */
-console.log('① seed：建一次、幂等、不改用户后来的修改');
-const first = steward.ensureSteward();
-check('第一次 → 建出来了', first.created === true);
-check('固定 id（幂等靠它）', first.persona.id === steward.STEWARD_ID, first.persona.id);
-check('打上了内置标记', first.persona.builtin === 1);
-check('运行时是 auto（换机器不用改她）', first.persona.runtime === 'auto', first.persona.runtime);
-check('工作目录 = 平台根（她要读 skills/ 与日志）', first.persona.cwd === repoRoot, first.persona.cwd);
-check('有岗位指令（不是个空壳）', String(first.persona.instructions).length > 100);
+const ZH = 'p-expert-zhangsan';
 
-const n1 = store.listPersonas().length;
-const second = steward.ensureSteward();
-check('再调一次 → 不新建', second.created === false);
-check('人数没变（幂等）', store.listPersonas().length === n1, `${n1} → ${store.listPersonas().length}`);
+/* ------------------------------------------------- ① 目录：张三就是一位标准专家 */
+console.log('① 目录契约：张三在专家库里，跟其他十五位一套规矩');
+check('专家目录 16 位', experts.EXPERTS.length === 16, String(experts.EXPERTS.length));
+check('固定 id 跟 everyone 一样是 p-expert-<key>', experts.getExpert('zhangsan')?.id === ZH);
+check('张三的 id 与 steward 转出常量一致', steward.STEWARD_ID === ZH, steward.STEWARD_ID);
+check('身份锁认得出他（专家前缀判据）', experts.isExpertPersonaId(ZH) && experts.lockKindOf(ZH) === 'expert');
+check('steward 岗位手册存在且非空', rolePackBody('steward').length > 0);
+check('张三出厂指令 = 专家包里的那一份', steward.STEWARD_INSTRUCTIONS === experts.getExpert('zhangsan').instructions);
 
-/* 用户改名/改职责之后，ensureSteward 不动它（seed 只管建；刷回出厂是 syncSteward 的事） */
-store.updatePersona(steward.STEWARD_ID, { name: '小秘', instructions: '我自己的设定' });
-steward.ensureSteward();
-const after = store.getPersona(steward.STEWARD_ID);
-check('ensureSteward 不刷用户改动（职责分离：刷回是 sync 的活）', after.name === '小秘', after.name);
-check('改指令后再启动 → 指令保住', after.instructions === '我自己的设定');
-check('内置标记也还在', after.builtin === 1);
+/* ------------------------------------------- ①a 默认添加：全新库一次，解聘后不再加回 */
+console.log('\n①a 默认添加：装完就有一个人能说话，但解聘是用户的决定');
+const born = experts.ensureDefaultExpert();
+check('首次 → 真建出来了', born.created === true);
+const p0 = store.getPersona(ZH);
+check('id / 名字 / 岗位对得上专家包', p0?.id === ZH && p0?.name === '张三' && p0?.role === '系统管家', JSON.stringify(p0 && { id: p0.id, name: p0.name, role: p0.role }));
+check('builtin=0（可解聘）', p0?.builtin === 0);
+check('runtime=auto（换机器不用改他）', p0?.runtime === 'auto', p0?.runtime);
+check('工作目录 = 平台根（要读 skills/ 与日志）', p0?.cwd === repoRoot, p0?.cwd);
+check('头像用专家包那一张 expert-zhangsan.png', p0?.avatar === 'expert-zhangsan.png', p0?.avatar);
+check('职责指令不是空壳', String(p0?.instructions ?? '').length > 100);
 
-/* syncSteward：不管库里什么样，跑完 = 出厂 —— 2026-10-23 喜儿→崔老三的存量迁移就走的这条路 */
-const synced = steward.syncSteward();
-const back = store.getPersona(steward.STEWARD_ID);
-check('syncSteward 把改过的名字刷回出厂', back.name === steward.STEWARD_NAME && back.name === '张三', back.name);
-check('指令也回到出厂', back.instructions === steward.STEWARD_INSTRUCTIONS);
-check('返回了动过的字段清单（给启动日志用）', Array.isArray(synced) && synced.includes('name') && synced.includes('instructions'), JSON.stringify(synced));
-const synced2 = steward.syncSteward();
+const again = experts.ensureDefaultExpert();
+check('再调一次 → 不新建', again.created === false);
+check('人数没变（幂等）', store.listPersonas().length === 1, String(store.listPersonas().length));
+// 用户解聘：标记还在，启动同步不该把人加回来
+store.deletePersona(ZH);
+check('解聘后通讯录空了', !store.getPersona(ZH));
+const afterFire = experts.ensureDefaultExpert();
+check('解聘后再启动 → 不自动加回（尊重用户决定）', afterFire.created === false && !store.getPersona(ZH));
+
+/* ------------------------------------------ ①b 启动同步：改过的身份/部门拉回出厂 */
+console.log('\n①b 启动同步：名字/职责/部门刷回专家包出厂值');
+experts.hireExpert('zhangsan');
+store.updatePersona(ZH, { name: '小秘', instructions: '我自己的设定', department: '别的部门' });
+const synced = experts.syncHiredExperts();
+const back = store.getPersona(ZH);
+check('名字刷回出厂', back.name === '张三', back.name);
+check('指令刷回出厂', back.instructions === steward.STEWARD_INSTRUCTIONS);
+check('部门刷回出厂（部门随专家包固定）', back.department === '技术部', String(back.department));
+check('返回了动过的人的 id', Array.isArray(synced) && synced.includes(ZH), JSON.stringify(synced));
+check('岗位手册之外的技能空包就是出厂态', store.listPersonaSkillLinks(ZH).length === 0, store.listPersonaSkillLinks(ZH).map((l) => l.name).join(','));
+const synced2 = experts.syncHiredExperts();
 check('再跑一遍 → 幂等（空数组）', Array.isArray(synced2) && synced2.length === 0, JSON.stringify(synced2));
-store.updatePersona(steward.STEWARD_ID, { name: steward.STEWARD_NAME, instructions: steward.STEWARD_INSTRUCTIONS });
 
-/* ---- ①a 存量 id 迁移（2026-10-23）：旧库的 p-xier 整行搬到 p-cuilaosan，引用跟着走 ---- */
-console.log('\n①a id 迁移：p-xier → p-cuilaosan，十几张表的引用一次搬齐');
+/* --------------------------- ①c 老库迁移：p-xier → p-cuilaosan → p-expert-zhangsan */
+console.log('\n①c 老库 id 迁移：十几张表的引用一次搬齐，旧版复活的喜儿并回现任');
 {
   const { db } = await import('./store/db.mjs');
-  // 把内置名额撤回旧 id（喜儿时代的样子），再摆两条会被迁移波及的引用
-  db.prepare(`DELETE FROM persona_skills WHERE personaId = ?`).run(steward.STEWARD_ID);
-  db.prepare(`UPDATE personas SET id = 'p-xier', name = '喜儿', avatar = 'p-xier.png' WHERE id = ?`).run(steward.STEWARD_ID);
+  // 清场，摆出「喜儿时代」的样子
+  db.prepare('DELETE FROM persona_skills WHERE personaId = ?').run(ZH);
+  db.prepare('DELETE FROM conversations WHERE id IN (?,?)').run('c-mig-test', 'c-res-test');
+  db.prepare('DELETE FROM groups WHERE id = ?').run('g-mig-test');
+  db.prepare("UPDATE personas SET id = 'p-xier', name = '喜儿', avatar = 'p-xier.png' WHERE id = ?").run(ZH);
   db.prepare(`INSERT INTO conversations (id, title, personaId, createdAt, updatedAt)
               VALUES ('c-mig-test', '迁移测试会话', 'p-xier', '2026-10-23T00:00:00Z', '2026-10-23T00:00:00Z')`).run();
   db.prepare(`INSERT INTO persona_skills (personaId, skillName, addedAt)
@@ -85,99 +104,47 @@ console.log('\n①a id 迁移：p-xier → p-cuilaosan，十几张表的引用�
   db.prepare(`INSERT INTO groups (id, title, assistantPersonaId, createdAt, updatedAt)
               VALUES ('g-mig-test', '迁移测试群', 'p-xier', '2026-10-23T00:00:00Z', '2026-10-23T00:00:00Z')`).run();
 
-  check('迁移跑一次 → 报告真的迁了', steward.migrateStewardId() === true);
-  const moved = store.getPersona(steward.STEWARD_ID);
-  check('旧行整行搬到新 id（名字原样带走）', !!moved && moved.name === '喜儿', moved?.name);
-  check('avatar 文件名跟着换（图片文件已同步改名）', moved?.avatar === 'p-cuilaosan.png', moved?.avatar);
-  check('旧 id 不再有行', !store.getPersona('p-xier'));
-  check('会话归属跟着走', db.prepare(`SELECT personaId FROM conversations WHERE id = 'c-mig-test'`).get()?.personaId === steward.STEWARD_ID);
-  check('群助手指向跟着走', db.prepare(`SELECT assistantPersonaId FROM groups WHERE id = 'g-mig-test'`).get()?.assistantPersonaId === steward.STEWARD_ID);
-  check('技能挂载跟着走', db.prepare(`SELECT COUNT(*) AS n FROM persona_skills WHERE personaId = ?`).get(steward.STEWARD_ID)?.n >= 1);
+  experts.migrateLegacySteward();
+  const moved = store.getPersona(ZH);
+  check('旧行整行搬到标准专家 id', !!moved, JSON.stringify(moved && { id: moved.id, name: moved.name }));
+  check('avatar 跟着换到 expert-zhangsan.png', moved?.avatar === 'expert-zhangsan.png', moved?.avatar);
+  check('两个旧 id 都不再有行', !store.getPersona('p-xier') && !store.getPersona('p-cuilaosan'));
+  check('会话归属跟着走', db.prepare("SELECT personaId FROM conversations WHERE id = 'c-mig-test'").get()?.personaId === ZH);
+  check('群助手指向跟着走', db.prepare("SELECT assistantPersonaId FROM groups WHERE id = 'g-mig-test'").get()?.assistantPersonaId === ZH);
+  check('技能挂载跟着走', db.prepare('SELECT COUNT(*) AS n FROM persona_skills WHERE personaId = ?').get(ZH)?.n >= 1);
 
-  check('再跑一次 → 幂等（无事发生）', steward.migrateStewardId() === false);
-  steward.ensureSteward(); // 补回 builtin 标记等（迁移不改这些）
-  // 清场：别让测试数据留在后面几段的视野里
-  db.prepare(`DELETE FROM conversations WHERE id = 'c-mig-test'`).run();
-  db.prepare(`DELETE FROM groups WHERE id = 'g-mig-test'`).run();
-}
-
-/* ---- ①a-2 复活清理（2026-10-28）：旧版程序按旧 id 把喜儿重新 seed 出来 → 并回崔老三 ----
- * 事故：桌面版 target/release 捆的快照落后于改名，10-27 双击桌面版旧 seed 重建了 p-xier，
- * 库里两个喜儿。新代码启动时必须把复活的并回 —— 引用归现任，复活行删掉。 */
-console.log('\n①a-2 复活清理：旧版快照 seed 出的 p-xier，启动即并回');
-{
-  const { db } = await import('./store/db.mjs');
-  const stray = store.createPersona({
-    id: 'p-xier',
-    name: '喜儿',
-    role: '秘书 · 看家与搭手',
-    instructions: '你是「喜儿」，这台机器上的秘书。',
-    runtime: 'auto',
-    builtin: 1,
-  });
-  check('摆出复活现场：旧 id 回来了（内置）', !!stray && stray.builtin === 1);
+  // 旧版快照把 p-xier 又 seed 出来 → 引用并回现任、复活行删掉
+  store.createPersona({ id: 'p-xier', name: '喜儿', instructions: '旧 seed 的手笔', runtime: 'auto', builtin: 1 });
   db.prepare(`INSERT INTO conversations (id, title, personaId, createdAt, updatedAt)
               VALUES ('c-res-test', '和 喜儿', 'p-xier', '2026-10-27T09:06:27Z', '2026-10-27T09:06:27Z')`).run();
-  db.prepare(`INSERT INTO persona_skills (personaId, skillName, addedAt)
-              VALUES ('p-xier', 'bandi-secretary', '2026-10-27T09:06:27Z')`).run();
-
-  check('清理跑一次 → 报告真的清了', steward.removeResurrectedSteward() === true);
+  experts.migrateLegacySteward();
   check('复活行删掉了', !store.getPersona('p-xier'));
-  check('现任张三没被误伤', !!store.getPersona(steward.STEWARD_ID));
-  check('复活期间的会话并回张三', db.prepare(`SELECT personaId FROM conversations WHERE id = 'c-res-test'`).get()?.personaId === steward.STEWARD_ID);
-  check('技能挂载并回张三', db.prepare(`SELECT COUNT(*) AS n FROM persona_skills WHERE personaId = ?`).get(steward.STEWARD_ID)?.n >= 1);
-  check('再跑一次 → 幂等（无事发生）', steward.removeResurrectedSteward() === false);
+  check('现任张三没被误伤', !!store.getPersona(ZH));
+  check('复活期间的会话并回张三', db.prepare("SELECT personaId FROM conversations WHERE id = 'c-res-test'").get()?.personaId === ZH);
+  check('再跑一次 → 幂等', (() => { experts.migrateLegacySteward(); return !!store.getPersona(ZH) && !store.getPersona('p-xier'); })());
 
-  // 全链路：ensureSteward 自己就该清（这才是真正挡住复活的路径）
-  store.createPersona({ id: 'p-xier', name: '喜儿', instructions: '旧 seed 的手笔', runtime: 'auto', builtin: 1 });
-  const r = steward.ensureSteward();
-  check('ensureSteward 启动即清（不新建、复活行没了）', r.created === false && !store.getPersona('p-xier'));
-
-  // 清场
-  db.prepare(`DELETE FROM conversations WHERE id = 'c-res-test'`).run();
+  // 身份/部门由同步刷回出厂（老库带过来的名字是「喜儿」）
+  experts.syncHiredExperts();
+  check('老库搬过来之后身份也回到出厂', store.getPersona(ZH).name === '张三', store.getPersona(ZH).name);
 }
 
-/* 技能：2026-11-22 起岗位方法论搬到 roles/packs/steward.md，通用技能包为空（出厂态就是空） */
-check('岗位手册 steward 存在且非空', rolePackBody('steward').length > 0);
-const syncedSkills = steward.syncSteward();
-const linked = store.listPersonaSkillLinks(steward.STEWARD_ID).map((l) => l.name);
-check('syncSteward 把技能收成空包（岗位手册才是本命）', linked.length === 0, linked.join(',') || '(空)');
-check('syncSteward 报告技能变了', Array.isArray(syncedSkills) && syncedSkills.includes('skills'), JSON.stringify(syncedSkills));
-steward.ensureSteward();
-check('启动不会偷偷挂回技能（空包就是出厂态）', store.listPersonaSkills(steward.STEWARD_ID).length === 0);
-
-/* --------------------------------------------- ①b 不可删（store 是最后一道） */
-console.log('\n①b 不可删：store 层拦截，且只拦她一个');
-let thrown = '';
-try {
-  store.deletePersona(steward.STEWARD_ID);
-} catch (err) {
-  thrown = String(err?.message ?? err);
-}
-check('删她 → 抛错', !!thrown, thrown);
-check('错误里说清了"不能删"', thrown.includes('内置') && thrown.includes('不能删'));
-check('她还在（没删半截）', !!store.getPersona(steward.STEWARD_ID));
+/* --------------------------------------------- ①d 可解聘：store 层不再拦专家 */
+console.log('\n①d 可解聘：store 层对所有员工一视同仁');
+check('删张三 → 不抛错', (() => {
+  try { store.deletePersona(ZH); return true; } catch (e) { return `抛错: ${e?.message ?? e}`; }
+})() === true);
+check('人真的删掉了', !store.getPersona(ZH));
 
 const plain = store.createPersona({ name: '临时工', runtime: 'codex' });
-check('普通员工没被误标内置', plain.builtin === 0);
-check('普通员工照旧能删（拦截没写宽）', (() => {
-  try {
-    store.deletePersona(plain.id);
-    return !store.getPersona(plain.id);
-  } catch {
-    return false;
-  }
+check('普通员工不是内置', plain.builtin === 0);
+check('普通员工照旧能删', (() => {
+  try { store.deletePersona(plain.id); return !store.getPersona(plain.id); } catch { return false; }
 })());
 
-/* ------------------------------------------- ①c runtime=auto 能解析出真运行时 */
-console.log('\n①c runtime=auto：按"谁现在能用"挑');
+/* ------------------------------------------- ①e runtime=auto 能解析出真运行时 */
+console.log('\n①e runtime=auto：按"谁现在能用"挑');
 check('resolveForRun(auto) 不炸', (() => {
-  try {
-    runtimes.resolveForRun('auto');
-    return true;
-  } catch {
-    return false;
-  }
+  try { runtimes.resolveForRun('auto'); return true; } catch { return false; }
 })());
 check('一个可用的都没有时 → null（不是随便糊一个）', (() => {
   const usable = runtimes.publicList().some((r) => r.enabled && !r.blocked && r.pathExists);
@@ -185,8 +152,8 @@ check('一个可用的都没有时 → null（不是随便糊一个）', (() => 
   return usable ? !!got : got === null;
 })(), JSON.stringify(runtimes.resolveForRun('auto')?.id ?? null));
 
-/* ------------------------------------------ ①d 首轮注入：那段「机器现状」 */
-console.log('\n①d 首轮注入：机器现状只在首轮、只在有 brief 时出现');
+/* ------------------------------------------ ①f 首轮注入：那段「机器现状」 */
+console.log('\n①f 首轮注入：机器现状只在首轮、只给张三');
 const brief = steward.stewardBrief();
 check('含服务地址', brief.includes('127.0.0.1') || brief.includes('http://'), brief.split('\n')[1] ?? '');
 check('含数据目录（现取的，不是写死的）', brief.includes(process.env.BANDI_DATA));
@@ -194,10 +161,10 @@ check('含员工数', /现有数字员工\s*\d+\s*个/.test(brief));
 check('提醒了 --noproxy（否则回环会被代理吃成 502）', brief.includes('--noproxy'));
 check('提醒了别把这几行背给用户', brief.includes('不要在回复里背'));
 
-const fakeThread = { personaInstructions: '你是秘书。' };
+const fakeThread = { personaInstructions: '你是系统管家。' };
 const t1 = dispatch.buildDirectTask(fakeThread, '在吗', true, [], [], brief);
 check('首轮 → 带上了机器现状', t1.includes('这台机器的现状'));
-check('首轮 → 岗位指令也在', t1.includes('你是秘书。'));
+check('首轮 → 岗位指令也在', t1.includes('你是系统管家。'));
 check('首轮 → 用户原话在最后（模型先看设定再看话）', t1.trimEnd().endsWith('在吗'));
 const t2 = dispatch.buildDirectTask(fakeThread, '在吗', false, [], [], brief);
 check('后续轮 → 只有原话（brief 不重复灌）', t2 === '在吗');
@@ -208,88 +175,99 @@ check('普通员工（无 brief）→ 不掺平台信息', !t3.includes('这台�
 const PORT = Number(process.env.SMOKE_PORT ?? 8894);
 const BASE = `http://127.0.0.1:${PORT}`;
 
-const child = spawn(process.execPath, [path.join(repoRoot, 'apps', 'server', 'src', 'server.mjs')], {
-  cwd: repoRoot,
-  env: { ...process.env, BANDI_HOST: '127.0.0.1', BANDI_PORT: String(PORT), BANDI_DATA: tmp2, BANDI_DB: path.join(tmp2, 'bandi.db') },
-  stdio: ['ignore', 'pipe', 'pipe'],
-});
-let serverLog = '';
-child.stdout.on('data', (b) => { serverLog += b.toString(); });
-child.stderr.on('data', (b) => { serverLog += b.toString(); });
+const startServer = () => {
+  const child = spawn(process.execPath, [path.join(repoRoot, 'apps', 'server', 'src', 'server.mjs')], {
+    cwd: repoRoot,
+    env: { ...process.env, BANDI_HOST: '127.0.0.1', BANDI_PORT: String(PORT), BANDI_DATA: tmp2, BANDI_DB: path.join(tmp2, 'bandi.db') },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let log = '';
+  child.stdout.on('data', (b) => { log += b.toString(); });
+  child.stderr.on('data', (b) => { log += b.toString(); });
+  return { child, log: () => log };
+};
 
 const req = async (p, opt = {}) => {
   const r = await fetch(BASE + p, { ...opt, headers: { 'Content-Type': 'application/json', ...(opt.headers ?? {}) } });
   const text = await r.text();
   let b = null;
-  try {
-    b = JSON.parse(text);
-  } catch {
-    /* 非 JSON */
-  }
+  try { b = JSON.parse(text); } catch { /* 非 JSON */ }
   return { status: r.status, b };
 };
 
-try {
-  let up = false;
+const waitUp = async (srv) => {
   for (let i = 0; i < 40; i++) {
-    try {
-      if ((await fetch(BASE + '/api/state')).ok) {
-        up = true;
-        break;
-      }
-    } catch {
-      /* 还没起 */
-    }
+    try { if ((await fetch(BASE + '/api/state')).ok) return true; } catch { /* 还没起 */ }
     await new Promise((r) => setTimeout(r, 250));
   }
+  return false;
+};
+
+let srv = null;
+try {
+  srv = startServer();
+  let up = await waitUp(srv);
   check('控制面起来了', up);
-  if (!up) console.log(serverLog.split('\n').slice(-15).join('\n'));
+  if (!up) console.log(srv.log().split('\n').slice(-15).join('\n'));
 
   if (up) {
-    console.log('\n② 接口层：出厂就有、删不掉、身份锁死但部署配置可改');
+    console.log('\n② 接口层：出厂就在、身份锁死、解聘 200，且重启不复活');
     const st = await req('/api/state');
-    const born = (st.b?.personas ?? []).find((p) => p.id === steward.STEWARD_ID);
-    check('全新一套库里，他一装好就在', !!born, JSON.stringify((st.b?.personas ?? []).map((p) => p.name)));
-    check('出厂就是张三（2026-11-22 改名；2026-10-23 名额换人，seed/sync 负责刷）', born?.name === '张三', born?.name);
-    check('/api/state 带出 builtin（前端徽标靠它）', born?.builtin === 1);
+    const bornHttp = (st.b?.personas ?? []).find((p) => p.id === ZH);
+    check('全新一套库里，他一装好就在', !!bornHttp, JSON.stringify((st.b?.personas ?? []).map((p) => p.name)));
+    check('出厂就是张三', bornHttp?.name === '张三', bornHttp?.name);
+    check('/api/state 带出 builtin=0（专家，可解聘）', bornHttp?.builtin === 0);
     check('人的总数就是 1（没多建几个）', (st.b?.personas ?? []).length === 1);
 
-    const del = await req(`/api/personas/${steward.STEWARD_ID}`, { method: 'DELETE' });
-    check('删他 → 403（不是 500）', del.status === 403, `${del.status} ${del.b?.code ?? ''}`);
-    check('给了错误码，界面能照着说人话', del.b?.code === 'E1075', del.b?.code);
-    check('提示给了出路（另建员工）', String(del.b?.error ?? '').includes('另建'), del.b?.error);
-    check('删完他还在', (await req('/api/state')).b.personas.some((p) => p.id === steward.STEWARD_ID));
-
-    /* 身份锁（2026-10-23 E2055）：名字/岗位/指令一律拒改 —— 改身份只能改 steward.mjs 出厂值 */
-    const ren = await req(`/api/personas/${steward.STEWARD_ID}`, {
+    /* 身份锁（E2055）：名字/岗位/指令/部门一律拒改 —— 改身份只能改专家包 */
+    const ren = await req(`/api/personas/${ZH}`, {
       method: 'PUT',
       body: JSON.stringify({ name: '老崔（改过）', instructions: '自定义' }),
     });
-    check('改名/改指令 → 403 E2055（身份锁死，不是 200）', ren.status === 403 && ren.b?.code === 'E2055', `${ren.status} ${ren.b?.code ?? ''}`);
-    const ren2 = await req(`/api/personas/${steward.STEWARD_ID}`, {
+    check('改名/改指令 → 403 E2055', ren.status === 403 && ren.b?.code === 'E2055', `${ren.status} ${ren.b?.code ?? ''}`);
+    const dep = await req(`/api/personas/${ZH}`, {
+      method: 'PUT',
+      body: JSON.stringify({ name: '张三', instructions: steward.STEWARD_INSTRUCTIONS, department: '别的部门', runtime: 'auto' }),
+    });
+    check('改部门 → 403 E2055（部门随专家包固定）', dep.status === 403 && dep.b?.code === 'E2055', `${dep.status} ${dep.b?.code ?? ''}`);
+    const ren2 = await req(`/api/personas/${ZH}`, {
       method: 'PUT',
       body: JSON.stringify({ name: '张三', instructions: steward.STEWARD_INSTRUCTIONS, runtime: 'auto' }),
     });
     check('身份没变、只顺手带 runtime → 200（锁判的是"值真的变了"）', ren2.status === 200, `${ren2.status} ${ren2.b?.code ?? ''}`);
     check('存完还是 auto', ren2.b?.persona?.runtime === 'auto', ren2.b?.persona?.runtime);
 
-    // 普通员工：照常能建能删，别被内置那套规则带上
+    // 普通员工：照常能建能删
     const made = await req('/api/personas', { method: 'POST', body: JSON.stringify({ name: '临时员工' }) });
     check('普通员工能建', made.status === 201, JSON.stringify(made.b?.code));
     check('普通员工不是内置', made.b?.persona?.builtin === 0);
     const delPlain = await req(`/api/personas/${encodeURIComponent(made.b?.persona?.id ?? '')}`, { method: 'DELETE' });
     check('普通员工能删', delPlain.status === 200, String(delPlain.status));
-    check('删完只剩内置管家一个人', (await req('/api/state')).b.personas.map((p) => p.id).join(',') === steward.STEWARD_ID);
+    check('删完只剩张三一个人', (await req('/api/state')).b.personas.map((p) => p.id).join(',') === ZH);
+
+    // 解聘张三（专家域同一条 fire 语义，走 DELETE 也畅通）
+    const del = await req(`/api/personas/${ZH}`, { method: 'DELETE' });
+    check('解聘张三 → 200', del.status === 200, `${del.status} ${del.b?.code ?? ''}`);
+    check('解聘完通讯录空了', (await req('/api/state')).b.personas.length === 0);
+
+    // 重启同一个数据目录：标记还在，不许把人加回来
+    srv.child.kill();
+    await new Promise((r) => setTimeout(r, 400));
+    srv = startServer();
+    const up2 = await waitUp(srv);
+    check('重启后控制面又起来了', up2);
+    if (up2) {
+      const st2 = await req('/api/state');
+      check('重启不会把解聘的人加回来', (st2.b?.personas ?? []).length === 0, JSON.stringify((st2.b?.personas ?? []).map((p) => p.id)));
+    }
   }
 } finally {
-  child.kill();
-  await new Promise((r) => setTimeout(r, 300));
+  if (srv) {
+    srv.child.kill();
+    await new Promise((r) => setTimeout(r, 300));
+  }
   for (const d of [tmp, tmp2]) {
-    try {
-      fs.rmSync(d, { recursive: true, force: true });
-    } catch {
-      /* 删不掉就算了 */
-    }
+    try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 删不掉就算了 */ }
   }
 }
 

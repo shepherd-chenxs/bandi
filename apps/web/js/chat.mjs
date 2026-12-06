@@ -2799,7 +2799,8 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
   // 那一栏里是会话，标题写上「通讯录」会跟下面的列表对不上。
   // 2026-10-20 用户要求：通讯录详情**不做面包屑**，标题就固定「通讯录」。
   if (S.nav === 'contacts') setListTitle('通讯录');
-  refreshDeptSuggest(); // 部门建议列表跟着库里已用的部门走（#deptSuggest，下面 dDept 用）
+  // 部门建议列表（2026-12-06 简化：部门锁死不再需要编辑入口，datalist 留作搜索建议用）
+  refreshDeptSuggest();
 
   /*
    * 手机窄屏（2026-11 移动端增量）：详情页精简成「执行配置」三件，走独立的渲染与
@@ -2865,12 +2866,10 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
                「不要展示技术性…用户是不懂技术的普通人」）—— 那两项属于配置，在「执行配置」
                里有专门的行；挂在名字底下只是把一个引擎型号糊在雇主脸上。 -->
           <!-- 部门从「配置 → 基本信息」搬到这里（2026-11-22 用户：那页只剩它一行、单占一个页签不
-               合适）：部门是"他在哪个组"，跟岗位一样属于这个人的身份标签，看到人就该看得见、点得改。
-               pill 本身就是入口 —— 点开是统一的文字弹窗（带已有部门的下拉建议，防止
-               「技术部 / 技术 部」散成两个组）；改完左栏分组立刻跟着挪。 -->
+               合适；2026-12-06 简化：部门是专家包写死的，不允许编辑，改成纯只读标签）：部门是
+               "他在哪个组"，跟岗位一样属于这个人的身份标签。 -->
           <div class="p-meta">
-            <button type="button" class="pill dept-pill" id="dDeptBtn" title="点击修改部门（留空 = 未分配）">${esc(String(persona.department ?? '').trim()) || '未分配部门'}</button>
-            <input type="hidden" id="dDept" value="${esc(persona.department || '')}" />
+            <span class="pill dept-pill" title="部门由系统专家包设定">${esc(String(persona.department ?? '').trim()) || '未分配部门'}</span>
             ${
               // 2026-11-19 用户：「N 个技能」「最近运行」两个 pill 去掉，换成工作目录对应的项目名。
               // 对得上项目库 → 显示项目名（悬停看路径）；对不上的自定义路径 → 原样挂路径；没绑 → 不显示。
@@ -2890,9 +2889,9 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
               ${persona.builtin
                 ? '<button class="danger" id="dDelete" disabled title="内置员工不能删（名字/职责/技能随平台固定）">内置 · 不可删</button>'
                 : persona.id.startsWith('p-expert-')
-                  ? // 专家库雇来的（固定 id p-expert-<key>）：走「解聘」—— 服务端同一条
-                    // fire 路由（群助手占用会给 409 人话），再雇佣同一个 id 接上旧会话
-                    '<button class="danger" id="dFire">解聘这个数字员工</button>'
+                  ? // 专家库加来的（固定 id p-expert-<key>）：走「移除好友」—— 服务端同一条
+                    // fire 路由（群助手占用会给 409 人话），再添加同一个 id 接上旧会话
+                    '<button class="danger" id="dFire">移除这个好友</button>'
                   : '<button class="danger" id="dDelete">删除这个数字员工</button>'}
             </div>
           </div>
@@ -3283,7 +3282,8 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
     name: persona.name,
     instructions: persona.instructions ?? '',
     // 岗位不可改（2026-11-11 用户拍板）：页面上没有岗位输入框，PUT 也不带 role/roleKey
-    department: $('dDept').value,
+    // 部门也不可改（2026-12-06 锁死）：从 persona 对象取，不走 UI
+    department: persona.department ?? '',
     runtime: rtCombo.value(),
     sandbox: sbCombo.value(),
     model: modelCombo.value(),
@@ -3324,9 +3324,7 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
         // 页头（名字 / 岗位 / 头像）与左栏名字同步 —— 不重画整页
         const nameEl = $('dNameText');
         if (nameEl) nameEl.textContent = p.name;
-        // 页头那枚「部门」pill 跟着刷（清空时显示占位文案，别留个空胶囊）
-        const deptEl = $('dDeptBtn');
-        if (deptEl) deptEl.textContent = String(p.department ?? '').trim() || '未分配部门';
+        // 页头那枚「部门」pill（2026-12-06 简化：部门是专家包写死的，不需要同步刷新了）
         const roleEl = $('dRolePill');
         if (roleEl) { const rn = roleNameOf(p); roleEl.textContent = rn; roleEl.style.display = rn ? '' : 'none'; }
         const av = $('detailView')?.querySelector('.p-head .avatar');
@@ -3357,35 +3355,10 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
   // 离开这一页（切视图 / 打开别的员工 / 关窗口）前兜底存一次
   detailSave.flush = (opts) => saveNow(opts);
 
-  /*
-   * 页头那枚「部门」pill（2026-11-22 从「配置 → 基本信息」搬来）：整颗就是入口，点开是站里
-   * 统一的文字弹窗（askText），带 `deptSuggest` 的已有部门建议 —— 部门是自由文本，不防手滑就会
-   * 散成「技术部 / 技术 部」两个组。留空 = 未分配。
-   * 改的是隐藏的 #dDept（collect 读它），随后走同一条 saveNow：成功后左栏分组立刻挪、页头
-   * pill 由 saveNow 里那段同步刷新；失败就把隐藏值回滚，pill 显示的还是库里那份。
-   */
-  $('dDeptBtn')?.addEventListener('click', async () => {
-    const box = $('dDept');
-    const cur = box?.value ?? '';
-    const v = await askText({
-      title: '部门',
-      value: cur,
-      placeholder: '比如：技术部（留空 = 未分配）',
-      list: 'deptSuggest',
-      ok: '保存',
-    });
-    if (v === null) return; // 取消
-    const next = v.trim();
-    if (next === cur.trim()) return; // 没变就别白存一次
-    box.value = next;
-    const ok = await saveNow?.();
-    if (!ok) box.value = cur;
-  });
-
   // 输入框：敲字防抖；失焦立刻存（没改动时 saveNow 按 lastSaved 直接跳过）
   // dRoots 已摘（2026-11-15）、dCwd 改成下拉（2026-11-19，combo 自己 onChange → scheduleSave）、
   // dMaxParallel 已摘（2026-11-19 并发数改系统默认）；dName / dInstr 随身份三行一起撤（2026-11-22），
-  // dDept 现在也是隐藏字段（入口在页头 pill），这一页已经没有手输框了。
+  // dDept 也撤了（2026-12-06 部门锁死，不允许编辑）—— 这一页已经没有手输框了。
 
   /* 更多操作（⋯）：点开才露删除。删除是破坏性动作，平时收起来，别让它跟「发消息」平起平坐 */
   $('dMore')?.addEventListener('click', (e) => {

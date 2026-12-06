@@ -332,6 +332,10 @@ export function createCombo({
   // 给"一打开先看操作项，分支清单收着"这种场景用（2026-10-27 用户："本地、远程、标签改成默认折叠"）。
   // 只是**初始值**：用户点开之后就按他点的那份状态记（同一个实例内关了弹层再开还记着）。
   defaultFolded = [],
+  // 浮层 portal 到 body 顶层（fixed 定位）—— 给挂在**大面积 overflow:hidden 容器**里的下拉用
+  // （2026-12-05 任务列表查询条：`#pluginView.kb-page` 是 overflow:hidden，absolute 浮层下半截会被裁）。
+  // 默认 false = 行为跟以前逐字一样，其它调用点零影响。
+  portal = false,
 }) {
   const root = document.createElement('div');
   root.className = 'combo';
@@ -524,6 +528,35 @@ export function createCombo({
     hi = -1; // 打开时不停靠任何项：底色只留给"鼠标悬停 / 按方向键"，选中由右侧 ✓ 表示
     paint('');
     pop.classList.remove('is-hidden');
+    /*
+     * portal 模式：浮层挂到 body 顶层、fixed 定位，避开祖先 overflow:hidden 的裁切。
+     * 定位完全现算（原 `.up/.right` 那套 CSS 依赖 pop 在 `.combo` 里，portal 后失效）；
+     * minWidth 必须显式覆盖 —— `.combo-pop` 的 `min-width: max(100%,145px)` 挂到 body 后
+     * 那个 100% 指的是整页宽度，会把框拉满（跟日期弹窗同一个坑）。
+     */
+    if (portal) {
+      document.querySelectorAll('.combo-portal').forEach((n) => { if (n !== pop) n.remove(); });
+      if (pop.parentNode !== document.body) document.body.append(pop);
+      pop.classList.add('combo-portal');
+      const r = root.getBoundingClientRect();
+      pop.style.position = 'fixed';
+      pop.style.right = 'auto';
+      pop.style.minWidth = `${Math.max(145, Math.round(r.width))}px`;
+      pop.style.left = `${Math.round(r.left)}px`;
+      pop.style.top = `${Math.round(r.bottom + 4)}px`;
+      const pr = pop.getBoundingClientRect();
+      // 右缘越界 → 往左收
+      if (r.left + pr.width > window.innerWidth - 8) {
+        pop.style.left = `${Math.max(8, Math.round(window.innerWidth - 8 - pr.width))}px`;
+      }
+      // 下面放不下、且上方更宽裕 → 向上翻
+      if (r.bottom + 4 + pr.height > window.innerHeight - 8 && r.top > window.innerHeight - r.bottom) {
+        pop.style.top = `${Math.round(r.top - pr.height - 4)}px`;
+      }
+      if (input) input.focus();
+      onOpen?.();
+      return;
+    }
     /*
      * 竖向**自动翻转**（2026-10-24 用户报：项目详情那颗负责人下拉在页面下半截，
      * 往下开整个探出视口底）。往下放不下、且上方空间更大 → 根节点挂 `.up`
@@ -829,6 +862,146 @@ export function createDateTimePick({ mount, value = '', onChange = () => {} }) {
 
   const api = { el: root, value: iso, close };
   text.textContent = fmt();
+  return api;
+}
+
+/**
+ * 自建**日期选择**（只选某一天，不带时分）+ 顶部一排快捷区间档。
+ * 用于任务列表「创建时间」筛选这类地方：既能点日历挑某一天，也能一键选「今天 / 近 7 天 / 近 1 个月」。
+ *
+ * 与 createDateTimePick 的分工：那个是"选一个时刻"（定时任务用），这个是"选一个日期或区间"。
+ * 值的形态统一成字符串，调用方只认三种：
+ *   ''                 —— 没选（清掉这一维）
+ *   'today'/'7d'/'1m'  —— 快捷档 id（区间怎么换算由调用方按 id 自己算）
+ *   'YYYY-MM-DD'       —— 具体某一天
+ * 根节点仍是 `.combo`、浮层仍是 `.dt-pop`：点外面收起、openCombo「同时只开一个」都照旧生效。
+ */
+export function createDatePick({ mount, value = '', tiers = [], blank = '全部时间', onChange = () => {} }) {
+  const root = document.createElement('div');
+  root.className = 'combo dt';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'combo-btn';
+  const text = document.createElement('span');
+  text.className = 'combo-text';
+  btn.append(text, Object.assign(document.createElement('i'), { className: 'combo-chev' }));
+  const pop = document.createElement('div');
+  pop.className = 'combo-pop dt-pop is-hidden';
+  root.append(btn); // 浮层不挂这里：打开时挂到 body 顶层（见 open），彻底避开容器 overflow 裁切
+  mount.innerHTML = '';
+  mount.append(root);
+
+  const pad = (n) => String(n).padStart(2, '0');
+  const dayRe = /^\d{4}-\d{2}-\d{2}$/;
+  let cur = dayRe.test(value) ? value : '';                        // 已选的具体日期
+  let tierId = tiers.some((t) => t.id === value) ? value : '';     // 已选的快捷档
+  let view = { y: 0, m: 1 };
+
+  const labelOf = (v) => {
+    if (!v) return blank;
+    if (dayRe.test(v)) return v;
+    return tiers.find((t) => t.id === v)?.label ?? v;
+  };
+  const paintBtn = () => { text.textContent = labelOf(tierId || cur); };
+
+  const close = () => {
+    pop.classList.add('is-hidden');
+    if (openCombo === api) openCombo = null;
+  };
+  const commit = (v) => {
+    tierId = tiers.some((t) => t.id === v) ? v : '';
+    cur = dayRe.test(v) ? v : '';
+    paintBtn();
+    close();
+    onChange(v);
+  };
+
+  const paint = () => {
+    const first = new Date(view.y, view.m - 1, 1);
+    const lead = (first.getDay() + 6) % 7; // 周一起头
+    const days = new Date(view.y, view.m, 0).getDate();
+    const prevDays = new Date(view.y, view.m - 1, 0).getDate();
+    const now = new Date();
+    const isToday = (d) => now.getFullYear() === view.y && now.getMonth() + 1 === view.m && now.getDate() === d;
+    let cells = '';
+    for (let i = lead - 1; i >= 0; i -= 1) cells += `<span class="dt-day out">${prevDays - i}</span>`;
+    for (let d = 1; d <= days; d += 1) {
+      const ds = `${view.y}-${pad(view.m)}-${pad(d)}`;
+      const on = cur === ds;
+      cells += `<button type="button" class="dt-day ${on ? 'on' : isToday(d) ? 'today' : ''}" data-d="${ds}">${d}</button>`;
+    }
+    const tail = (7 - ((lead + days) % 7)) % 7;
+    for (let i = 1; i <= tail; i += 1) cells += `<span class="dt-day out">${i}</span>`;
+
+    pop.innerHTML = `
+      <div class="dt-quick">
+        <button type="button" data-tier="" class="${!tierId && !cur ? 'on' : ''}">${esc(blank)}</button>
+        ${tiers.map((t) => `<button type="button" data-tier="${esc(t.id)}" class="${tierId === t.id ? 'on' : ''}">${esc(t.label)}</button>`).join('')}
+      </div>
+      <div class="dt-head">
+        <button type="button" class="dt-nav" data-nav="-1" aria-label="上个月">‹</button>
+        <span class="dt-title">${view.y} 年 ${view.m} 月</span>
+        <button type="button" class="dt-nav" data-nav="1" aria-label="下个月">›</button>
+      </div>
+      <div class="dt-week">${'一二三四五六日'.split('').map((c) => `<span>${c}</span>`).join('')}</div>
+      <div class="dt-grid">${cells}</div>`;
+
+    pop.querySelectorAll('[data-tier]').forEach((b) => { b.onclick = () => commit(b.dataset.tier); });
+    pop.querySelectorAll('[data-nav]').forEach((b) => {
+      b.onclick = () => {
+        const d = new Date(view.y, view.m - 1 + Number(b.dataset.nav), 1); // 越年/越月交给 Date 进位
+        view = { y: d.getFullYear(), m: d.getMonth() + 1 };
+        paint();
+      };
+    });
+    pop.querySelectorAll('[data-d]').forEach((b) => { b.onclick = () => commit(b.dataset.d); });
+  };
+
+  const open = () => {
+    if (openCombo && openCombo !== api) openCombo.close();
+    openCombo = api;
+    // 打开时日历落在"已选那天"或"本月"（按字符串解析，别用 new Date('YYYY-MM-DD') 受时区影响）
+    const base = cur
+      ? (() => { const [y, m] = cur.split('-').map(Number); return new Date(y, m - 1, 1); })()
+      : new Date();
+    view = { y: base.getFullYear(), m: base.getMonth() + 1 };
+    paint();
+    /* 浮层挂到 **body 顶层**（2026-12-05 用户："高度被遮挡"）：任务列表页的容器
+       `#pluginView.kb-page` 是 overflow:hidden，absolute 浮层的下半截会被直接裁掉。
+       挂到 body 后 fixed 定位、脱离所有祖先的 overflow 与层叠，高度能完整展开；
+       旧实例残留的 portal（查询条重画时）先清掉，避免堆积。 */
+    document.querySelectorAll('.dt-portal').forEach((n) => { if (n !== pop) n.remove(); });
+    if (pop.parentNode !== document.body) document.body.append(pop);
+    pop.classList.add('dt-portal');
+    pop.classList.remove('is-hidden');
+    const r = btn.getBoundingClientRect();
+    pop.style.position = 'fixed';
+    pop.style.left = `${Math.round(r.left)}px`;
+    pop.style.top = `${Math.round(r.bottom + 4)}px`;
+    const pr = pop.getBoundingClientRect();
+    // 右缘越界 → 往左收
+    if (r.left + pr.width > window.innerWidth - 8) {
+      pop.style.left = `${Math.max(8, Math.round(window.innerWidth - 8 - pr.width))}px`;
+    }
+    // 下面放不下、且上方更宽裕 → 向上翻
+    if (r.bottom + 4 + pr.height > window.innerHeight - 8 && r.top > window.innerHeight - r.bottom) {
+      pop.style.top = `${Math.round(r.top - pr.height - 4)}px`;
+    }
+  };
+  btn.onclick = () => (pop.classList.contains('is-hidden') ? open() : close());
+
+  const api = {
+    el: root,
+    value: () => tierId || cur,
+    setValue(v) {
+      tierId = tiers.some((t) => t.id === v) ? v : '';
+      cur = dayRe.test(v) ? v : '';
+      paintBtn();
+      if (!pop.classList.contains('is-hidden')) paint();
+    },
+    close,
+  };
+  paintBtn();
   return api;
 }
 
@@ -1140,6 +1313,34 @@ export const plain = (s) =>
 
 
 
+/*
+ * 会话过期 → 回登录页（2026-12-05）。
+ *
+ * 触发条件：API 返回 E4099（CSRF 双提交对不上 = 会话票/CSRF 凭据丢了）或 401
+ * （会话根本没了）。这两类都意味着"当前页面对服务端来说已经是匿名态"，再操作
+ * 也只会不断吃错 —— 直接把人送回登录页比弹一句 toast 更省事。
+ *
+ * 两条出口：
+ *   · **手机壳**手里握着 30 天的中枢会话，能静默重签一张本机票（`BandiShell.sessionExpired`），
+ *     不打扰人；浏览器/桌面壳没这能力，只能 `location.reload()` —— 服务端发现没会话
+ *     就把登录页给过来（桌面壳靠文档标题「班底 · 登录」切回小登录窗）。
+ *
+ * 节流 10 秒：一次过期可能引发连续几条 API 同时 401/4099，每条都 reload 会让页面
+ * 反复重载。只跳第一次就够了。
+ */
+let lastExpiredRedirect = 0;
+function redirectToLogin() {
+  const now = Date.now();
+  if (now - lastExpiredRedirect < 10_000) return;
+  lastExpiredRedirect = now;
+  if (typeof window !== 'undefined' && typeof window.BandiShell?.sessionExpired === 'function') {
+    window.BandiShell.sessionExpired();
+    return;
+  }
+  location.reload();
+}
+
+
 export async function api(path, opts) {
   const method = opts?.method ?? 'GET';
   const headers = { ...(opts?.headers ?? {}), 'X-Bandi': '1' };
@@ -1189,6 +1390,13 @@ export async function api(path, opts) {
      */
     const code = body.code || `E${r.status}`;
     const detail = String(body.error || '').trim();
+    /*
+     * 会话过期直接送登录页（2026-12-05）：E4099（CSRF 凭据失效）和 401（会话没了）
+     * 都意味着当前页面对服务端已是匿名态，弹 toast 让人"刷新重试"是多此一举 ——
+     * 不如直接替他刷新，落登录页就重新登录，CSRF 只是丢了 cookie 就自愈。
+     * 跳完仍然 throw：调用方的 catch 会拿到这条错，但页面已经在重载，toast 来不及画。
+     */
+    if (code === 'E4099' || r.status === 401) redirectToLogin();
     const explained = r.status >= 400 && r.status < 500 && !!detail;
     console.error(
       `[班底] ${code}：${explained ? detail : '服务异常'} · ${opts?.method ?? 'GET'} ${path} → HTTP ${r.status}`,

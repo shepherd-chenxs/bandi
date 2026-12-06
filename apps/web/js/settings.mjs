@@ -874,6 +874,15 @@ function openPasswordDialog() {
  */
 export const SETTINGS_GROUPS = [
   {
+    /* 「员工」（2026-12-06 P0 新增）：数字员工的权限与能力。 */
+    title: '员工',
+    icon: '<circle cx="6" cy="4" r="2"/><path d="M2 10c.7-2.2 2.3-3.5 4-3.5s3.3 1.3 4 3.5"/><path d="M6 8v3M4 11h4"/>',
+    items: [
+      ['roles', '员工权限', '岗位 · 能力 · 运行钥匙 API', null,
+       '员工 权限 岗位 能力 API 运行钥匙 接口'],
+    ],
+  },
+  {
     /* 「本机」（2026-12-02 P1：五组压两组）：这两条改的东西都**只影响这台机器**
        —— 外观存在这个浏览器里，运行时/数据管理动的是这台机上的班底。 */
     title: '本机',
@@ -996,6 +1005,169 @@ registerUp('settings', () => {
   document.dispatchEvent(new CustomEvent('mb-nav', { detail: { nav: 'me' } }));
 });
 
+/* ---------------------------------------------------------------- 员工权限 */
+
+/**
+ * 「员工权限」页（2026-12-06）：左列员工，右侧能力清单 + API 路径查询。
+ *
+ * 为什么不做"权限编辑器"：岗位权限是 roles.mjs 内置常量（PERMISSIONS + ROLES），
+ * 改了要发版，前端没有写接口。这页就是只读矩阵 —— 一眼看见"嘉辉能干什么、贺韬能干什么"，
+ * 够了。用户要改权限改岗位还是去专家库 / 员工详情。
+ */
+export async function renderRolesPage() {
+  const host = $('settingsView');
+  if (!host) return;
+  host.innerHTML = '';
+
+  host.innerHTML = `
+    <div class="mb-role-wrap">
+      <div class="mb-role-left">
+        <input type="search" id="mbRoleSearch" placeholder="搜员工 / 岗位 / 能力" />
+        <div id="mbRoleList"></div>
+      </div>
+      <div class="mb-role-right" id="mbRoleDetail">
+        <div class="mb-empty">左边点一个员工，看他的能力清单和 API 权限</div>
+      </div>
+    </div>
+  `;
+
+  const listEl = $('mbRoleList');
+  const detailEl = $('mbRoleDetail');
+  const searchEl = $('mbRoleSearch');
+
+  // 拉数据
+  let personas = [];
+  let roles = [];
+  let perms = {};
+  let apis = [];
+  try {
+    /*
+     * 花名册走 /api/state（2026-12-06）：平台**没有** GET /api/personas 列表口 ——
+     * 只有 /api/personas/:id 详情与 POST 建人，正源是 state.personas
+     * （route-policy 的 state.read 注释也写着"PM 先读 /api/state，别找 /api/personas"）。
+     * 岗位 / 权限另有细口；/api/roles 自 2026-12-06 起返回裸数组，
+     * 老服务返回 {roles, permissions} —— 两种形状都认（前端可能先于服务端刷新）。
+     */
+    const [state, roleRows, permMap, runtimeApis] = await Promise.all([
+      api('/api/state'),
+      api('/api/roles'),
+      api('/api/permissions'),
+      api('/api/routes/runtime'),
+    ]);
+    personas = state.personas ?? [];
+    roles = Array.isArray(roleRows) ? roleRows : (roleRows?.roles ?? []);
+    perms = permMap ?? roleRows?.permissions ?? {};
+    apis = runtimeApis ?? [];
+  } catch (err) {
+    listEl.innerHTML = `<div class="mb-empty">加载失败：${err?.message ?? '接口挂了'}</div>`;
+    return;
+  }
+
+  // 岗位 map
+  const roleMap = Object.fromEntries(roles.map((r) => [r.key, r]));
+
+  function renderList(filter = '') {
+    const kw = filter.trim().toLowerCase();
+    const filtered = personas.filter((p) => {
+      if (!kw) return true;
+      const hay = `${p.name} ${p.roleKey} ${(roleMap[p.roleKey]?.name ?? '')} ${(roleMap[p.roleKey]?.permissions ?? []).join(' ')}`.toLowerCase();
+      return hay.includes(kw);
+    });
+    listEl.innerHTML = filtered.map((p) => {
+      const role = roleMap[p.roleKey];
+      const permBadges = (role?.permissions ?? []).map((k) =>
+        `<span class="mb-role-badge">${perms[k]?.split('（')[0] ?? k}</span>`,
+      ).join('');
+      return `
+        <div class="mb-role-item" data-id="${p.id}">
+          <div class="mb-role-name">${esc(p.name)}</div>
+          <div class="mb-role-sub">${esc(role?.name ?? p.roleKey ?? '')}</div>
+          ${permBadges ? `<div class="mb-role-badges">${permBadges}</div>` : ''}
+        </div>
+      `;
+    }).join('') || '<div class="mb-empty">没匹配的员工</div>';
+
+    // 点选
+    listEl.querySelectorAll('.mb-role-item').forEach((el) => {
+      el.addEventListener('click', () => {
+        listEl.querySelectorAll('.mb-role-item.active').forEach((x) => x.classList.remove('active'));
+        el.classList.add('active');
+        renderDetail(el.dataset.id);
+      });
+    });
+  }
+
+  function renderDetail(id) {
+    const p = personas.find((x) => x.id === id);
+    if (!p) { detailEl.innerHTML = '<div class="mb-empty">员工不存在</div>'; return; }
+    const role = roleMap[p.roleKey];
+    const permKeys = role?.permissions ?? [];
+
+    // 按权限分组的 API
+    const permApis = permKeys.map((k) => ({ key: k, label: perms[k] ?? k, apis: [] }));
+
+    // 通用能力（所有人）
+    const commonApis = [
+      { call: 'GET /api/state', note: '台账全量' },
+      { call: 'GET /api/projects', note: '项目 brief' },
+      { call: 'GET /api/tasks', note: '全部任务卡' },
+      { call: 'GET /api/runtimes', note: '运行时状态' },
+      { call: 'PATCH /api/projects/tasks/{id}', note: '改自己建的卡' },
+      { call: 'POST /api/projects/tasks/{id}/pr', note: '关联 / 刷新 / 建 PR' },
+      { call: 'POST /api/agent/gate', note: '跑全量闸门' },
+      { call: 'POST /api/agent/files', note: '发文件进聊天' },
+      { call: 'GET /api/personas/{id}/notes', note: '查经验簿' },
+      { call: 'GET /api/personas/{id}/facts', note: '查事实层' },
+    ];
+
+    // PM 额外
+    let pmApis = [];
+    if (permKeys.includes('card.create')) {
+      pmApis = [
+        { call: 'POST /api/agent/cards', note: '建卡' },
+        { call: 'POST /api/agent/cards/batch', note: '批量建卡' },
+      ];
+    }
+    // repo-keeper 额外
+    let repoApis = [];
+    if (permKeys.includes('repo.deliver')) {
+      repoApis = [
+        { call: 'POST /api/agent/deliver', note: '交付：提交→推送→开 PR' },
+      ];
+    }
+
+    const section = (title, items) => items.length ? `
+      <div class="mb-role-section">
+        <div class="mb-role-section-title">${title}</div>
+        ${items.map((a) => `
+          <div class="mb-role-api">
+            <code>${esc(a.call)}</code>
+            <span class="mb-role-api-note">${esc(a.note ?? '')}</span>
+          </div>
+        `).join('')}
+      </div>
+    ` : '';
+
+    detailEl.innerHTML = `
+      <div class="mb-role-head">
+        <div class="mb-role-head-name">${esc(p.name)}</div>
+        <div class="mb-role-head-role">${esc(role?.name ?? '')}</div>
+        ${permKeys.length
+          ? `<div class="mb-role-head-perms">${permKeys.map((k) => `<span class="mb-role-perm-chip">${esc(perms[k] ?? k)}</span>`).join('')}</div>`
+          : '<div class="mb-role-head-perms mb-muted">岗位无额外权限</div>'}
+      </div>
+      ${section('通用能力（所有人）', commonApis)}
+      ${permKeys.includes('card.create') ? section('PM 专属', pmApis) : ''}
+      ${permKeys.includes('repo.deliver') ? section('仓库专属', repoApis) : ''}
+    `;
+  }
+
+  // 搜索
+  searchEl?.addEventListener('input', (e) => renderList(e.target.value));
+
+  renderList();
+}
+
 export function openSettings(section) {
   /* 旧路由兼容（2026-12-03 反转）：以前「这台机器」的 key 是 'runtimes'（它当年就是
      运行时页），运行时拆出去之后 'runtimes' 归**运行时页**，这台机器改用 'machine'。
@@ -1054,6 +1226,7 @@ export function openSettings(section) {
   if (S.settingsSection === 'connectors') return renderConnectors();
   if (S.settingsSection === 'skills') return renderSkillCards();
   if (S.settingsSection === 'security') return renderSecurity();
+  if (S.settingsSection === 'roles') return renderRolesPage();
   if (S.settingsSection !== 'prefs') return;
 
   /*
@@ -1089,7 +1262,6 @@ export function openSettings(section) {
         </div>
       </section>
       <div id="netSecHost"></div>
-      <div id="styleSecHost"></div>
       ${narrow ? phoneCacheBlock() : ''}
     </div>`;
 
@@ -1101,34 +1273,29 @@ export function openSettings(section) {
 }
 
 /*
- * 服务端那两项偏好一起画（2026-12-01 晚；原来是只管回复风格的 loadReplyStyle）：
+ * 服务端那项偏好（2026-12-05 起只管国内镜像；原来是"镜像 + 回复风格"两项一起画）：
  *
  *   · 网络 › 国内镜像 —— 与「外观」同属"这台机器怎么用"，所以紧跟其后。
  *     真源在 config.json 的 mirrorFirst，管住**所有出网下载**（外部件安装/更新/查版本、
  *     班底自身更新）。插件页头部那颗旧开关 2026-12-01 晚撤掉了：要进"设置 › 插件"
  *     才看得见，还管不到下安装包，且两处状态会打架。
- *   · 对话 › 回复风格（2026-10-24）—— **雇主的沟通偏好**，一处设置、全体数字员工生效。
- *     「言简意赅」= 派活时全员注入 my-adhd-caveman 技能（每轮都带，切换立即生效）。
  *
- * 一次 GET /api/prefs 拿完两项，两个 host 各画各的 —— 省一次往返，失败也一起显示。
+ * 回复风格 2026-12-05 撤掉：不再让用户选，全员固定「言简意赅」（服务端派活时
+ * 恒注入 my-adhd-caveman 技能），设置页不再渲染、API 也不再收发这个字段。
  */
 async function loadPrefsExtras() {
   const netHost = $('netSecHost');
-  const styleHost = $('styleSecHost');
-  if (!netHost && !styleHost) return;
+  if (!netHost) return;
   let data = null;
   try {
     data = await api('/api/prefs');
   } catch (e) {
-    const html = `<section class="set-sec"><div class="set-box"><div class="empty">${failHtml(e)}</div></div></section>`;
-    if (netHost) netHost.innerHTML = html;
-    if (styleHost) styleHost.innerHTML = html;
+    netHost.innerHTML = `<section class="set-sec"><div class="set-box"><div class="empty">${failHtml(e)}</div></div></section>`;
     return;
   }
 
-  if (netHost) {
-    const on = data?.mirrorFirst === true;
-    netHost.innerHTML = `
+  const on = data?.mirrorFirst === true;
+  netHost.innerHTML = `
     <section class="set-sec">
       <div class="set-head"><b>网络</b></div>
       <div class="set-box">
@@ -1139,54 +1306,25 @@ async function loadPrefsExtras() {
         <div class="set-row"><p class="hint">开启后，插件软件包与班底自身更新都优先走国内镜像（gh-proxy），失败自动回退直连；关掉则先直连、卡住才换镜像。</p></div>
       </div>
     </section>`;
-    const sw = $('mirrorSw');
-    if (sw) {
-      sw.onchange = async () => {
-        const want = sw.checked;
-        try {
-          const r = await api('/api/prefs', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ mirrorFirst: want }),
-          });
-          const real = r?.mirrorFirst === true;
-          if (sw.checked !== real) sw.checked = real;   // 以服务端存下的为准
-          toast(real ? '已开启：下载优先走国内镜像。' : '已关闭：下载优先直连 GitHub。');
-        } catch (err) {
-          sw.checked = !want;   // 没存上就拨回去
-          toast(err.message, 'error');
-        }
-      };
-    }
-  }
-
-  if (!styleHost) return;
-  const styles = Array.isArray(data?.styles) && data.styles.length ? data.styles : [{ id: 'default', label: '默认' }];
-  const cur = data?.replyStyle ?? 'default';
-  styleHost.innerHTML = `
-    <section class="set-sec">
-      <div class="set-head"><b>对话</b><span class="set-tag" title="对连到这台机器的所有会话生效">整台机器</span></div>
-      <div class="set-box">
-        <div class="set-row">
-          <span class="set-label">回复风格</span>
-          <div class="seg" id="styleSeg">
-            ${styles.map((s) => `<button data-style-opt="${esc(s.id)}" class="${s.id === cur ? 'on' : ''}">${esc(s.label)}</button>`).join('')}
-          </div>
-        </div>
-      </div>
-    </section>`;
-  $('styleSeg')?.querySelectorAll('[data-style-opt]').forEach((el) => {
-    el.onclick = async () => {
-      const id = el.dataset.styleOpt;
+  const sw = $('mirrorSw');
+  if (sw) {
+    sw.onchange = async () => {
+      const want = sw.checked;
       try {
-        await api('/api/prefs', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ replyStyle: id }) });
-        $('styleSeg').querySelectorAll('[data-style-opt]').forEach((b) => b.classList.toggle('on', b.dataset.styleOpt === id));
-        toast('已对全体数字员工生效');
+        const r = await api('/api/prefs', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mirrorFirst: want }),
+        });
+        const real = r?.mirrorFirst === true;
+        if (sw.checked !== real) sw.checked = real;   // 以服务端存下的为准
+        toast(real ? '已开启：下载优先走国内镜像。' : '已关闭：下载优先直连 GitHub。');
       } catch (err) {
+        sw.checked = !want;   // 没存上就拨回去
         toast(err.message, 'error');
       }
     };
-  });
+  }
 }
 
 

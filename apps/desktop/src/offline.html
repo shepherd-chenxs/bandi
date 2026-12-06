@@ -11,8 +11,7 @@
   失败就把 WebView 导航到本文件（经 `include_str!` 编进 exe，**不依赖任何磁盘文件**）。
   恢复也由那条巡检负责：探通了就导航回控制面，本页不需要做任何事。
 
-  两处 `__BANDI_*__` 占位符由 `lib.rs` 的 `offline_page()` 在运行期替换，**别改名**：
-  target（要跳回去的完整地址，局域网模式下还带着 `?token=…`）、version（版本号）。
+  一处 `__BANDI_VERSION__` 占位符由 `lib.rs` 的 `offline_page()` 在运行期替换，**别改名**。
 
   ⚠️ **这一页没有「重试」按钮，是有意为之**（2026-10-22 QA 实测后删掉的）：
   本页是 `data:` URL，origin 是 opaque（`null`），从它发起的一切网络请求都被浏览器拒掉 ——
@@ -62,19 +61,11 @@
     -webkit-font-smoothing: antialiased;
   }
   .card {
-    width: min(560px, calc(100vw - 64px));
+    width: min(420px, calc(100vw - 64px));
     padding: 40px 44px 32px;
     background: var(--card);
     border: 1px solid var(--line);
     border-radius: 16px;
-  }
-  .eyebrow {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 12px;
-    letter-spacing: .06em;
-    color: var(--fg-dim);
   }
   .dot {
     width: 8px;
@@ -89,40 +80,25 @@
     100% { box-shadow: 0 0 0 0 rgba(240, 180, 41, 0); }
   }
   h1 {
-    margin: 14px 0 10px;
+    margin: 0 0 16px;
     font-size: 21px;
     font-weight: 600;
     letter-spacing: .01em;
   }
-  p { margin: 0 0 12px; color: var(--fg-dim); }
-  strong { color: var(--fg); font-weight: 600; }
-  .addr {
-    font-family: ui-monospace, SFMono-Regular, Consolas, "Cascadia Mono", monospace;
-    font-size: 12.5px;
-    color: var(--fg);
-    background: var(--chip);
-    border-radius: 6px;
-    padding: 1px 6px;
-  }
+  p { margin: 0; color: var(--fg-dim); }
   .status {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 10px;
-    margin-top: 24px;
-    font-size: 13.5px;
+    font-size: 14px;
     color: var(--fg);
   }
-  .status .quiet { font-size: 12.5px; color: var(--fg-dim); }
   .hint {
     margin-top: 24px;
     padding-top: 16px;
     border-top: 1px solid var(--line);
     font-size: 12.5px;
     color: var(--fg-dim);
-  }
-  code {
-    font-family: ui-monospace, SFMono-Regular, Consolas, "Cascadia Mono", monospace;
-    font-size: 12px;
   }
   .foot {
     margin-top: 10px;
@@ -134,49 +110,27 @@
 </head>
 <body>
   <main class="card">
-    <div class="eyebrow"><span class="dot"></span><span>本地控制面未连接</span></div>
     <h1>班底正在重新连接</h1>
-    <p>
-      窗口还开着，但本机的班底服务刚才断开了（<span class="addr" id="addr">127.0.0.1</span>）。
-      <strong>正在自动恢复</strong>，恢复后会自己回到界面 —— 不用关掉这个窗口重开。
-    </p>
-    <p>你看到的这一页是程序自带的兜底页，不是浏览器报错：服务一回来，它就会被替换掉。</p>
     <div class="status">
-      <span id="status">正在自动恢复…</span>
-      <span class="quiet">无需操作</span>
+      <span class="dot"></span>
+      <span id="status">已等待 0 秒</span>
     </div>
-    <div class="hint">
-      如果超过一分钟还没恢复：关掉这个窗口，再双击桌面图标重新打开一次即可。<br>
-      想找原因可以看这两个日志：<br>
-      <code>%APPDATA%\bandi\server.log</code>（服务自己说了什么）<br>
-      <code>%APPDATA%\bandi\shell.log</code>（桌面壳挑端口、收摊时的决策）
-    </div>
+    <p class="hint">超过一分钟没反应，关掉窗口重开一次。</p>
     <div class="foot">班底 <span id="ver"></span></div>
   </main>
 <script>
 (function () {
   'use strict';
 
-  /* 由 lib.rs 在运行期替换（见文件头那段） */
-  var TARGET = '__BANDI_TARGET__';
   var VERSION = '__BANDI_VERSION__';
-
-  var statusEl = document.getElementById('status');
-  var addrEl = document.getElementById('addr');
   document.getElementById('ver').textContent = VERSION;
 
-  /* 只显示 host:port —— 局域网模式下 TARGET 还带着 ?token=…，那个不该摆给人看 */
-  try {
-    addrEl.textContent = new URL(TARGET).host;
-  } catch (e) {
-    addrEl.textContent = TARGET;
-  }
-
   /* 唯一的动态内容：让用户看到"还在等"是活的，而不是卡死了 */
+  var statusEl = document.getElementById('status');
   var started = Date.now();
   setInterval(function () {
     var s = Math.round((Date.now() - started) / 1000);
-    statusEl.textContent = '正在自动恢复…（已等待 ' + s + ' 秒）';
+    statusEl.textContent = '已等待 ' + s + ' 秒';
   }, 1000);
 })();
 </script>

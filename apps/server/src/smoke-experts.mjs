@@ -65,18 +65,28 @@ try {
   if (!up) console.log(serverLog.split('\n').slice(-15).join('\n'));
 
   if (up) {
-    /* ------------------------------- ① 目录：十五位，全都没雇佣 */
-    console.log('\n① 目录：出厂十五位（秘书 + 技术轨八 + 内容轨六）、没人被偷偷雇佣（专家不 seed）');
+    /* ------------------------------- ① 目录：十六位，只有张三默认已添加 */
+    console.log('\n① 目录：出厂十六位（张三 + 秘书 + 技术轨八 + 内容轨六），只有张三默认已添加');
     const d0 = await req('/api/experts');
     check('GET /api/experts → 200', d0.status === 200, String(d0.status));
     const list0 = d0.b?.experts ?? [];
-    check('目录就是 15 位', list0.length === 15, list0.map((x) => x.key).join(','));
-    check('技术轨八位排最前（按用户口径排）', ['hetao', 'lijun', 'architect', 'ui', 'jiahui', 'guoshuai', 'machao', 'qa'].every((k, i) => list0[i]?.key === k), list0.map((x) => x.key).join(','));
-    check('喜儿跟在杜衡后面（2026-10-25 挪位）', list0[8]?.key === 'xier', list0.map((x) => x.key).join(','));
+    check('目录就是 16 位', list0.length === 16, list0.map((x) => x.key).join(','));
+    check('张三排第一（2026-12-06 收编进专家库）', list0[0]?.key === 'zhangsan', list0.map((x) => x.key).join(','));
+    check('技术轨八位紧随其后（按用户口径排）', ['hetao', 'lijun', 'architect', 'ui', 'jiahui', 'guoshuai', 'machao', 'qa'].every((k, i) => list0[i + 1]?.key === k), list0.map((x) => x.key).join(','));
+    check('喜儿跟在杜衡后面（2026-10-25 挪位）', list0[9]?.key === 'xier', list0.map((x) => x.key).join(','));
     check('账号运营（季风）已撤出目录（改派系统管家）', !list0.some((x) => x.key === 'operator'), list0.map((x) => x.key).join(','));
-    check('全都是未雇佣', list0.every((x) => x.hired === false && x.hiredPersona === null));
+    check('除张三外全都是未雇佣', list0.filter((x) => x.key !== 'zhangsan').every((x) => x.hired === false && x.hiredPersona === null));
+    check('张三默认已添加（装完就有人能说话）', list0[0]?.hired === true && list0[0]?.hiredPersona?.id === 'p-expert-zhangsan', JSON.stringify(list0[0]?.hiredPersona));
     check('固定 id（解聘再雇佣靠它接旧会话）', list0.every((x) => x.id === `p-expert-${x.key}`), list0.map((x) => x.id).join(','));
     check('每人都有名字 / 岗位 / 一句话简介', list0.every((x) => x.name && x.role && x.intro));
+    /*
+     * 头像资源（2026-12-06）：专家卡片和雇出来的员工都按 expert-<key>.png 拼路径
+     * （前端 experts.mjs、后端 expertAvatarFile 同一约定）。目录里少了任何一张，
+     * 静态路由读不到 → 前端 onerror 退成字母头像，看着就是"头像没了"。
+     * 今天把张三收进专家库时只改了库里的名字、没补这张图，这条断言专门堵这个漏。
+     */
+    const missingAvatars = list0.filter((x) => !fs.existsSync(path.join(repoRoot, 'apps', 'web', 'avatars', `expert-${x.key}.png`))).map((x) => x.key);
+    check('每位专家的 expert-<key>.png 头像都在 avatars/ 里', missingAvatars.length === 0, missingAvatars.join(','));
     /*
      * 岗位手册（2026-11-22）：方法论从技能库搬到 roles/packs/，每个专家都必须有手册（界面详情卡要展示）。
      * 通用技能标签仍要带 description；**允许为空**（UI / 系统管家只有手册，不挂通用技能）。

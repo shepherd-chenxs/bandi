@@ -273,8 +273,8 @@ try {
     const dispatchSrc = fs.readFileSync(path.join(repoRoot, 'apps', 'server', 'src', 'dispatch.mjs'), 'utf8');
     const serverSrc = fs.readFileSync(path.join(repoRoot, 'apps', 'server', 'src', 'server.mjs'), 'utf8');
     check(
-      '经验簿排在任务之后、方法论之前（先知道活是什么，再提醒栽过哪）',
-      /\[cardBlock, task, expBlock, attBlock, stylePrefBlock\(\), inlineSkillsBlock/.test(dispatchSrc),
+      '2026-12-06：memoryBlock 已废弃，不再注入（每轮白烧 token、新会话无价值）',
+      !/^\s*const expBlock = memoryBlock\(/.test(dispatchSrc.replace(/^\s*\/.*$/gm, '')),
     );
     const iClaim = serverSrc.indexOf('taskClaimAudit.reconcile');
     const iCrit = serverSrc.indexOf('criteriaAudit.reconcile');
@@ -287,10 +287,9 @@ try {
     );
     check('事实采集在经验簿之后注册（两块各记各的，谁失败都不挡对方）', iHarvestFacts > iHarvest);
     check(
-      '注入走 memoryBlock 且带本轮任务做召回、带仓库根做隔离',
-      /memoryBlock\(\{\s*personaId: member\.personaId,\s*query: matchText,\s*root: member\.cwd \|\| repoRoot,/.test(dispatchSrc),
+      '经验簿采集仍在（跑通轮次里栽过的坑/口径，平台自动记）',
+      /experience\.harvest/.test(dispatchSrc) || /experience\.harvest/.test(serverSrc),
     );
-    check('召回依据与技能内联用同一份 matchText（不额外引入群聊历史）', /planSkillInline\(matchText, skillNames\)/.test(dispatchSrc));
   }
 } catch (e) {
   console.error('  冒烟自身出错：', e?.stack ?? e);
