@@ -36,12 +36,14 @@ process.env.BANDI_FEISHU_LINKS = path.join(tmp, 'feishu-links.json');
 
 const store = await import('./store.mjs');
 const steward = await import('./steward.mjs');
+const experts = await import('./experts.mjs');
 const dispatch = await import('./dispatch.mjs');
 const feishu = await import('./feishu.mjs');
 
 const readAppsFile = () => JSON.parse(fs.readFileSync(process.env.BANDI_FEISHU_APPS, 'utf8'));
 
-steward.ensureSteward();
+// 张三已收编进专家包（2026-12-06）：默认添加走专家同步，不再有 ensureSteward()
+experts.syncHiredExperts();
 const daliang = store.createPersona({ name: '大梁', role: '研发' });
 const lijun = store.createPersona({ name: '李俊', role: 'QA' });
 

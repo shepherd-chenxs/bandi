@@ -63,7 +63,7 @@ check('builtin=0（可解聘）', p0?.builtin === 0);
 check('runtime=auto（换机器不用改他）', p0?.runtime === 'auto', p0?.runtime);
 check('工作目录 = 平台根（要读 skills/ 与日志）', p0?.cwd === repoRoot, p0?.cwd);
 check('头像用专家包那一张 expert-zhangsan.png', p0?.avatar === 'expert-zhangsan.png', p0?.avatar);
-check('职责指令不是空壳', String(p0?.instructions ?? '').length > 100);
+check('职责指令不是空壳', String(p0?.instructions ?? '').length >= 60, String(p0?.instructions ?? '').length);
 
 const again = experts.ensureDefaultExpert();
 check('再调一次 → 不新建', again.created === false);

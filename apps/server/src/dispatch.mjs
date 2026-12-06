@@ -20,8 +20,6 @@ import { controlUrl } from './agent-auth.mjs';
 import { can, roleOf } from './roles.mjs';
 import { rolePackBlock } from './roles/pack.mjs';
 import { shouldRotate } from './session-budget.mjs';
-// 本轮方法论内联（2026-11-22）：按任务文本匹配，命中的技能正文直接放进任务
-import { planSkillInline } from './skill-inline.mjs';
 // 岗位判据（2026-11-22）：手册里能核对的那几条，每轮进合同、收尾由 criteria-audit 核
 import { criteriaFor } from './role-criteria.mjs';
 
@@ -629,39 +627,11 @@ function startMemberRun(thread, member, opts, trigger) {
   const standing = [platformContractBlock(), repoBrief, gitState, pmBlock].filter(Boolean).join('\n\n');
   const contractBlock = taskContractBlock({ card: opts.card, workflow: workflowTask, project, tasks: myTasks, criteria });
   /*
-   * **本轮方法论内联**（2026-11-22，三个缺口的第一步）。
-   *
-   * 技能正文原先只给路径，让模型自己 Read —— 但续接的会话里连清单都没有，
-   * 读不读全凭自觉，事后也只能翻 run_events 看它读过没有。这里改成：**按这一轮的任务文本匹配**，
-   * 命中的那几份正文直接内联进任务（匹配表与边界见 skill-inline.mjs）。
-   *
-   * 匹配依据用「雇主原话 + 卡标题/描述 + 流程本步要求」，**不含群聊历史** ——
-   * 历史里随便一句"报错"就会把排障方法论塞进一条问进度的消息里，那是噪声不是帮助。
-   * （这里的"依据"是**匹配**用的，别和上面的岗位判据混：判据是收尾核对用的。）
+   * 2026-12-06 砍技能内联与长期记忆召回：运行时原生就能自主规划，平台按任务文本匹配注入
+   * 方法论 / 记忆反而烧 token，还容易劫持运行时的思路。matchText、skillInline 与那个
+   * 调试开关一并删除，不再留"开关还引用未定义变量"的半截代码。
    */
-  // 2026-12-06 砍技能内联：运行时原生就能自主规划，平台匹配注入方法论反而烧 token
-  // skillInline / inlineSkillsBlock 全链路已废弃，不再计算也不再注入
-  const matchText = [
-    trigger.text,
-    opts.card?.title,
-    opts.card?.description,
-    workflowTask?.nodeName,
-    workflowTask?.detail,
-  ]
-    .filter(Boolean)
-    .join('\n');
-  /*
-   * 2026-12-06 砍 memoryBlock（长期记忆 / 跨会话召回）：
-   *   每轮都带，但新会话里没什么实际价值；而且踩过的坑那几条反而容易劫持运行时的思维。
-   *   真要让它"记住"东西，身份指令里已经写了口径，skill 里的方法也比几段硬塞的字符串管用。
-   */
-  // const expBlock = memoryBlock({
-  //   personaId: member.personaId,
-  //   query: matchText,
-  //   root: member.cwd || repoRoot,
-  // });
   const expBlock = '';
-  // 2026-12-06: inlineSkillsBlock 从 fullTask 里移除
   const fullTask = [cardBlock, task, attBlock, stylePrefBlock(), contractBlock]
     .filter(Boolean)
     .join('\n\n');
@@ -690,9 +660,6 @@ function startMemberRun(thread, member, opts, trigger) {
     console.log(
       `[经验簿注入] ${run.id} ${member.name ?? member.personaId} ← ${expBlock.length} 字`,
     );
-  }
-  if (process.env.BANDI_SKILL_INLINE_DEBUG === '1') {
-    for (const s of skillInline.skipped) console.log(`[技能注入] ${run.id} 跳过 ${s.name}：${s.reason}`);
   }
   markBatch(trigger.rowid, [member.personaId]);
   return run;
