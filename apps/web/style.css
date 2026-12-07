@@ -2356,3 +2356,4 @@ input.locked:focus { outline: none; border-color: var(--line); }
             color: var(--dim); min-width: 0; line-height: 1.7; }
 /* 定时任务 / 仓库那几行：`.group` 里装的是 flex 行，行本身也要能被压窄 */
 .sk-row { min-width: 0; }
+/* 2026-12-07 「我的会话」下线：原 .sessh-* 布局样式一并删除。 */
