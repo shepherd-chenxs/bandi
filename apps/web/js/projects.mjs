@@ -604,16 +604,7 @@ export async function openBoardPage({ project = null } = {}) {
     }<div class="tl-seg" role="group" aria-label="视图">
         <button type="button" data-kb-view="board" class="${viewMode === 'board' ? 'on' : ''}" title="看板视图">看板</button>
         <button type="button" data-kb-view="list" class="${viewMode === 'list' ? 'on' : ''}" title="列表视图">列表</button>
-      </div>${
-        /* 「＋ 新建任务」只在**列表**里画（2026-12-04 用户两次定案）：
-           ① "放在查询行右边，右对齐" → 列表模式下它进查询条最右端（见 taskListHtml）；
-           ② "看板模式，新建任务按钮去掉，因为想法看板上有" → 看板列头的「＋」就是入口
-              （想法/待办两列都有），页头再挂一颗是同一件事两个按钮。
-           列表**一行都没有**时不画查询条，这一颗留在页头兜底 —— 那一格也只有列表模式会走到。 */
-        viewMode === 'list' && !taskListRows(data).length
-          ? '<button type="button" class="primary kb-new-btn" data-kb-new-task>＋ 新建任务</button>'
-          : ''
-      }<button type="button" data-kb-refresh title="刷新" aria-label="刷新">${KB_ICON_REFRESH}</button>`)}
+      </div><button type="button" data-kb-refresh title="刷新" aria-label="刷新">${KB_ICON_REFRESH}</button>`)}
     <div class="detail-body run-wrap">
       ${
         err
@@ -702,7 +693,15 @@ function taskListRows(data) {
 
 function taskListHtml(data, project = null) {
   const rows = taskListRows(data);
-  if (!rows.length) return `<div class="tl-none">还没有任务</div>`;
+  if (!rows.length) {
+    /* 2026-12-07 用户："没有任务的时候，按钮放到下面区域，修改一下文案" ——
+       空表不再在页头挂一颗，改成正文里「一句说明 + 一颗 CTA」，视线不用跑回右上角。 */
+    return `<div class="tl-empty">
+      <div class="tl-empty-title">还没有任务</div>
+      <p class="tl-empty-sub">建一张任务卡，派给员工开始干活</p>
+      <button type="button" class="primary kb-new-btn" data-kb-new-task>建第一张任务卡</button>
+    </div>`;
+  }
   /* 查询条（2026-12-04 用户："在列表上加查询条件"）：表头上方一行 ——
      关键词 / 状态 / 项目 / 执行人 / 创建时间 / 清除。选项与命中口径在 tlQuery* 那几条里。
      一行都没有时整条不画（见上面早退）：空表上摆一排筛选项，点开每个都是空的。 */

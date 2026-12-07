@@ -51,11 +51,10 @@ const FAMILIES = {
     fullSandbox: 'bypassPermissions',
     note: '权限对应 --permission-mode；--resume 能续接会话记忆。无人审批下只有「完全权限」跑得动命令；acceptEdits 只自动接受编辑，命令仍要审批。',
     /*
-     * 安装（2026-11-04 定稿）：**班底不装 agent CLI，只识别**。npm 那条一键安装
-     * （`npm install -g @anthropic-ai/claude-code`）随整个 install-runtime 通路一起拆了 ——
-     * 它是一键安装所有事故的病根（npm 不在 GUI 进程 PATH、fnm/volta 的 shim 看不见、
-     * spawn .cmd EINVAL）。用户自己装（官方原生安装器 `irm https://claude.ai/install.ps1 | iex`，
-     * 落点 `~/.local/bin` —— path-env.mjs 的 wellKnownBins 认得，装完即见，不用重启班底）。
+     * 安装（2026-12-07 起）：**运行时页有「安装」按钮**，点一下班底用 npm
+     * （`npm install -g @anthropic-ai/claude-code@latest`）装到用户 npm 的全局 prefix，
+     * 装完自动探测并接入。此前 2026-11-04 的「只识别、不代装」已作废（用户要求照 magpie）。
+     * 仍然不做的：装别的软件、静默装、绕过用户点按钮。
      */
   },
 };
@@ -338,6 +337,59 @@ export function migrateDshPersonasToClaude({ listPersonas, updatePersona }) {
     }
   }
   return moved;
+}
+
+/**
+ * **已卸载的运行时自动退场**（2026-12-07 用户口径：借 magpie 的体验 ——
+ * "magpie 直接就没了，班底里这两条记录还在"）。
+ *
+ * 为什么班底之前会留：运行时是**持久记录**（员工绑它、模型挂在它上面），
+ * 不能像 magpie 那样每次页面都从探测现拼。但 CLI 卸载后，一条指向空气的记录
+ * 既派不了活、又一直占着列表 —— 用户看到的是「路径失效」，而不是「它没了」。
+ *
+ * 判据必须**两条同时成立**才删（宁可留着让人看见，也不误删配置）：
+ *   ① 记的那个可执行文件确实不在了；
+ *   ② 同一族在这台机器上**一个能用的候选都探测不到**（是真卸了，不是换了路径）。
+ * ②不成立时轮不到这里删 —— healLocalRuntimes 会把路径换过去（只治启用的；
+ * 用户自己停用的记录原样留着，不替他做决定）。
+ *
+ * 删记录会连带把绑在它上面的员工改绑 `auto`（与 dsh 下线同一条兜底：谁现在能用谁接），
+ * 否则员工会卡在一个不存在的运行时上。幂等；listPersonas / updatePersona 由调用方注入
+ * （store 层经 runs 反向依赖本模块，直接 import 会成环）。
+ */
+export function pruneDetachedRuntimes({ listPersonas = null, updatePersona = null } = {}) {
+  const devices = loadDevices(); // 先让 heal 把"换了路径"的处理掉
+  const gone = [];
+  for (const d of devices) {
+    for (const r of d.runtimes) {
+      if (exists(r.path) && launchable(r.family, r.path)) continue;
+      if (detectFamily(r.family).some((c) => c.usable)) continue;
+      gone.push({ id: r.id, family: r.family, label: r.label, path: r.path, deviceId: d.id });
+    }
+  }
+  if (!gone.length) return { removed: [], moved: 0 };
+
+  const saved = readSaved();
+  for (const g of gone) {
+    const scoped = saved?.devices?.[g.deviceId]?.runtimes;
+    if (scoped && typeof scoped === 'object') delete scoped[g.id];
+    // 老格式（顶层键就是族名）也清
+    if (g.deviceId === LOCAL_ID && saved?.[g.family]) delete saved[g.family];
+  }
+  writeSaved(saved);
+
+  const ids = new Set(gone.map((g) => g.id));
+  let moved = 0;
+  if (listPersonas && updatePersona) {
+    for (const p of listPersonas()) {
+      if (!ids.has(p.runtime)) continue;
+      updatePersona(p.id, { runtime: 'auto' });
+      moved += 1;
+    }
+  }
+  for (const g of gone) console.log(`[运行时] 「${g.label}」已从本机卸载（${g.path}），记录自动退场`);
+  if (moved) console.log(`[运行时] ${moved} 个员工改绑「自动」（原运行时已卸载）`);
+  return { removed: gone, moved };
 }
 
 /**

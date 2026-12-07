@@ -167,6 +167,11 @@ const RUN = [
   // 运行时识别不依赖进程 PATH 快照（2026-11-04）：注册表实时 PATH + 固定落点。
   // ⚠️ 这条会临时改 HKCU\Environment\Path（原样写回）—— 真注册表用例
   'apps/server/src/smoke-runtime-detect.mjs',
+  // 运行时更新（2026-12-07）：版本解析 / npm prefix 倒推 / 安装方式识别 / 接线。
+  // 不联网、不跑真 CLI —— 真装的动作在「运行时」页由用户点
+  'apps/server/src/smoke-runtime-updates.mjs',
+  // 已卸载的运行时自动退场（2026-12-07，借 magpie）：只动临时 runtimes.json，不起服务
+  'apps/server/src/smoke-runtime-prune.mjs',
   // 纯静态断言（不联网）：登录页形状、/api/me、昵称与安全接口口径
   'apps/server/src/smoke-users.mjs',
   // 状态词表一致性（2026-11-08）：任务八态/运行态、状态⇄看板列、建表默认值。

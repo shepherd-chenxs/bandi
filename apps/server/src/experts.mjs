@@ -16,11 +16,11 @@
  *
  * ## 三条口径（都在这份文件里体现）
  *
- *   ① `builtin = 0`：**可以解聘**（`store.deletePersona` 只拦 builtin=1 的）。
- *      添加是用户的决定，移除也是 —— 目录是出厂的，员工不是。张三也不例外。
+ *   ① **可以解聘**：解聘 = `deletePersona`。2026-12-07 起员工不再分内置 / 自建，
+ *      也没有任何"删不掉"的标记。添加是用户的决定，移除也是 —— 目录是出厂的，员工不是。张三也不例外。
  *   ② 固定 id（`p-expert-<key>`）：解聘再添加同一个 id，旧会话自动接上（会话按 personaId 归人）。
  *      张三沿用这个前缀，身份锁 / 前端解聘入口 / 目录契约才认得出他。
- *   ③ 只有张三**默认已添加**：新装完服务通讯录里就有他一个人能说话（见 syncHiredExperts）；
+ *   ③ 只有贺韬**默认已添加**：新装完服务通讯录里就有他（见 ensureDefaultExpert）；
  *      其余十五位只在用户点了「添加好友」才存在。打过标记后用户解聘不再自动加回。
  */
 import { repoRoot } from './config.mjs';
@@ -81,7 +81,7 @@ import { rolePackBody, rolePackMeta } from './roles/pack.mjs';
  * 这层注释是改动的存档：身份锁口径不变，改的只是出厂文本的措辞。
  */
 export const EXPERTS = [
-  // 张三：出厂就在的系统管家，专家库里默认已添加（builtin=0，可解聘）
+  // 张三：系统管家（2026-12-07 起不再是默认添加 —— 默认位交给贺韬，与其余专家一致）
   {
     key: 'zhangsan',
     id: 'p-expert-zhangsan',
@@ -102,6 +102,8 @@ export const EXPERTS = [
     roleKey: 'pm',
     // 出厂默认部门
     department: '项目部',
+    // 2026-12-07 用户拍板：出厂默认添加贺韬（替换原来的张三）
+    defaultHired: true,
     intro: '把一句话拆成能派出去的活，谁在干什么、卡在哪，随时说得清。',
     cwd: repoRoot,
     // 回复风格走「偏好设置」全员注入（2026-10-24 用户定的机制，见 config.REPLY_STYLES /
@@ -530,12 +532,10 @@ export function hireExpert(key) {
     // 把贺韬调去「项目一组」是正常操作，不该被启动同步刷回出厂。
     department: x.department ?? null,
     instructions: x.instructions,
-    // auto / 全权限 / 平台根 —— 与内置系统管家同一个口径：换机器、换 CLI 都不用回来改
+    // auto / 全权限 / 平台根 —— 与系统管家同一个口径：换机器、换 CLI 都不用回来改
     runtime: 'auto',
     sandbox: 'danger-full-access',
     cwd: repoRoot,
-    // 专家**不是内置员工**：解聘 = deletePersona，builtin=1 会被 store 拦死
-    builtin: 0,
     // 与专家库卡片同一张图（见 expertAvatarFile）：雇佣前后头像不该换，也不该存两份
     avatar: expertAvatarFile(x.key),
   });
@@ -597,9 +597,8 @@ export function isExpertPersonaId(id) {
 /**
  * 锁定话术（2026-10-22 收编内置员工时统一；2026-10-23 名额上是崔老三，话术跟着名额走、不带人名）。
  *
- * 同一组闸口，两种来源：
- *   - expert ：专家库雇来的（p-expert-<key>），随**专家包**固定，出路是解聘后自建；
- *   - builtin：出厂的（张三，2026-11-22 前名崔老三），随**平台**固定，出路是另建一个员工。
+ * 2026-12-07 起员工不再分内置 / 自建，只剩一种锁：
+ *   - expert：专家库雇来的（p-expert-<key>），随**专家包**固定，出路是解聘后自建。
  * 判据只有 lockKindOf 一处；这里只负责"怎么说人话"。
  *
  * **2026-11-22 搬到这儿导出**：原来它只活在 routes/persona.mjs 里，而 routes/skill.mjs
@@ -807,14 +806,34 @@ export function migrateLegacySteward() {
   // 飞书 apps/links 里的旧 personaId key 由 feishu.bootSync() 搬（那两个文件的读写权在它那儿）
 }
 
-/** 全新装完通讯录里就有张三；用户解聘过就尊重他的决定，不再自动加回 */
+/** 旧的默认员工（2026-12-07 前只有张三）—— 退出默认位时要把他从通讯录里请走 */
+const LEGACY_DEFAULT_KEYS = ['zhangsan'];
+
+/**
+ * **出厂默认添加**：目录里标了 `defaultHired` 的人，装完就在通讯录里（当前只有贺韬）。
+ * 用户解聘过就尊重他的决定：meta 打过标记后不再自动加回。
+ *
+ * 2026-12-07 用户改口径：「贺韬默认已添加，张三和其他数字员工一致（都不默认）」。
+ * 所以这里还要收拾旧默认 —— 当年自动加进来的张三（meta 有痕）按新口径解聘；
+ * 他若正给某个群当助手，`fireExpert` 会 blocked，不硬删，留给用户先换人。
+ */
 export function ensureDefaultExpert() {
-  const key = 'zhangsan';
-  const x = getExpert(key);
-  if (!x) return { created: false };
-  const seeded = store.getMetaValue('expert:default-hired:zhangsan');
-  if (seeded) return { created: false };
-  const r = hireExpert(key);
-  store.setMetaValue('expert:default-hired:zhangsan', '1');
-  return r;
+  for (const key of LEGACY_DEFAULT_KEYS) {
+    if (EXPERTS.some((x) => x.key === key && x.defaultHired)) continue;
+    const flag = `expert:default-hired:${key}`;
+    if (!store.getMetaValue(flag)) continue;
+    store.setMetaValue(flag, '');
+    try {
+      const r = fireExpert(key);
+      if (r?.blocked) console.log(`[专家] 旧的默认员工「${key}」还在当群助手，未自动解聘（先换群助手）`);
+      else if (r?.removed) console.log(`[专家] 旧的默认员工「${key}」已退出默认位（通讯录已移除）`);
+    } catch { /* 目录里没有 / 已经不在：都算成功 */ }
+  }
+  for (const x of EXPERTS) {
+    if (!x.defaultHired) continue;
+    const flag = `expert:default-hired:${x.key}`;
+    if (store.getMetaValue(flag)) continue;
+    hireExpert(x.key);
+    store.setMetaValue(flag, '1');
+  }
 }

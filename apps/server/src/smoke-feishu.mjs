@@ -44,6 +44,8 @@ const readAppsFile = () => JSON.parse(fs.readFileSync(process.env.BANDI_FEISHU_A
 
 // 张三已收编进专家包（2026-12-06）：默认添加走专家同步，不再有 ensureSteward()
 experts.syncHiredExperts();
+// 2026-12-07 起出厂默认是贺韬；这条用例测「旧配置落系统管家」，先把张三这位专家加进来
+experts.hireExpert('zhangsan');
 const daliang = store.createPersona({ name: '大梁', role: '研发' });
 const lijun = store.createPersona({ name: '李俊', role: 'QA' });
 
@@ -327,7 +329,8 @@ const req = async (p, opt = {}) => {
 };
 
 try {
-  const sid = steward.STEWARD_ID;
+  // ⑤ 用独立新库起服务：2026-12-07 起出厂默认是贺韬（张三不再默认），拿默认员工测员工级路由
+  const sid = 'p-expert-hetao';
   const feishuUrl = `/api/personas/${encodeURIComponent(sid)}/feishu`;
   let up = false;
   for (let i = 0; i < 80; i++) {

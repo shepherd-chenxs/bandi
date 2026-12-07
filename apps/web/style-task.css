@@ -436,6 +436,12 @@ details.tc-replies[open] > .tc-replies-toggle .tc-replies-unfold { display: inli
 .tl-foot { padding: 8px 14px; font-size: 12px; color: var(--dim);
            background: var(--side); border-top: 1px solid var(--line); }
 .tl-none { padding: 36px 4px; text-align: center; font-size: 13px; color: var(--dim); }
+/* 列表空态（2026-12-07）：没有任务时，新建入口从页头搬到正文里，中间给一句说明 + 一颗 CTA */
+.tl-empty { display: flex; flex-direction: column; align-items: center; gap: 8px;
+            padding: 56px 16px; text-align: center; }
+.tl-empty-title { font-size: 14px; font-weight: 500; color: var(--text); }
+.tl-empty-sub { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--dim); }
+.tl-empty .kb-new-btn { margin-top: 6px; }
 
 /* 编辑弹窗（标题 / 描述 / 状态）：宽度给足，描述要能看几行 */
 /* 编辑任务不再是窄弹窗（2026-12-04 起走 #taskDlg 同一份两栏，见 style-ide.css 那节）——

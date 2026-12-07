@@ -8,6 +8,8 @@ import { SERVER } from '../server-state.mjs';
 import { port, host, hostSource, writeListenHost, normalizeListenHost } from '../config.mjs';
 import * as netmode from '../netmode.mjs';
 import * as runtimes from '../runtimes.mjs';
+import * as store from '../store.mjs';
+import * as runtimeUpdates from '../runtime-updates.mjs';
 import * as cliModels from '../cli-models.mjs';
 import * as lanAnnounce from '../lan-announce.mjs';
 // 网络周界闸（security/ipallow.mjs）的名单校验与归一化 —— 写库前把脏数据挡住
@@ -20,6 +22,38 @@ export async function handleRuntime(req, res, url) {
   const addOne = /^\/api\/devices\/([^/]+)\/runtimes$/.exec(url.pathname);
   const oneRuntime = /^\/api\/devices\/([^/]+)\/runtimes\/([^/]+)$/.exec(url.pathname);
   const modelsOne = /^\/api\/runtimes\/([^/]+)\/models$/.exec(url.pathname);
+  const updatesList = url.pathname === '/api/runtimes/updates';
+  const updatesStatus = url.pathname === '/api/runtimes/updates/status';
+  const installOne = url.pathname === '/api/runtimes/install';
+
+  /**
+   * 运行时更新（2026-12-07，用户拍板放开「只识别不代装」的红线）。
+   *
+   *   GET  /api/runtimes/updates         检查所有已接入的 CLI：当前版本 / 最新版 / 怎么更新
+   *   POST /api/runtimes/updates         body { ids: [] } 或 { all: true } → 后台开装
+   *   GET  /api/runtimes/updates/status  更新任务的进度（前端轮询）
+   *
+   * 为什么 POST 走 202 + 轮询：一次 npm 安装几十秒，HTTP 请求挂着等不合适
+   * （与班底自身的 /api/update/* 同一个范式）。
+   */
+  if (updatesStatus && req.method === 'GET') {
+    return sendJson(res, 200, runtimeUpdates.status());
+  }
+  if (updatesList && req.method === 'GET') {
+    const force = url.searchParams.get('force') === '1';
+    return sendJson(res, 200, await runtimeUpdates.checkAll({ force }));
+  }
+  if (updatesList && req.method === 'POST') {
+    const body = await readBody(req);
+    const st = await runtimeUpdates.startUpdate({ ids: body?.ids ?? null, all: body?.all === true });
+    return sendJson(res, 202, st);
+  }
+  /* 安装（2026-12-07）：用户点「安装」才跑 npm install -g；装完自动探测并接入。
+     同样后台跑、用 /api/runtimes/updates/status 轮询（更新与安装共用一个任务单例）。 */
+  if (installOne && req.method === 'POST') {
+    const body = await readBody(req);
+    return sendJson(res, 202, await runtimeUpdates.startInstall({ family: String(body?.family ?? '') }));
+  }
 
   /** 这个运行时能用哪些模型 —— 每个族各找各的源头；查不到就如实说（见 cli-models.mjs） */
   if (req.method === 'GET' && modelsOne) {
@@ -199,6 +233,21 @@ export async function handleRuntime(req, res, url) {
       urls: netmode.lanUrls(port),
       discovery: lanAnnounce.state(),
     });
+  }
+
+  /*
+   * 已卸载的运行时自动退场（2026-12-07，借 magpie 的体验）：打开运行时页先清一遍。
+   * 纯 stat（没失效记录就不起进程），两条同时成立才删 —— 文件没了 + 同族探不到能用的；
+   * 详见 runtimes.pruneDetachedRuntimes。放在列表前：用户卸完 CLI 再打开这页，那两条
+   * 记录"直接没了"，而不是留着「路径失效」。
+   */
+  if (req.method === 'GET' && (devices || oneDevice)) {
+    try {
+      runtimes.pruneDetachedRuntimes({
+        listPersonas: () => store.listPersonas(),
+        updatePersona: (id, patch) => store.updatePersona(id, patch),
+      });
+    } catch { /* 退场失败不该挡着列表；下次打开再试 */ }
   }
 
   if (req.method === 'GET' && devices) {

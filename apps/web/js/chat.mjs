@@ -2219,7 +2219,7 @@ function renderDetailMobile(persona, runtimes) {
       <div class="p-head">
         ${personaAvatar(persona)}
         <div class="p-head-main">
-          <h2><span id="dNameText">${esc(persona.name)}</span>${persona.builtin ? '<span class="pill builtin" title="出厂就在的员工：名字、岗位与职责身份随平台固定，不能删">内置</span>' : ''}<span class="pill role" id="dRolePill"${roleNameOf(persona) ? '' : ' style="display:none"'}>${esc(roleNameOf(persona))}</span>${
+          <h2><span id="dNameText">${esc(persona.name)}</span><span class="pill role" id="dRolePill"${roleNameOf(persona) ? '' : ' style="display:none"'}>${esc(roleNameOf(persona))}</span>${
             // 忙/闲只两态（2026-11-21 用户）：不再拼「·流程/对话里」后缀 ——
             // 员工同时被多处派活时那个后缀只能显示其中一条，一定是错的。
             persona.busy
@@ -2275,7 +2275,7 @@ function renderDetailMobile(persona, runtimes) {
    * 运行时之后再也选不回「自动」（桌面踩过的坑，口径照搬）。
    */
   const rtItems = runtimes.map((r) => ({ id: r.id, label: r.label }));
-  if (persona.builtin || String(persona.id ?? '').startsWith('p-expert-'))
+  if (String(persona.id ?? '').startsWith('p-expert-'))
     rtItems.unshift({ id: 'auto', label: '自动' });
 
   /*
@@ -2853,7 +2853,7 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
       <div class="p-head">
         ${personaAvatar(persona)}
         <div class="p-head-main">
-          <h2><span id="dNameText">${esc(persona.name)}</span>${persona.builtin ? '<span class="pill builtin" title="出厂就在的员工：名字、岗位与职责身份随平台固定，不能删">内置</span>' : ''}<span class="pill role" id="dRolePill"${roleNameOf(persona) ? '' : ' style="display:none"'}>${esc(roleNameOf(persona))}</span>${
+          <h2><span id="dNameText">${esc(persona.name)}</span><span class="pill role" id="dRolePill"${roleNameOf(persona) ? '' : ' style="display:none"'}>${esc(roleNameOf(persona))}</span>${
             // 忙/闲只两态（2026-11-21 用户）：不再拼「·流程/对话里」后缀 ——
             // 员工同时被多处派活时那个后缀只能显示其中一条，一定是错的。
             persona.busy
@@ -2886,13 +2886,11 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
           <div class="hero-more">
             <button type="button" class="hero-more-btn" id="dMore" title="更多操作">⋯</button>
             <div class="hero-more-menu" id="dMoreMenu" hidden>
-              ${persona.builtin
-                ? '<button class="danger" id="dDelete" disabled title="内置员工不能删（名字/职责/技能随平台固定）">内置 · 不可删</button>'
-                : persona.id.startsWith('p-expert-')
-                  ? // 专家库加来的（固定 id p-expert-<key>）：走「移除好友」—— 服务端同一条
-                    // fire 路由（群助手占用会给 409 人话），再添加同一个 id 接上旧会话
-                    '<button class="danger" id="dFire">移除这个好友</button>'
-                  : '<button class="danger" id="dDelete">删除这个数字员工</button>'}
+              ${persona.id.startsWith('p-expert-')
+                ? // 专家库加来的（固定 id p-expert-<key>）：走「移除好友」—— 服务端同一条
+                  // fire 路由（群助手占用会给 409 人话），再添加同一个 id 接上旧会话
+                  '<button class="danger" id="dFire">移除这个好友</button>'
+                : '<button class="danger" id="dDelete">删除这个数字员工</button>'}
             </div>
           </div>
         </div>
@@ -3182,7 +3180,7 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
    * 普通员工仍不给：对他们来说"用哪个引擎"是要自己决定的，不该有个含糊的自动选项。
    */
   const rtItems = runtimes.map((r) => ({ id: r.id, label: r.label }));
-  if (persona.builtin || String(persona.id ?? '').startsWith('p-expert-'))
+  if (String(persona.id ?? '').startsWith('p-expert-'))
     rtItems.unshift({ id: 'auto', label: '自动' });
 
   const rtCombo = createCombo({
@@ -3517,7 +3515,7 @@ export async function openPeerDialog(personaId) {
 
   // 运行时
   const rtItems = runtimes.map((r) => ({ id: r.id, label: r.label }));
-  if (persona.builtin || String(persona.id ?? '').startsWith('p-expert-')) {
+  if (String(persona.id ?? '').startsWith('p-expert-')) {
     rtItems.unshift({ id: 'auto', label: '自动' });
   }
   const rtCombo = createCombo({

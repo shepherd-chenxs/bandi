@@ -55,33 +55,26 @@ export function getPersona(id) {
 }
 
 
-export function createPersona({ id = null, name, role = null, roleKey = null, department = null, instructions = '', runtime = 'codex', sandbox = 'danger-full-access', cwd = null, model = null, rootDirs = [], builtin = 0, avatar = null, maxParallel = null }) {
+export function createPersona({ id = null, name, role = null, roleKey = null, department = null, instructions = '', runtime = 'codex', sandbox = 'danger-full-access', cwd = null, model = null, rootDirs = [], avatar = null, maxParallel = null }) {
   const row = {
-    // 内置员工要**固定 id**（seed 幂等靠它）；普通员工仍自动生成
+    // id 可由调用方固定（专家库 seed / 幂等靠它）；普通员工自动生成
     id: id || newId('p'),
     name, role, department, instructions, runtime, sandbox, cwd, model,
     // 岗位 key（2026-11-11）：权限只认它；内存/路由层不传时按旧 role 文本映射一次（过渡期）
     roleKey: roleKey ?? legacyRoleKey(role),
     rootDirs: Array.isArray(rootDirs) && rootDirs.length ? JSON.stringify(rootDirs) : null,
-    builtin: builtin ? 1 : 0,
     avatar: avatar || null,
     maxParallel: maxParallel ?? null,
     createdAt: nowIso(),
   };
   db.prepare(
-    `INSERT INTO personas (id, name, role, roleKey, department, instructions, runtime, sandbox, cwd, model, rootDirs, builtin, avatar, maxParallel, createdAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO personas (id, name, role, roleKey, department, instructions, runtime, sandbox, cwd, model, rootDirs, avatar, maxParallel, createdAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     row.id, row.name, row.role, row.roleKey, row.department, row.instructions, row.runtime, row.sandbox, row.cwd, row.model,
-    row.rootDirs, row.builtin, row.avatar, row.maxParallel, row.createdAt,
+    row.rootDirs, row.avatar, row.maxParallel, row.createdAt,
   );
   return row;
-}
-
-/** 这个人是不是某些群的群助手 —— 删之前必须查，删了「没 @ 就找群助手」那条规则就断了 */
-
-export function markPersonaBuiltin(id) {
-  return db.prepare('UPDATE personas SET builtin = 1 WHERE id = ?').run(id).changes;
 }
 
 /**

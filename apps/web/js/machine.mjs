@@ -401,6 +401,21 @@ export function scheduleTaskPoll(dev) {
    deviceId = 设备列表里本机那条的 id；开关/识别的语义与原详情页完全一致。
    onChange：改动成功后的回调 —— 不传就只重画这一节（paintLocalRuntimes 自己重拉最新数据，
              不整页重建，避免点开关时整页闪）。 */
+/* 运行时更新信息（2026-12-07，照 magpie Agent 页）：
+   打开页面时拉一次「当前版本 / 最新版 / 有没有新版」，同一次会话里复用；
+   更新完成或重新识别后置空，下次重取。查不到就当没有更新信息 —— 不挡页面。 */
+let rtUpdatesCache = null;
+
+async function loadRuntimeUpdates({ force = false } = {}) {
+  if (!force && rtUpdatesCache) return rtUpdatesCache;
+  try {
+    rtUpdatesCache = await api('/api/runtimes/updates' + (force ? '?force=1' : ''));
+  } catch {
+    rtUpdatesCache = null;
+  }
+  return rtUpdatesCache;
+}
+
 export async function paintLocalRuntimes(mount, deviceId, { onChange } = {}) {
   if (!mount || !deviceId) return;
   /* 记住自己挂的是哪台设备（2026-12-03 运行时单列成页后加的）：整页重画（renderMachinePage）
@@ -409,10 +424,12 @@ export async function paintLocalRuntimes(mount, deviceId, { onChange } = {}) {
   mount.dataset.dev = deviceId;
   let dev = null;
   let families = [];
+  let upd = null;
   try {
-    [dev, families] = await Promise.all([
+    [dev, families, upd] = await Promise.all([
       api('/api/devices/' + encodeURIComponent(deviceId)).then((d) => d.device),
       api('/api/runtime-families').then((f) => f.families).catch(() => []),
+      loadRuntimeUpdates(),
     ]);
   } catch { mount.innerHTML = ''; return; } // 拉不到就空着，别把整页拖白
   const scan = S.rtScan; // null = 这一轮还没点过「识别本机运行时」
@@ -420,18 +437,34 @@ export async function paintLocalRuntimes(mount, deviceId, { onChange } = {}) {
   const pathOf = new Map((scan ?? []).map((f) => [f.id, (f.candidates ?? []).find((c) => c.usable)?.path ?? null]));
   const haveFamily = new Set(dev.runtimes.map((r) => r.family));
   const notYet = families.filter((f) => f.installed && !haveFamily.has(f.id));
+  /* 这台机器上压根没装的族（2026-12-07）：也给一行「安装」按钮 ——
+     用户要的是"在这个页面点安装就装上"，不再让他自己去终端敲 npm。 */
+  const missing = families.filter((f) => !f.installed);
+  /* id → 更新信息；已接入且认得出装法、且有新版的，才是可更新项 */
+  const upOf = new Map((upd?.runtimes ?? []).map((x) => [x.id, x]));
+  const canUpdate = (upd?.runtimes ?? []).filter((x) => x.hasUpdate && x.via);
 
   /* 行骨架沿用原详情页的 rowOf —— 改样式连这里一起改 */
   const rowOf = (r) => {
-    const ver = verOf.get(r.family);
+    const u = upOf.get(r.id);
+    /* 版本优先用更新检查的结果（打开页面就有）；没有再退回「识别本机运行时」扫到的那份 */
+    const ver = u?.version ?? verOf.get(r.family);
+    const latest = u?.hasUpdate ? u.latest : '';
     const h = runtimeHealth(r);
     const sub = h.showPath ? `<div class="sub">${esc(r.path)}</div>` : '';
     return `<div class="row-item ${h.cls === 'tag-ok' ? '' : 'off'}">
       ${cliAvatar(r.family ?? r.id, r.label)}
       <div class="who" title="${esc(r.path)}">
-        <b>${esc(r.label)}${ver ? `<em class="tag-ok">${esc(ver)}</em>` : ''}${healthTag(r)}${healedTag(r)}</b>
+        <b>${esc(r.label)}${ver ? `<em class="tag-ok">${esc(ver)}</em>` : ''}${healthTag(r)}${healedTag(r)}${
+          latest ? `<em class="tag-warn" title="有新版：${esc(latest)}">可更新 ${esc(latest)}</em>` : ''
+        }</b>
         ${sub}
       </div>
+      ${
+        latest
+          ? `<button type="button" class="btn-sm" data-rt-update="${esc(r.id)}" title="更新到 ${esc(latest)}">更新</button>`
+          : ''
+      }
       <label class="switch" title="${r.enabled ? '接入中 —— 关掉就不再派活给它' : '已停用 —— 打开就重新接入'}">
         <input type="checkbox" data-rt-toggle="${esc(r.id)}" ${r.enabled ? 'checked' : ''} /><span></span>
       </label>
@@ -451,19 +484,34 @@ export async function paintLocalRuntimes(mount, deviceId, { onChange } = {}) {
       </label>
     </div>`;
   };
+  /* 没装的那一行：只有一个「安装」按钮（点一下 npm 装到本机，装完自动接入） */
+  const rowOfMissing = (f) => `<div class="row-item">
+      ${cliAvatar(f.id, f.label)}
+      <div class="who">
+        <b>${esc(f.label)}<em class="tag-warn">未安装</em></b>
+        <div class="sub">点「安装」用 npm 装到本机，装完自动接入</div>
+      </div>
+      <button type="button" class="btn-sm" data-rt-install="${esc(f.id)}">安装</button>
+    </div>`;
 
   const render = () => {
     /* 空态（一条都没有）用引导卡：原来两行灰字看着像页面坏了，
        现在给出「去哪点、点了会发生什么」；有内容时不加任何提示（2026-11-08 用户："去掉"） */
-    const nAny = dev.runtimes.length + notYet.length;
+    const nAny = dev.runtimes.length + notYet.length + missing.length;
     mount.innerHTML = `
       <section class="fx">
         <div class="fx-head">
-          <label>运行时 <span class="count">${nAny}</span></label>
-          <button class="btn-sm" id="detectRuntime" title="再扫一遍这台机器：补上版本号，也确认没装错">识别本机运行时</button>
+          <label>运行时 <span class="count">${nAny}</span>${
+            canUpdate.length ? `<em class="tag-warn">${canUpdate.length} 个有新版本</em>` : ''
+          }</label>
+          <div class="rt-actions">
+            ${canUpdate.length ? '<button class="btn-sm" id="updateAllRt">全部更新</button>' : ''}
+            <button class="btn-sm" id="detectRuntime" title="再扫一遍这台机器：补上版本号，也确认没装错">识别本机运行时</button>
+          </div>
         </div>
         ${dev.runtimes.map(rowOf).join('')}
         ${notYet.map(rowOfNotYet).join('')}
+        ${missing.map(rowOfMissing).join('')}
         ${
           nAny
             ? '' /* 2026-11-08 用户："去掉" —— 「可以补上版本号」那行提示删了，按钮 title 里还留着说明 */
@@ -483,6 +531,7 @@ export async function paintLocalRuntimes(mount, deviceId, { onChange } = {}) {
         detect.textContent = '识别中…';
         try {
           S.rtScan = (await api('/api/runtimes/detect')).families;
+          rtUpdatesCache = null; // 重新识别过，版本信息跟着重取
           await paintLocalRuntimes(mount, deviceId, { onChange }); // 重画这一节：版本号上标签
         } catch (err) {
           detect.disabled = false;
@@ -491,6 +540,72 @@ export async function paintLocalRuntimes(mount, deviceId, { onChange } = {}) {
         }
       };
     }
+    /* 更新（2026-12-07）：POST 立刻返回 202，后台装；这里轮询进度直到 done。
+       装的过程中按钮改成「更新中：<谁>」，装完重新取版本再重画这一节。 */
+    const pollUpdate = async (btn) => {
+      const deadline = Date.now() + 11 * 60 * 1000;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 1500));
+        let st = null;
+        try { st = await api('/api/runtimes/updates/status'); } catch { continue; }
+        if (st.state === 'running') {
+          if (btn) {
+            const verb = st.action === 'install' ? '安装中' : '更新中';
+            btn.textContent = st.current
+              ? `${verb}：${st.current.label}`
+              : `${verb} ${st.done}/${st.total}`;
+          }
+          continue;
+        }
+        rtUpdatesCache = null;
+        await loadRuntimeUpdates({ force: true });
+        if (mount.isConnected) await paintLocalRuntimes(mount, deviceId, { onChange });
+        const bad = (st.results ?? []).filter((x) => !x.ok);
+        if (bad.length) toast(bad[0].error || (st.action === 'install' ? '安装失败' : '更新失败'), 'error');
+        else if (st.error) toast(st.error, 'error');
+        else toast(st.action === 'install' ? '安装完成，已自动接入' : '更新完成');
+        return;
+      }
+      toast('操作超时 —— 它可能还在后台跑，稍后刷新看结果', 'error');
+      rtUpdatesCache = null;
+      if (mount.isConnected) await paintLocalRuntimes(mount, deviceId, { onChange });
+    };
+
+    /* 更新 / 安装共用一条后台任务：POST 立刻返回 202，pollUpdate 跟进度。
+       两个动作的 status 是同一个单例（后端也互斥），所以只留一个通用入口。 */
+    const runAction = async (url, payload, btn) => {
+      const isInstall = url.endsWith('/install');
+      const idle = isInstall ? '安装' : '更新';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = `${idle}中…`;
+      }
+      try {
+        await api(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+      } catch (err) {
+        toast(err.message, 'error');
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = idle;
+        }
+        return;
+      }
+      await pollUpdate(btn);
+    };
+
+    mount.querySelectorAll('[data-rt-update]').forEach((el) => {
+      el.onclick = () => runAction('/api/runtimes/updates', { ids: [el.dataset.rtUpdate] }, el);
+    });
+    const allBtn = mount.querySelector('#updateAllRt');
+    if (allBtn) allBtn.onclick = () => runAction('/api/runtimes/updates', { all: true }, allBtn);
+    mount.querySelectorAll('[data-rt-install]').forEach((el) => {
+      el.onclick = () => runAction('/api/runtimes/install', { family: el.dataset.rtInstall }, el);
+    });
+
     mount.querySelectorAll('[data-rt-toggle]').forEach((el) => {
       el.onchange = async () => {
         try {

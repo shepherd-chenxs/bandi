@@ -1075,14 +1075,11 @@ export async function renderRolesPage() {
     });
     listEl.innerHTML = filtered.map((p) => {
       const role = roleMap[p.roleKey];
-      const permBadges = (role?.permissions ?? []).map((k) =>
-        `<span class="mb-role-badge">${perms[k]?.split('（')[0] ?? k}</span>`,
-      ).join('');
+      // 2026-12-07 用户：左列只留姓名 + 岗位，能力标签不再铺在列表里（右侧详情已经列全）。
       return `
         <div class="mb-role-item" data-id="${p.id}">
           <div class="mb-role-name">${esc(p.name)}</div>
           <div class="mb-role-sub">${esc(role?.name ?? p.roleKey ?? '')}</div>
-          ${permBadges ? `<div class="mb-role-badges">${permBadges}</div>` : ''}
         </div>
       `;
     }).join('') || '<div class="mb-empty">没匹配的员工</div>';

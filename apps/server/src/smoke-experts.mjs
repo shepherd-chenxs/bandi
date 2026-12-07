@@ -65,8 +65,8 @@ try {
   if (!up) console.log(serverLog.split('\n').slice(-15).join('\n'));
 
   if (up) {
-    /* ------------------------------- ① 目录：十六位，只有张三默认已添加 */
-    console.log('\n① 目录：出厂十六位（张三 + 秘书 + 技术轨八 + 内容轨六），只有张三默认已添加');
+    /* ------------------------------- ① 目录：十六位，只有贺韬默认已添加 */
+    console.log('\n① 目录：出厂十六位（张三 + 秘书 + 技术轨八 + 内容轨六），只有贺韬默认已添加');
     const d0 = await req('/api/experts');
     check('GET /api/experts → 200', d0.status === 200, String(d0.status));
     const list0 = d0.b?.experts ?? [];
@@ -75,8 +75,9 @@ try {
     check('技术轨八位紧随其后（按用户口径排）', ['hetao', 'lijun', 'architect', 'ui', 'jiahui', 'guoshuai', 'machao', 'qa'].every((k, i) => list0[i + 1]?.key === k), list0.map((x) => x.key).join(','));
     check('喜儿跟在杜衡后面（2026-10-25 挪位）', list0[9]?.key === 'xier', list0.map((x) => x.key).join(','));
     check('账号运营（季风）已撤出目录（改派系统管家）', !list0.some((x) => x.key === 'operator'), list0.map((x) => x.key).join(','));
-    check('除张三外全都是未雇佣', list0.filter((x) => x.key !== 'zhangsan').every((x) => x.hired === false && x.hiredPersona === null));
-    check('张三默认已添加（装完就有人能说话）', list0[0]?.hired === true && list0[0]?.hiredPersona?.id === 'p-expert-zhangsan', JSON.stringify(list0[0]?.hiredPersona));
+    check('除贺韬外全都是未雇佣', list0.filter((x) => x.key !== 'hetao').every((x) => x.hired === false && x.hiredPersona === null));
+    const ht = list0.find((x) => x.key === 'hetao');
+    check('贺韬默认已添加（装完就有人能说话）', ht?.hired === true && ht?.hiredPersona?.id === 'p-expert-hetao', JSON.stringify(ht?.hiredPersona));
     check('固定 id（解聘再雇佣靠它接旧会话）', list0.every((x) => x.id === `p-expert-${x.key}`), list0.map((x) => x.id).join(','));
     check('每人都有名字 / 岗位 / 一句话简介', list0.every((x) => x.name && x.role && x.intro));
     /*
@@ -94,14 +95,14 @@ try {
     check('每人都有岗位手册（name + description），技能标签带 description（可为空）',
       list0.every((x) => !!x.playbook?.name && !!x.playbook?.description && Array.isArray(x.skills) && x.skills.every((s) => s.name && s.description)));
     const seed = (await req('/api/state')).b.personas;
-    check('出厂员工只有张三一个（专家目录 ≠ 员工）', seed.length === 1 && seed[0].id === 'p-expert-zhangsan', seed.map((p) => p.id).join(','));
+    check('出厂员工只有贺韬一个（专家目录 ≠ 员工）', seed.length === 1 && seed[0].id === 'p-expert-hetao', seed.map((p) => p.id).join(','));
 
     /* ------------------------------- ② 雇佣 jiahui：人进来、技能挂好 */
     console.log('\n② 雇佣：变成数字员工、技能开箱即挂');
     const h = await req('/api/experts/jiahui/hire', { method: 'POST' });
     check('第一次雇佣 → 201', h.status === 201, `${h.status} ${JSON.stringify(h.b?.code)}`);
     check('id 是固定那个', h.b?.persona?.id === 'p-expert-jiahui', h.b?.persona?.id);
-    check('builtin = 0（解聘要删得掉）', h.b?.persona?.builtin === 0);
+    check('不再返回 builtin 字段（员工不分内置/自建）', !!h.b?.persona && !('builtin' in h.b.persona));
     check('岗位写上了', !!h.b?.persona?.role, h.b?.persona?.role);
     check('出厂默认部门写上了（技术轨 → 技术部）', h.b?.persona?.department === '技术部', String(h.b?.persona?.department));
     check('职责指令不是空壳', String(h.b?.persona?.instructions ?? '').length >= 60);
@@ -193,7 +194,7 @@ try {
     const ALL_KEYS = ['hetao', 'lijun', 'architect', 'ui', 'jiahui', 'guoshuai', 'machao', 'qa', 'xier', 'zhangkun', 'editor', 'copywriter', 'analyst', 'director', 'tianluo', 'zhangsan'];
     for (const k of ALL_KEYS) {
       const r = await req(`/api/experts/${k}/hire`, { method: 'POST' });
-      const want = k === 'zhangsan' ? 200 : 201; // 张三出厂已在通讯录
+      const want = k === 'hetao' ? 200 : 201; // 贺韬出厂已在通讯录
       check(`雇佣 ${k} → ${want}`, r.status === want && r.b?.persona?.id === `p-expert-${k}`, `${r.status}`);
     }
     const nAfter = (await req('/api/state')).b.personas.filter((p) => p.id.startsWith('p-expert-'));
@@ -208,7 +209,7 @@ try {
     const d3 = await req('/api/experts');
     check('目录全部退回未雇佣', (d3.b?.experts ?? []).every((x) => x.hired === false));
     const afterFire = (await req('/api/state')).b.personas;
-    check('通讯录清空（张三也可解聘，不自动加回）', afterFire.length === 0, afterFire.map((p) => p.id).join(','));
+    check('通讯录清空（贺韬也可解聘，不自动加回）', afterFire.length === 0, afterFire.map((p) => p.id).join(','));
 
     /* ------------------------------- ⑨ 群助手保护：还是群助手时不许解聘 */
     console.log('\n⑨ 群助手保护：解聘被 409 E2053 拦下、人还在；群解散后畅通');
