@@ -14,7 +14,7 @@ import { openCodeRepoPage, renderSkillCards } from './skills.mjs';
 /* 「这台机器」版本行的「检查更新」（2026-12-02 v1.8.4）：与标题栏那颗共用同一份状态 */
 import { busy as updating, check, labelOf, onInfo, startUpgrade, snapshot } from './update.mjs';
 
-// 设置 › 安全（2026-10-31 IAM Phase 1）：我的会话 + 审计日志
+// 设置 › 审计日志（2026-10-31 IAM Phase 1 建为「安全」；「我的会话」2026-12-07 下线后只剩审计）
 import { renderSecurity } from './securityadmin.mjs';
 import { $, S } from './core.mjs';
 import { registerLayer, registerUp } from './navstack.mjs';
@@ -912,15 +912,15 @@ export const SETTINGS_GROUPS = [
   {
     /* 「扩展与账号」（2026-12-02 P1）：
        · 扩展 = 插件 + 连接器（2026-12-02 合成一页两段，左栏只占一行）；
-       · 会话与审计 = 账号名下的登录会话与审计日志。 */
+       · 审计日志 = 谁在什么时候做了什么（原「会话与审计」；「我的会话」2026-12-07 下线）。 */
     title: '扩展与账号',
     icon: '<path d="M7 1.8l1.3 3.9L12.2 7 8.3 8.3 7 12.2 5.7 8.3 1.8 7l3.9-1.3z"/>',
     items: [
       /* 插件与连接器的差别是**数据模型**（界面插件/独立软件 vs MCP 来源），一页两段就够，
          不必占两行 —— 两行的时候组头比内容还多，看着像没整理完。 */
       ['extensions', '扩展', '插件 · 连接器', null, '插件 连接器 MCP 宝螺 软件 安装 导入'],
-      /* 会话列表是"自己的"那半页（服务端只认会话里的 userId）。手机不列（NARROW_HIDDEN）。 */
-      ['security', '会话与审计', '登录会话 · 审计日志', null, '安全 会话 登录 设备 审计 日志'],
+      /* 只剩审计日志；「我的会话」2026-12-07 下线。手机不列（NARROW_HIDDEN）。 */
+      ['security', '审计日志', '谁在什么时候做了什么', null, '安全 审计 日志'],
       /* 「技能」不单独成节（2026-11-22 用户拍板）：
          「skill 只是一个过渡期的产品，早晚会被淘汰掉……不需要显示这个模块，主要是以专家的
            方式体现。我需要某个 skill 的能力，直接在对话窗口让某个专家挂上，不再需要从一个
