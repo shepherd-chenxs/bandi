@@ -120,8 +120,7 @@ export async function handleHub(req, res, url, { dataDir, port }) {
 </head><body>
   <div class="box">
     <b>正在重新连接…</b>
-    <p>这台手机上的会话到期了，正在自动换一张新的。</p>
-    <p>如果一直停在这一屏，回到设备列表重新点一次这台电脑。</p>
+    <p>一直停在这里的话，回设备列表重连一次。</p>
   </div>
 </body></html>`);
     return true;

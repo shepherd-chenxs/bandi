@@ -179,6 +179,12 @@ const ASSERT_WAIVERS = {
   'apps/server/src/smoke-connector-wiring.mjs': 'dsh 运行时下线（v1.7.3）：⑤ 段 dsh --patch 断言随被测对象删除；claude 接线断言仍覆盖',
   'apps/server/src/smoke-session-budget.mjs': 'dsh 运行时下线（v1.7.3）：dsh 累计口径（runtimeFamily:dsh）用例随被测对象删除；codex 多调用口径用例保留',
   'tools/smoke-web-link.mjs': 'dsh 运行时下线（v1.7.3）：tool_call/tool_result 事件形状只有 dsh 会发，该用例随事件形状删除；工具报错路径由 ⑤ 组断言覆盖',
+  // 本批（2026-12-06）：平台契约收敛 / 专家包收编 / 技能与召回注入退场 —— 删掉的是
+  // **被测对象或随对象失效的旧断言**，不是放松；替代验收见各条的冒烟名。
+  'apps/server/src/smoke-persona-contract.mjs': '平台契约从 14 条方法论收敛为 4 条业务红线（2026-12-06）：旧逐句断言删除、改写为红线断言（净减 7）；替代验收 = ②-a~②-d + run-smokes',
+  'apps/server/src/smoke-steward.mjs': '内置 steward 收编为专家包张三（2026-12-06）：ensureSteward / syncSteward 语义重写，旧断言转成专家包断言（净减 1）；替代验收 = smoke-experts + smoke-persona-contract',
+  'apps/server/src/smoke-report-skill.mjs': '助理岗位退场（2026-12-06）：「助理技能包里有 bandi-report」断言随岗位删除（净减 1）；报告技能仍由本文件其余断言覆盖',
+  'apps/server/src/smoke-experience.mjs': 'memoryBlock / 技能内联注入退场（2026-12-06）：「召回依据与技能内联用同一份 matchText」断言随对象删除（净减 1）；经验簿注入由本文件余下断言覆盖',
 };
 
 /*

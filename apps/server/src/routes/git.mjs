@@ -54,7 +54,6 @@ function pickGateFixer(row) {
     ?? people.find((p) => p.id === row?.keeperPersonaId)
     ?? byRole('测试')
     ?? byRole('运维')
-    ?? people.find((p) => p.builtin)
     ?? people[0]
   );
 }

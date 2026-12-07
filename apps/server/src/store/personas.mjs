@@ -97,16 +97,6 @@ export function markPersonaBuiltin(id) {
  */
 
 export function deletePersona(id) {
-  /*
-   * **内置员工不删**（2026-10-18）。判据在 store 这一层，不在路由 ——
-   * 接口谁都能直接调，前端把按钮藏起来只是提示，不作数。
-   * 允许改名、允许改指令、允许改权限，唯独不许丢：她是这台机器上唯一"出厂就在"的人。
-   */
-  const target = db.prepare('SELECT name, builtin FROM personas WHERE id = ?').get(id);
-  if (target?.builtin) {
-    throw new Error(`「${target.name}」是内置员工，不能删（可以改名或改她的指令）`);
-  }
-
   // 注意：node:sqlite 的 DatabaseSync **没有** better-sqlite3 那个 db.transaction() 助手，
   // 只能自己 BEGIN/COMMIT。级联删除要么全成、要么全不动，不能删一半。
   db.exec('BEGIN');

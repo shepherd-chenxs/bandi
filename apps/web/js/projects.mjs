@@ -1,11 +1,11 @@
 /* projects.mjs —— 项目。
  * 2026-10-22 由 app.js（15537 行单文件）拆出，原生 ESM、无打包器；逻辑逐字搬运。 */
 import { esc, personLabel, personaCan, savePlace, setRoute, toast, userLabel } from './shell.mjs';
-import { ICON_FOLDER, ICON_WB_BOARD, ICON_WB_CLOCK, ICON_WB_FLOW, api, createCombo, dtMin, handleCopyPaths, post, personaByName, renderMarkdown, smAvatar, wireDialogHead } from './ui.mjs';
+import { ICON_FOLDER, ICON_WB_BOARD, ICON_WB_CLOCK, ICON_WB_FLOW, api, createCombo, createDatePick, dtMin, handleCopyPaths, openCtxMenu, post, personaByName, renderMarkdown, smAvatar, wireDialogHead } from './ui.mjs';
 import { setNav } from './state.mjs';
 import { breadcrumb, headRow } from './connectors.mjs';
 import { confirmDo, askText } from './machine.mjs';
-import { detailSave, showView } from './contacts.mjs';
+import { showView } from './contacts.mjs';
 import { wbCard } from './workflows.mjs';
 import { hint, openFlowRun, paintRun, setListTitle } from './flowpages.mjs';
 import { attsHtmlOf, firstMeaningfulLine, isMineHuman, isNarrowPh, mbOpenPicker, openConversation, streamRun, timelineOf } from './chat.mjs';
@@ -94,6 +94,21 @@ export function workbenchProjectSection({ withTasks = true, withProjects = true 
 
 
 /**
+ * 删除项目（列表三点菜单 / 详情页删除按钮共用）。
+ * 内置项目不能删 —— 调用方负责别给它画入口。
+ */
+async function deleteProject(p) {
+  if (!(await confirmDo(`删掉项目「${p.name}」？\n\n绑在它上面的会话会自动解绑（回到员工默认工作目录），会话本身不删。`))) return;
+  try {
+    await api('/api/projects/' + encodeURIComponent(p.id), { method: 'DELETE' });
+    S.projSel = null;
+    await openProjectsPage();
+  } catch (e) {
+    toast(e.message, 'error');
+  }
+}
+
+/**
  * 项目列表（左栏那一列）。**只画左栏**，不碰右侧详情 —— 所以搜索时能只重画它，
  * 输入框不失焦（跟 renderFlowList / renderPluginMaster 一个路数）。
  *
@@ -132,8 +147,8 @@ export function renderProjectList() {
                 <div class="line1"><b>${esc(p.name)}${
                   p.builtIn ? '<i class="b-inline">内置</i>' : ''
                 }</b></div>
-                <div class="line2" title="AI 会在这个目录里干活">${esc(p.root)}</div>
               </div>
+              <button type="button" class="pj-more" title="更多操作" aria-label="更多操作">⋯</button>
             </div>`;
   $('listBody').innerHTML = rows.length
     ? rows.map(rowHtml).join('')
@@ -150,6 +165,20 @@ export function renderProjectList() {
   // 左栏选谁，右边看谁（就地换详情，不整页跳）
   $('listBody').querySelectorAll('[data-proj-sel]').forEach((el) => {
     el.onclick = () => openProjectsPage(el.dataset.projSel).catch((e) => toast(e.message, 'error'));
+  });
+  /* 三点菜单：行是"整行可点进详情"的，按钮必须 stopPropagation，
+     否则点三点会顺手把项目也打开。菜单走全局 ctx-menu（ui.mjs），自带蒙层收菜单。 */
+  $('listBody').querySelectorAll('.pj-more').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const p = (S.projects ?? []).find((x) => x.id === btn.closest('[data-proj-sel]').dataset.projSel);
+      if (!p) return;
+      const r = btn.getBoundingClientRect();
+      openCtxMenu(r.left, r.bottom + 4, [
+        { label: '编辑', run: () => editProjectDialog(p) },
+        ...(p.builtIn ? [] : [{ label: '删除', danger: true, run: () => deleteProject(p) }]),
+      ]);
+    });
   });
 }
 
@@ -229,146 +258,23 @@ export async function openProjectsPage(selectId) {
 /* ------------------------------------------------------------ 项目档案 */
 /**
  * **项目档案**（2026-10-23，用户：「要展示这项目是干什么的、什么时候开始结束」）。
- * 常驻输入区放「项目简介」+ 起止日期；成员与负责人已下线（2026-11-19），
- * 这里只把存量字段原样回传，不在界面上渲染。
- *
- * 口径：**读不到就说「未填写」**，不猜、不写空。开始时间没填时退回**建档时间**并标出处：
- * 两者可能差很远，混成一个数字等于骗人。
+ * 2026-12-05 用户要求去掉「项目简介」和「开始 / 结束」两行（字段仍原样回传存量，
+ * 只是界面上不再渲染）；成员与负责人也早下线（2026-11-19）。
  */
 function pjPersona(id) {
   return (S.personas ?? []).find((x) => x.id === id) ?? null;
 }
 
-/** 项目的成员 id 名单（库里的 JSON 坏了就当没填）—— 只为原样回传存量，不渲染 */
-function pjMembers(p) {
-  try {
-    const list = JSON.parse(p?.memberPersonaIds || '[]');
-    return Array.isArray(list) ? list.map(String).filter(Boolean) : [];
-  } catch {
-    return [];
-  }
-}
 
 
-
-/* ------------------------------------------------ 自绘日历（项目起止日期，2026-10-24） */
-
-const PJ_WEEK = ['一', '二', '三', '四', '五', '六', '日'];
-let pjCal = null; // 开着的日历弹层：{ el, input, onDoc }
-
-/** 日期按钮的文案：有值显示 YYYY/MM/DD；结束框没填且已经开始了 → 「进行中」（灰字） */
-function pjDateLabel(v, isEnded) {
-  if (v) return v.replaceAll('-', '/');
-  const started = document.getElementById('pjStarted')?.value;
-  return isEnded && started ? '进行中' : 'yyyy/mm/dd';
-}
-
-/** 按钮文案跟着真值走 —— 真输入框藏在按钮后面（hidden），只存值、发 input 事件给自动存 */
-function paintPjDates() {
-  const s = document.getElementById('pjStarted')?.value ?? '';
-  const e = document.getElementById('pjEnded')?.value ?? '';
-  const sb = document.getElementById('pjStartedBtn');
-  const eb = document.getElementById('pjEndedBtn');
-  if (sb) sb.textContent = pjDateLabel(s, false);
-  if (eb) {
-    const live = !!s && !e;
-    eb.textContent = pjDateLabel(e, true);
-    eb.classList.toggle('is-live', live);
-  }
-}
-
-function closePjCal() {
-  if (!pjCal) return;
-  pjCal.el.remove();
-  document.removeEventListener('mousedown', pjCal.onDoc, true);
-  window.removeEventListener('scroll', closePjCal, true);
-  window.removeEventListener('resize', closePjCal);
-  pjCal = null;
-}
-
-/** 点日期按钮：弹一个**页面里的**日历（原生弹层在 WebView2 里是透明的，CSS 够不着） */
-function openPjCal(btn, input) {
-  closePjCal();
-  const today = new Date();
-  const init = input.value ? input.value.split('-').map(Number) : [today.getFullYear(), today.getMonth() + 1];
-  let y = init[0];
-  let m = init[1] - 1; // 月按 0 计
-  const el = document.createElement('div');
-  el.className = 'pj-cal';
-
-  const set = (v) => {
-    input.value = v;
-    input.dispatchEvent(new Event('input', { bubbles: true })); // 自动存的监听挂在这个事件上
-    paintPjDates();
-    closePjCal();
-  };
-  const paint = () => {
-    const lead = (new Date(y, m, 1).getDay() + 6) % 7;           // 周一开头
-    const days = new Date(y, m + 1, 0).getDate();
-    const cells = [];
-    for (let i = 0; i < lead; i++) cells.push('<i></i>');
-    for (let d = 1; d <= days; d++) {
-      const iso = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      cells.push(`<button type="button" data-day="${iso}" class="${iso === input.value ? 'on' : ''}">${d}</button>`);
-    }
-    el.innerHTML = `
-      <div class="pj-cal-head">
-        <button type="button" class="pj-cal-nav" data-nav="-1" aria-label="上个月">‹</button>
-        <b>${y}年${m + 1}月</b>
-        <button type="button" class="pj-cal-nav" data-nav="1" aria-label="下个月">›</button>
-      </div>
-      <div class="pj-cal-grid">
-        ${PJ_WEEK.map((w) => `<i class="pj-cal-w">${w}</i>`).join('')}${cells.join('')}
-      </div>
-      <div class="pj-cal-foot">
-        <button type="button" data-act="clear">清除</button>
-        <button type="button" data-act="today">今天</button>
-      </div>`;
-  };
-  el.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-day], [data-nav], [data-act]');
-    if (!t) return;
-    if (t.dataset.day) return set(t.dataset.day);
-    if (t.dataset.act === 'clear') return set('');
-    if (t.dataset.act === 'today') {
-      const d = new Date();
-      return set(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
-    }
-    m += Number(t.dataset.nav);
-    if (m < 0) { m = 11; y -= 1; }
-    if (m > 11) { m = 0; y += 1; }
-    paint();
-  });
-
-  pjCal = {
-    el, input,
-    // 点外面 / 滚动 / 改窗口尺寸都收起（跟原生弹层同一套礼节）
-    onDoc: (e) => { if (!el.contains(e.target) && !btn.contains(e.target)) closePjCal(); },
-  };
-  document.addEventListener('mousedown', pjCal.onDoc, true);
-  window.addEventListener('scroll', closePjCal, true);
-  window.addEventListener('resize', closePjCal);
-  document.body.append(el);
-  paint(); // 先画内容才有高度
-  const r = btn.getBoundingClientRect();
-  const h = el.offsetHeight || 330;
-  // 默认朝下弹；下面放不下（或会被钳到贴底盖住自己那行）就**朝上弹**（2026-10-24 用户：往上一些）
-  let top = r.bottom + 6;
-  if (top + h > window.innerHeight - 8) top = r.top - h - 6;
-  el.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 264)) + 'px';
-  el.style.top = Math.max(8, top) + 'px';
-}
 
 /**
  * 右侧详情：
  * 顶部一行 = **固定导航条**（2026-10-27 用户："这个顶部改成同样导航风格"）——
  * 换成 `.detail-head.fixed-head`（同代码托管 / 远程连接的吸顶头：50px 定高 + --side 底 +
- * 底部分隔线），名字 + 内置 pill + 目录 pill 在左、保存回执 + 任务/删除在右。
- * 原来是员工详情那套两行的 .p-head（2026-10-18 骨架），不吸顶。
- * 下面只有一页：**基础信息**（名称/目录/说明/起止 + 任务统计）。
- * 「项目成员」tab 与「项目负责人」已下线（2026-11-19 用户要求），
- * 档案里的成员、负责人仍原样保留并随保存回传，只是界面上不再展示。
- * 字段是常驻输入区（没有"点编辑"那步）。
+ * 底部分隔线），名字 + 内置 pill + 目录 pill 在左、删除在右。
+ * 下面是四张统计卡（任务 / 流程实例 / 群 / 定时任务），整卡可点跳转。
+ * 名称 / 目录的编辑收进左栏三点菜单的「编辑」弹窗（2026-12-05），本页不再有就地输入区。
  */
 export async function renderProjDetail(p) {
   const box = $('projDetail');
@@ -423,13 +329,11 @@ export async function renderProjDetail(p) {
     ? `启用 ${schedOn} · 停用 ${pjSchedules.length - schedOn}`
     : '到点自动干活，还没设';
   // 手机端不输出页头行（2026-11-08 用户：「这一行去掉」）：名称/目录顶部导航栏已经有了，
-  // 任务 / 删除是低频操作留给电脑。原来手机上只留「项目成员」tab，那个 tab 下线后
-  // 手机上也直接显示基础信息。
+  // 删除是低频操作留给电脑。
   const onPhone = document.body.classList.contains('mb-narrow');
   box.innerHTML = `
     ${onPhone ? '' : `
-    <!-- 手机端不输出页头行（2026-11-08 用户：「这一行去掉」）：名称/目录顶部导航栏（‹ 项目名）
-         已经有了，任务 / 删除是低频操作留给电脑；save-state 手机上不可见但 setPjState 有空值保护。 -->
+    <!-- 手机端不输出页头行：名称/目录顶部导航栏（‹ 项目名）已经有了，删除留给电脑。 -->
     <div class="detail-head head-row fixed-head">
       <div class="head-title">
         <b>${esc(p.name)}${p.builtIn ? '<span class="pill role pj-pill">内置</span>' : ''}</b>
@@ -439,14 +343,7 @@ export async function renderProjDetail(p) {
                 data-label="${esc(p.root ?? '')}" title="点击复制路径">${esc(p.root ?? '')}</button>
       </div>
       <div class="head-actions">
-        <!-- 保存状态：改了就自动存，这里是唯一的回执（跟员工详情同一条 .save-state 样式）。
-             原来这儿是一颗「保存」按钮 —— 四个字段都要点一次，忘了点就白改。
-             ⚠️ 它**不占位**：宽度 0 + 往左溢出，所以"改成已保存"时不推按钮；
-                 靠 text-align:right 让它从按钮左边往回长，永远不会被右边界截掉。
-                 （样式在 style.css 的 .pj-save） -->
-        <span class="save-state pj-save" id="pjSaveState"></span>
-        <!-- 2026-12-05 用户：「任务按钮去掉」—— 页头这颗与下面那张「任务」统计卡是同一个去处，
-             卡上还带着张数，留着就是两个门。进项目看板统一走统计卡（点数字那个）。
+        <!-- 2026-12-05：名称/目录改走三点菜单的「编辑」弹窗，页头不再有自动保存回执。
              删除是低频且不可逆的操作，仍留在页头（内置项目不画）。 -->
         ${p.builtIn ? '' : '<button class="mini auto" id="pjDel">删除</button>'}
       </div>
@@ -493,208 +390,11 @@ export async function renderProjDetail(p) {
             <span class="pj-card-go" aria-hidden="true">›</span>
           </div>
         </div>`}
-
-    <!-- 档案表单收进「项目设置」（2026-12-04）：这一页的正事是"这个项目有几摊活在跑"，
-         名称/目录/简介/起止是**偶尔来改一次**的东西，不该占首屏。
-         id 全部原样保留（pjName / pjRoot / pjSummary / pjStarted / pjEnded）——
-         自动保存那段接线一个字都不用改。 -->
-    <details class="pj-settings">
-      <summary>项目设置</summary>
-    <section class="tab-panel">
-      <div class="group">
-        <div class="form-row">
-          <div class="row-label">项目名称</div>
-          <div>
-            <input id="pjName" value="${esc(p.name ?? '')}" placeholder="例如：班底" />
-            <!-- （2026-10-20 用户："这些文案去掉"）原「改了自动保存，不用点按钮。」删 -->
-          </div>
-        </div>
-        <div class="form-row">
-          <div class="row-label">工作目录</div>
-          <div>
-            <!-- 选择按钮收进输入框右缘（2026-11-19 用户：文件夹按钮做在框里，右边那颗去掉） -->
-            <div class="input-icon">
-              <input id="pjRoot" value="${esc(p.root ?? '')}" placeholder="例如：E:\\02CodeSpace\\bandi" />
-              <button type="button" class="input-icon-btn" id="pjPick" title="选一个本机目录（AI 会在这里干活）" aria-label="选择目录">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5A1.5 1.5 0 0 1 5.5 6h4l2 2h7A1.5 1.5 0 0 1 20 9.5v8A1.5 1.5 0 0 1 18.5 19h-13A1.5 1.5 0 0 1 4 17.5z"/></svg>
-              </button>
-            </div>
-            <!-- （2026-10-20 用户："这些文案去掉"）原「AI 就在这个目录里干活。」删 -->
-          </div>
-        </div>
-        <div class="form-row top">
-          <div class="row-label">项目简介</div>
-          <div>
-            <textarea id="pjSummary" style="height:56px" placeholder="一句话说清这个项目是做什么的">${esc(p.summary ?? '')}</textarea>
-          </div>
-        </div>
-        <div class="form-row">
-          <div class="row-label">开始 / 结束</div>
-          <div class="pj-dates">
-            <!-- 自绘日历（2026-10-24）：原生 <input type=date> 的弹层是浏览器自己画的窗口，
-                 页面 CSS 够不着，桌面壳的 WebView2 把它画成了透明（用户截图：日历底下能看见表单）。
-                 改成：真输入框藏起来只存值，按钮显示日期、点开**页面里的**日历弹层（见 openPjCal）。 -->
-            <span class="pj-date-field">
-              <button type="button" class="pj-date-btn" id="pjStartedBtn" title="项目开始日期；不填就按建档时间算"></button>
-              <input type="date" id="pjStarted" value="${esc(p.startedAt ?? '')}" hidden />
-            </span>
-            <span class="pj-dates-sep">至</span>
-            <span class="pj-date-field">
-              <button type="button" class="pj-date-btn" id="pjEndedBtn" title="结束日期；没填就当作还在进行"></button>
-              <input type="date" id="pjEnded" value="${esc(p.endedAt ?? '')}" hidden />
-            </span>
-          </div>
-        </div>
-      </div>
-
-    </section>
-    </details>`;
-
-  // 只有一个面板了（2026-11-19 用户：「项目成员这个 tab 去掉」），不再有切页逻辑
-
-  $('pjPick').onclick = () => pickProjectDir('pjPick', 'pjRoot');
+  `;
   handleCopyPaths(box); // 目录 pill 可点复制（整颗按钮，见 ui.mjs 的 handleCopyPaths）
 
-  /* ---------------- 自动保存（2026-10-19 用户要求：去掉「保存」按钮） ----------------
-   * 分寸跟员工详情、任务卡那条一样：
-   *   · 输入框防抖 700ms；失焦立刻存；切标签 / 离开页面先 flush。
-   *   · **不重画整页**：重画会丢焦点、把标签弹回"基础信息"；
-   *     只有名字变了才同步左栏那一行（那是另一个容器，跟焦点无关）。
-   *   · 名字 / 目录空着不提交（服务端会拒）：状态直接写清楚，人知道自己少填了什么。
-   *   · 保存中又来改动 → 存完补一次（串行；同时打两个 PUT 会互相覆盖）。 */
-  const pjState = $('pjSaveState');
-  const setPjState = (text, kind = '') => {
-    if (!pjState) return;
-    pjState.textContent = text;
-    pjState.className = 'save-state' + (kind ? ' ' + kind : '');
-  };
-  /* 档案那几格（简介 / 起止）也是**改了自动存** —— 跟名字目录同一张单。
-   * 项目经理 / 成员这两项在界面上已下线（2026-11-19 用户要求），但档案里还有值：
-   * 原样读出来再原样回传，避免保存时把它们清掉。 */
-  let pjPeople = {
-    pm: p.pmPersonaId || '',
-    members: pjMembers(p),
-  };
-  const collect = () => ({
-    name: $('pjName').value.trim(),
-    root: $('pjRoot').value.trim(),
-    // 附加目录不再从 UI 收（2026-11-19 用户：「附加目录去掉」，同 chat.mjs 那条口径）：
-    // **不传 = 服务端不动库里原值**，老数据不会被清掉
-    summary: $('pjSummary').value.trim(),
-    pmPersonaId: pjPeople.pm,
-    memberPersonaIds: pjPeople.members,
-    // `type=date` 的值本身就是 YYYY-MM-DD；没选是空串 → 服务端清掉
-    startedAt: $('pjStarted').value,
-    endedAt: $('pjEnded').value,
-  });
-  let lastSaved = JSON.stringify(collect());
-  let pjTimer = null;
-  let pjSaving = false;
-  let pjQueued = false;
-
-  const pjSaveNow = async ({ keepalive = false } = {}) => {
-    if (pjTimer) { clearTimeout(pjTimer); pjTimer = null; }
-    if (!box.isConnected) return false; // 页面已经换了，别再往旧项目上写
-    const payload = collect();
-    if (!payload.name) { setPjState('名字不能空 · 未保存', 'bad'); return false; }
-    if (!payload.root) { setPjState('工作目录不能空 · 未保存', 'bad'); return false; }
-    const json = JSON.stringify(payload);
-    if (json === lastSaved) { setPjState(''); return true; }
-    if (pjSaving) { pjQueued = true; return false; }
-    pjSaving = true;
-    setPjState('保存中…', 'wait');
-    try {
-      const d = await api('/api/projects/' + encodeURIComponent(p.id), {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: json,
-        ...(keepalive ? { keepalive: true } : {}),
-      });
-      lastSaved = JSON.stringify(payload);
-      // 服务端会归一（比如目录去尾斜杠）：把返回值写回内存，左栏和下次进入都用它
-      const saved = d?.project;
-      if (saved) {
-        const i = (S.projects ?? []).findIndex((x) => x.id === saved.id);
-        if (i >= 0) S.projects[i] = { ...S.projects[i], ...saved };
-      }
-      // 名字 / 目录改了才动左栏那一行 —— 那是另一个容器，重画它不影响输入框焦点
-      const items = $('listBody')?.querySelectorAll('[data-proj-sel]') ?? [];
-      items.forEach((el) => {
-        if (el.dataset.projSel !== p.id) return;
-        const b = el.querySelector('.line1 b');
-        const sub = el.querySelector('.line2');
-        if (b) b.textContent = payload.name;
-        if (sub) sub.textContent = payload.root;
-      });
-      /* 改名同步的是**详情区自己**（固定导航条的标题 / 目录 pill），不碰左栏标题 ——
-         左栏面包屑只到「工作台 › 项目」二级，项目名不写在里面（见 openProjectsPage）。
-         项目头像 2026-10-19 已按用户要求去掉（.avatar.proj 没有宿主了），这里不用再同步它。 */
-      const paintName = (name) => {
-        const b = box.querySelector('.fixed-head .head-title > b');
-        if (b) {
-          b.firstChild.nodeType === 3
-            ? (b.firstChild.nodeValue = name)
-            : b.insertBefore(document.createTextNode(name), b.firstChild);
-        }
-        // 目录 pill 不只改字：data-path / data-label 也得跟着走，否则复制的是旧路径、还原也会还原成旧值
-        const rootPill = box.querySelector('.fixed-head .copy-pill');
-        if (rootPill) {
-          const root = $('pjRoot').value.trim();
-          rootPill.textContent = root;
-          rootPill.dataset.path = root;
-          rootPill.dataset.label = root;
-        }
-      };
-      paintName(payload.name);
-      setPjState(''); // 存成功不出声（2026-10-24 用户："已保存"提示不要了）—— 保存失败才说话
-      return true;
-    } catch (e) {
-      setPjState('保存失败：' + (e?.message ?? '服务异常'), 'bad');
-      console.error('[班底] 项目自动保存失败', e?.detail ?? e);
-      return false;
-    } finally {
-      pjSaving = false;
-      if (pjQueued) { pjQueued = false; pjSaveNow(); }
-    }
-  };
-  const schedulePjSave = (ms = 700) => {
-    setPjState('未保存…', 'wait');
-    if (pjTimer) clearTimeout(pjTimer);
-    pjTimer = setTimeout(() => { pjTimer = null; pjSaveNow(); }, ms);
-  };
-  // 离开这一页（切标签页 / 回列表 / 关窗口）前兜底存一次 —— 走的是全局那条 flush 口子
-  const stopFlush = () => { detailSave.flush = null; };
-  detailSave.flush = (opts) => { pjSaveNow(opts); };
-
-  for (const id of ['pjName', 'pjRoot', 'pjSummary', 'pjStarted', 'pjEnded']) {
-    $(id)?.addEventListener('input', () => schedulePjSave(700));
-    $(id)?.addEventListener('blur', () => pjSaveNow());
-  }
-
-  // 「项目负责人」下拉已下线（2026-11-19 用户要求）；存量值由 collect() 原样回传。
-  // 「项目成员」tab 连同列表、添加成员弹窗也一起下线，成员名单同样原样回传。
-
-  // 起止日期：按钮文案对齐真值 + 点开自绘日历（见 openPjCal）
-  paintPjDates();
-  for (const [btnId, inpId] of [['pjStartedBtn', 'pjStarted'], ['pjEndedBtn', 'pjEnded']]) {
-    $(btnId)?.addEventListener('click', () => {
-      if (pjCal?.input?.id === inpId) return closePjCal(); // 再点一下 = 收起
-      openPjCal($(btnId), $(inpId));
-    });
-  }
-
   // 手机端页头不输出（见上面模板），删除入口不存在 —— 必须可选链，否则 null.addEventListener 直接抛
-  $('pjDel')?.addEventListener('click', async () => {
-    if (!(await confirmDo(`删掉项目「${p.name}」？\n\n绑在它上面的会话会自动解绑（回到员工默认工作目录），会话本身不删。`))) return;
-    stopFlush();
-    try {
-      await api('/api/projects/' + encodeURIComponent(p.id), { method: 'DELETE' });
-      S.projSel = null;
-      await openProjectsPage();
-    } catch (e) {
-      toast(e.message, 'error');
-    }
-  });
+  $('pjDel')?.addEventListener('click', () => deleteProject(p));
 
   /* ---------------- 统计卡的去处（2026-12-04 建，2026-12-05 改成整卡跳转） ----------------
    * 原则：**摆在页面上的每一个数字，都必须点得动** —— 这一页只当"入口"，
@@ -711,8 +411,6 @@ export async function renderProjDetail(p) {
     if (!all) return;
     try {
       if (all.dataset.pjAll === 'tasks') {
-        await pjSaveNow(); // 先落盘再走（看板是另一个页面，刚改的目录要带过去）
-        stopFlush();
         // 进项目看板 = 看这个项目的全量（卡片上的张数就是全量，见 openProjectDetail 注释）
         await openProjectDetail(p.id, { fullBoard: true });
       } else if (all.dataset.pjAll === 'runs') {
@@ -1076,13 +774,13 @@ function tlQueryActive() {
  * 所以这里只比日期段字符串 —— 不 new Date() 反解再算一遍：那等于在浏览器时区上再叠一层，
  * 跨时区 / 夏令时的时候"今天"会莫名其妙差一天。
  *
- * 只给相对区间，不做"选起止日"：这一排是 36px 高的行内下拉，绝对区间要么再塞一枚日历弹层、
- * 要么两个日期框，代价跟"一张表上加个筛子"不相称。真要看更早的，用关键词/项目先缩范围。
+ * 2026-12-05 起：日期那颗不再是相对档下拉，而是「日期弹窗」——里面既有这三档快捷区间，
+ * 也能在日历上点某一天（值存成具体日期 `YYYY-MM-DD`）。两种值在 tlQueryRows 里各走各的。
  */
 const TL_DATE_TIERS = [
   { id: 'today', label: '今天', back: 0 },
-  { id: '7d', label: '近 7 天', back: 6 },
-  { id: '30d', label: '近 30 天', back: 29 },
+  { id: '7d', label: '最近 7 天', back: 6 },
+  { id: '1m', label: '最近 1 个月', back: 29 },
 ];
 /** 行属于哪一天（取 `created` 的日期段；没有时间的行返回 ''，不进任何档） */
 const tlDayOf = (r) => String(r.created || r.at || '').trim().slice(0, 10);
@@ -1150,7 +848,8 @@ function tlQuerySanitize(opts) {
   if (q.status && !opts.statuses.some((o) => o.id === q.status)) q.status = '';
   if (q.project && !opts.projects.some((o) => o.id === q.project)) q.project = '';
   if (q.who && !opts.whos.some((o) => o.id === q.who)) q.who = '';
-  if (q.date && !opts.dates.some((o) => o.id === q.date)) q.date = '';
+  // 具体某一天（YYYY-MM-DD）不在预设档里，但也是合法值 —— 只清既不是日期、又不认识的档
+  if (q.date && !/^\d{4}-\d{2}-\d{2}$/.test(q.date) && !opts.dates.some((o) => o.id === q.date)) q.date = '';
 }
 
 /**
@@ -1164,14 +863,17 @@ function tlQueryRows(rows, opts) {
   const status = opts.statuses.some((o) => o.id === q.status) ? q.status : '';
   const project = opts.projects.some((o) => o.id === q.project) ? q.project : '';
   const who = opts.whos.some((o) => o.id === q.who) ? q.who : '';
-  const date = opts.dates.some((o) => o.id === q.date) ? q.date : '';
-  const since = date ? tlSinceDay(date) : '';
+  const date = (/^\d{4}-\d{2}-\d{2}$/.test(q.date) || opts.dates.some((o) => o.id === q.date)) ? q.date : '';
+  // 具体某天 → 只留那一天；相对档（today/7d/1m）→ 留起始日及之后
+  const exact = /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '';
+  const since = exact ? '' : (date ? tlSinceDay(date) : '');
   return rows.filter((r) => {
     if (status && r.status !== status) return false;
     if (project && String(r.project_id ?? '') !== project) return false;
     if (who && String(r.assignee_id ?? '') !== who) return false;
     // 「创建时间」档：没有时间戳的行（理论上不该有）不进任何一档，而不是被当成"更早"混进来
-    if (since) { const d = tlDayOf(r); if (!d || d < since) return false; }
+    if (exact) { if (tlDayOf(r) !== exact) return false; }
+    else if (since) { const d = tlDayOf(r); if (!d || d < since) return false; }
     if (kw) {
       const hay = [r.task, r.project_name, r.assignee, r.creator]
         .map((x) => String(x ?? ''))
@@ -1362,7 +1064,6 @@ function wireTaskListQuery(view, { refresh, data = null, project = null }) {
     { key: 'status', field: 'status', all: '全部状态', items: opts.statuses, search: false },
     { key: 'project', field: 'project', all: '全部项目', items: opts.projects, search: true },
     { key: 'who', field: 'who', all: '全部执行人', items: opts.whos, search: true },
-    { key: 'date', field: 'date', all: '全部时间', items: opts.dates, search: false },
   ];
   for (const d of defs) {
     const host = bar.querySelector(`[data-tl-q-sel="${d.key}"]`);
@@ -1378,10 +1079,28 @@ function wireTaskListQuery(view, { refresh, data = null, project = null }) {
         value: tlQueryState()[d.field] ?? '',
         search: d.search,
         placeholder: d.search ? `搜索${d.all.replace(/^全部/, '')}…` : '搜…',
+        // 查询条在 `#pluginView.kb-page`（overflow:hidden）里，普通 absolute 浮层会被裁 ——
+        // 走 portal 挂 body 顶层，跟日期弹窗同一套（2026-12-05）。
+        portal: true,
         onChange: (id) => {
           tlQueryState()[d.field] = id || '';
           paint();
         },
+      }),
+    );
+  }
+
+  // 日期那颗单独挂：不是「选一项」的下拉，而是**日期弹窗**（日历点某天 / 快捷档选区间）。
+  // 值可能是快捷档 id，也可能是具体日期 YYYY-MM-DD —— 过滤口径见 tlQueryRows。
+  const dateHost = bar.querySelector('[data-tl-q-sel="date"]');
+  if (dateHost) {
+    combos.push(
+      createDatePick({
+        mount: dateHost,
+        tiers: TL_DATE_TIERS.map((t) => ({ id: t.id, label: t.label })),
+        value: tlQueryState().date ?? '',
+        blank: '全部时间',
+        onChange: (v) => { tlQueryState().date = v || ''; paint(); },
       }),
     );
   }
@@ -2704,16 +2423,18 @@ export function kbDimRowsHtml(data, dim) {
 
 
 /**
- * 一级菜单的数据：四个维度各一行，带「勾了几项」和已选名字的摘要。
+ * 一级菜单的数据：可筛的维度各一行，带「勾了几项」和已选名字的摘要。
  *
  * 为什么收成两级（用户 2026-10-18 提的，之前的做法是把三组平铺在一层里）：
  * 人和项目一多，单层弹层要滚很久才够得到「项目」那组；而且"我到底按什么在筛"
  * 得自己一行行找勾。分两级之后每行自己就把答案写在脸上（几项 + 选了谁），
  * 点进去才铺选项 —— 层高稳定，多加几维也不挤。
+ *
+ * 2026-12-05：只留「负责人 / 来源」两维。状态在上面就是看板的列（状态统计能定位，
+ * 再筛一遍是废话），项目在上面那颗「全部项目」下拉就能换 —— 用户："这两个去掉，上面有了"。
  */
 export function kbDimList(data) {
-  const scope = data?.scope;
-  return KB_DIMS.filter((d) => d.key !== 'proj' || scope === 'all').map((d) => {
+  return KB_DIMS.filter((d) => d.key === 'who' || d.key === 'src').map((d) => {
     const opts = kbDimOptions(data, d.key);
     const chosen = S.kbFilter?.[d.field] ?? [];
     const names = chosen.map((id) => opts.find((o) => o.id === id)?.name ?? id);
@@ -2721,7 +2442,7 @@ export function kbDimList(data) {
       ...d,
       count: chosen.length,
       total: opts.length,
-      // 名字最多摆两个，再多就「+N」：一行摆不下会折成两行，四个维度就不齐了
+      // 名字最多摆两个，再多就「+N」：一行摆不下会折成两行，各维度就不齐了
       summary: names.length > 2 ? `${names.slice(0, 2).join('、')} +${names.length - 2}` : names.join('、'),
     };
   });
@@ -2730,16 +2451,19 @@ export function kbDimList(data) {
 
 
 /**
- * 看板的「筛选」那一块（按钮 + **两级**弹层）。两块看板共用。
+ * 看板「筛选」的维度 / 选项内容（不含工具栏按钮）。两块看板共用。
  * 里面只有字符串拼接（不碰 DOM），所以也圈进这一段：能跟上面几条一起在 node 里验。
  *
  * 一级 = 维度（状态 / 负责人 / 项目 / 来源），二级 = 那一维的选项多选。
  * 停在哪一级存在 `S.kbPane`（空串 = 一级），**不进 localStorage** ——
- * 下次点开筛选，人想的是"换一维看看"，不是回到上次那一维。
+ * 下次筛，人想的是"换一维看看"，不是回到上次那一维。
+ *
+ * 2026-12-05：从页头的**浮动弹层**搬进右侧固定栏（用户："把筛选条件做到右侧的固定栏里"）——
+ * 不再有开合，永远摊在统计面板下面；两级导航原样保留，只是从"弹层里换页"变成"栏里换页"。
  *
  * 项目那一维**只在全局面板出现**：项目看板整块板就是一个项目，再按项目筛一遍是废话。
  */
-export function kbFilterBar(data) {
+export function kbSideFilter(data) {
   const scope = data?.scope;
   const n = kbFilterCount(scope);
   const dims = kbDimList(data);
@@ -2755,7 +2479,7 @@ export function kbFilterBar(data) {
       </div>`
     : `<div class="kbf-head"><b>筛选</b>${n ? '<button type="button" class="kbf-clear" id="kbFilterClear">清除</button>' : ''}</div>`;
 
-  // ── 二级：这一维的选项（多选，勾着不关层）。负责人 / 项目上面多一个搜索框 ──
+  // ── 二级：这一维的选项（多选，勾着不换页）。负责人 / 项目上面多一个搜索框 ──
   const search = open?.search
     ? `<div class="kbf-search">
         <input type="search" class="kbf-q" id="kbFilterSearch" autocomplete="off" spellcheck="false"
@@ -2779,21 +2503,23 @@ export function kbFilterBar(data) {
     : `${dims.every((d) => !d.total) ? '<div class="kbf-row dim">这个看板上还没有任务</div>' : dimRows.join('')}
        <div class="kbf-foot">点一行进去选；不同组之间 = 同时满足</div>`;
 
+  return `<div class="kbf-inline" id="kbSideFilter">${head}${body}</div>`;
+}
+
+
+/**
+ * 看板页头的筛选工具条：显示数 + 「只看我的 / 全量」。
+ *
+ * 2026-12-05 起「状态 / 负责人 / 项目 / 来源」那套筛选抽屉搬进了右侧固定栏
+ * （见 {@link kbSideFilter}），这里只剩两个跟"取数范围"有关的开关。
+ */
+export function kbFilterBar(data) {
+  const n = kbFilterCount(data?.scope);
   return `<div class="kbf" id="kbFilter">
     <span class="kbf-info">${n || S.kbMine !== false ? `显示 ${kbFilterCols(data).reduce((a, c) => a + c.count, 0)} / 共 ${data?.total ?? 0}` : ''}</span>
     <button type="button" class="kbf-btn${S.kbMine !== false ? ' on' : ''}" id="kbMineBtn"
             title="${S.kbMine !== false ? '现在只看我派的卡（我验收的）；点一下看全量' : '现在看全量；点一下只看我派的卡（我验收的）'}"
             aria-label="只看我的 / 全量">${S.kbMine !== false ? '只看我的' : '全量'}</button>
-    <button type="button" class="kbf-btn${n ? ' on' : ''}" id="kbFilterBtn" title="按状态 / 负责人 / 项目 / 来源筛选" aria-label="筛选">
-      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
-        <path d="M4 6.5h16M7 12h10M10 17.5h4" />
-      </svg>
-      ${n ? `<b>${n}</b>` : ''}
-    </button>
-    <div class="kbf-pop" id="kbFilterPop" hidden>
-      ${head}
-      ${body}
-    </div>
   </div>`;
 }
 
@@ -2866,7 +2592,7 @@ export function kbColsHtml(data) {
 export function kbStatsPanelHtml(data, project = null) {
   const cols = data?.columns ?? [];
   const total = data?.total ?? cols.reduce((a, c) => a + (c.count ?? 0), 0);
-  return `<aside class="kb-side kbs" id="kbStatsPanel" aria-label="任务状态统计">
+  return `<aside class="kb-side kbs" id="kbStatsPanel" aria-label="任务统计与筛选">
     <h3><span id="kbsScopeMount"></span></h3>
     <div class="kbs-scope">${project ? '当前项目的任务' : '汇总所有项目的任务'}</div>
     <div class="kbs-rows">
@@ -2881,6 +2607,7 @@ export function kbStatsPanelHtml(data, project = null) {
         .join('')}
     </div>
     <div class="kbs-total">共 <b>${total}</b> 项任务</div>
+    ${kbSideFilter(data)}
   </aside>`;
 }
 
@@ -2984,12 +2711,15 @@ export function kbRepaintRows() {
 
 
 /**
- * 筛选按钮 / 两级弹层的接线。
- * 变化后走 `kbRepaint()`：**原地重画列，不重抓数据、不关弹层** ——
- * 勾一个就整页重来一遍的话，多选根本没法连着点（弹层会被重画掉）。
+ * 筛选工具条 + 右侧栏内联筛选的接线。
+ * 变化后走 `kbRepaint()`：**原地重画列，不重抓数据** ——
+ * 勾一个就整页重来一遍的话，多选根本没法连着点。
  *
  * 两级导航也走同一条重画：一级点维度 → 二级，二级点返回 → 一级。
  * 状态放在 `S.kbPane` 里，所以重画之后还停在原来那一级。
+ *
+ * 2026-12-05：筛选从页头弹层搬进右侧固定栏后，这里不再有开合逻辑 ——
+ * 维度行 / 选项 / 搜索 / 清除全在 `#kbSideFilter` 里，随统计面板一起重画。
  */
 export function wireKbFilter() {
   // 「只看我的 / 全量」（2026-11-11）：切换即重画（列、计数、提示都跟着变），并记进位置
@@ -3002,28 +2732,10 @@ export function wireKbFilter() {
       kbRepaint();
     };
   }
-  const btn = $('kbFilterBtn');
-  const pop = $('kbFilterPop');
-  if (!btn || !pop) return;
-  btn.onclick = (e) => {
-    e.stopPropagation(); // 别让下面那个"点别处就收起"的全局监听当场把它关掉
-    if (pop.hidden) {
-      // 每次点开都从一级开始、搜索词也清掉：层的 DOM 可能还停在二级（上次关的时候没收），
-      // 先换回一级再露出来
-      if (S.kbPane || S.kbSearch) {
-        S.kbPane = '';
-        S.kbSearch = '';
-        kbRepaint();
-      }
-      const setPop = $('kbColsSetPop');
-      if (setPop) setPop.hidden = true; // 两层不同时开
-      $('kbFilterPop').hidden = false;
-    } else {
-      pop.hidden = true;
-    }
-  };
+  const host = $('kbSideFilter');
+  if (!host) return;
   // 一级 → 二级
-  pop.querySelectorAll('[data-kbf-dim]').forEach((el) => {
+  host.querySelectorAll('[data-kbf-dim]').forEach((el) => {
     el.onclick = (e) => {
       e.stopPropagation();
       S.kbPane = el.dataset.kbfDim ?? '';
@@ -3043,11 +2755,10 @@ export function wireKbFilter() {
       S.kbPane = '';
       S.kbSearch = '';
       kbRepaint();
-      const el = $('kbFilter')?.querySelector(`[data-kbf-dim="${CSS.escape(from)}"]`);
-      (el ?? $('kbFilterBtn'))?.focus();
+      $('kbSideFilter')?.querySelector(`[data-kbf-dim="${CSS.escape(from)}"]`)?.focus();
     };
   }
-  wireKbChecks(pop);
+  wireKbChecks(host);
   // 搜索框：只重画列表，不动自己（见 kbRepaintRows）
   const q = $('kbFilterSearch');
   if (q) {
@@ -3086,9 +2797,9 @@ export function wireKbFilter() {
 /**
  * 「列设置」的接线：按钮开合 + 勾选框落 `S.kbHiddenCols`（勾上 = 显示）。
  *
- * 勾一下走 `kbRepaint()`：列原地重画（藏掉的列当场消失/回来），筛选弹层跟着对一遍数；
- * 这个弹层不在 `#kbFilter`、`#kbCols` 里，重画碰不到它 —— 勾选框还在原地，
- * 可以连着勾（跟筛选弹层"勾着不关层"同一个道理）。
+ * 勾一下走 `kbRepaint()`：列原地重画（藏掉的列当场消失/回来），右侧筛选跟着对一遍数；
+ * 这个弹层不在 `#kbCols` 里，重画碰不到它 —— 勾选框还在原地，
+ * 可以连着勾（跟右侧筛选"勾着不换页"同一个道理）。
  */
 export function wireKbColsSetting() {
   const btn = $('kbColsSetBtn');
@@ -3096,13 +2807,7 @@ export function wireKbColsSetting() {
   if (!btn || !pop) return;
   btn.onclick = (e) => {
     e.stopPropagation(); // 别让"点别处收起"的全局监听当场把它关掉
-    if (pop.hidden) {
-      const f = $('kbFilterPop');
-      if (f) f.hidden = true; // 两层不同时开
-      pop.hidden = false;
-    } else {
-      pop.hidden = true;
-    }
+    pop.hidden = !pop.hidden;
   };
   pop.querySelectorAll('input[data-kb-col-key]').forEach((box) => {
     box.onchange = () => {
@@ -3119,16 +2824,14 @@ export function wireKbColsSetting() {
 
 
 /**
- * 筛选变了之后重画：只换「列」那一段（`#kbCols`）和筛选那一块（数字、勾选、清除按钮都在里面）。
+ * 筛选变了之后重画：换「列」那一段（`#kbCols`）、页头工具条和右侧统计/筛选面板。
  * 卡片是新画的，接线得重新绑一遍（`wireBoard` 只认交到它手上的那棵树）。
- * 弹层的开合状态要**跨过重画**留住 —— 否则点第二下就找不着那个层了；
  * 键盘勾选时焦点也得还给同一个勾选框（整块是重建的，不还的话空格只能勾一下）。
  */
 export function kbRepaint() {
   const st = S.kbLast;
   const colsEl = $('kbCols');
   if (!st?.data || !colsEl) return;
-  const wasOpen = !$('kbFilterPop')?.hidden;
   // 焦点有四处落点：二级的勾选框、一级的维度行、二级的「返回」、二级的搜索框。
   // 整块重建之后要还回去，否则键盘勾一个就掉到页面上，空格只能勾一下（这条是 2026-10-15 就踩过的坑）
   const act = document.activeElement;
@@ -3138,17 +2841,15 @@ export function kbRepaint() {
   const focusQ = act?.id === 'kbFilterSearch';
   colsEl.innerHTML = kbColsHtml(st.data); // 首屏那两处用的是同一个兜底
   wireBoard(colsEl, st.wire);
-  // 右侧统计面板跟着重画：拖卡改状态、建卡删卡之后数字要立即对上（project 记在 S.kbLast 里）
+  // 右侧统计 + 筛选面板跟着重画：拖卡改状态、建卡删卡之后数字要立即对上（project 记在 S.kbLast 里）
   const panel = $('kbStatsPanel');
   if (panel) panel.outerHTML = kbStatsPanelHtml(st.data, st.project ?? null);
   const bar = $('kbFilter');
-  if (bar) bar.outerHTML = kbFilterBar(st.data); // 数字、勾选、清除按钮都在这一块里，整块重画最省事
+  if (bar) bar.outerHTML = kbFilterBar(st.data); // 显示数 / 只看我的，整块重画最省事
   wireKbFilter();
   wireKbStats(); // 面板是 outerHTML 换的，行是新的，得重新接（不然点一下就没反应）
-  const pop = $('kbFilterPop');
-  if (pop) pop.hidden = !wasOpen;
-  if (focusKey && pop) pop.querySelector(`input[data-kbf-key="${CSS.escape(focusKey)}"]`)?.focus();
-  else if (focusDim) $('kbFilter')?.querySelector(`[data-kbf-dim="${CSS.escape(focusDim)}"]`)?.focus();
+  if (focusKey) $('kbSideFilter')?.querySelector(`input[data-kbf-key="${CSS.escape(focusKey)}"]`)?.focus();
+  else if (focusDim) $('kbSideFilter')?.querySelector(`[data-kbf-dim="${CSS.escape(focusDim)}"]`)?.focus();
   else if (focusBack) $('kbFilterBack')?.focus();
   else if (focusQ) {
     // 光标还回到末尾：搜索框重新建过，不设的话选区别扭（下一次输入把整个词顶掉）
@@ -3552,11 +3253,13 @@ export async function paintTaskCardPage(taskId, opts = {}) {
   } catch (e) {
     if (stale()) return; // 等响应的这会儿人已经去别的卡了：别把"任务取不到"写进新卡的页面
     // 整页那条路还带页头（左栏点别的就走了）；弹窗里就一句话 + 右上角的 ×
-    host.innerHTML = `${dlg ? '' : headRow(breadcrumb([
-      { label: '工作台', to: 'workbench' },
-      { label: '任务看板', to: 'board' },
-      { label: '任务卡' },
-    ]))}
+    host.innerHTML = `${dlg ? '' : headRow(
+      S.nav === 'tasks'
+        ? breadcrumb([{ label: '任务', to: 'tasks' }, { label: '任务卡' }])
+        : taskCardFromAll || !proj
+          ? breadcrumb([{ label: '工作台', to: 'workbench' }, { label: '任务看板', to: 'board' }, { label: '任务卡' }])
+          : breadcrumb([{ label: '项目', to: 'projects' }, { label: proj?.name ?? '项目', to: 'projects', arg: proj?.id }, { label: '任务卡' }])
+    )}
       <div class="empty" style="padding:24px 4px">任务取不到：${esc(e.message)}</div>`;
     return;
   }
@@ -4094,14 +3797,19 @@ export async function paintTaskCardPage(taskId, opts = {}) {
         : dlg
           ? ''
           : headRow(
-              taskCardFromAll || !proj
-                ? breadcrumb([{ label: '工作台', to: 'workbench' }, { label: '任务看板', to: 'board' }, { label: '任务卡' }])
-                : breadcrumb([
-                    // 2026-12-05：项目升成一级栏，第一段不再是「工作台」
-                    { label: '项目', to: 'projects' },
-                    { label: proj.name, to: 'projects', arg: proj.id },
-                    { label: '任务卡' },
-                  ]),
+              // 三段来源：rail「任务」/ 工作台磁贴 / 项目看板（2026-12-05 任务升成一级栏后，
+              // rail「任务」进来看板本身就是一级页，面包屑只需两段；工作台磁贴进来看板是
+              // 工作台子页，要三段）
+              S.nav === 'tasks'
+                ? breadcrumb([{ label: '任务', to: 'tasks' }, { label: '任务卡' }])
+                : taskCardFromAll || !proj
+                  ? breadcrumb([{ label: '工作台', to: 'workbench' }, { label: '任务看板', to: 'board' }, { label: '任务卡' }])
+                  : breadcrumb([
+                      // 2026-12-05：项目升成一级栏，第一段不再是「工作台」
+                      { label: '项目', to: 'projects' },
+                      { label: proj.name, to: 'projects', arg: proj.id },
+                      { label: '任务卡' },
+                    ]),
               delBtn,
             )
     }
@@ -6563,9 +6271,8 @@ export async function pickProjectDir(btnId, inputId) {
 
 
 /**
- * 新建项目的小弹窗（2026-10-18 用户定的分工）：**弹窗只问名字和路径**，
- * 附加根 / 说明这些都在右侧详情里编辑（renderProjDetail 的就地编辑）。
- * 只管新建 —— 编辑走详情页，不再有「编辑弹窗」。
+ * 新建项目的小弹窗（2026-10-18 用户定的分工）：**弹窗只问名字和路径**。
+ * 只管新建 —— 编辑走左栏三点菜单的「编辑」弹窗（editProjectDialog）。
  */
 export function projectDialog() {
   const dlg = document.createElement('dialog');
@@ -6614,4 +6321,90 @@ export function projectDialog() {
   };
   dlg.showModal();
   setTimeout(() => $('npName').focus(), 50);
+}
+
+/**
+ * 编辑项目的弹窗（2026-12-05）：名称 + 目录，与新建弹窗同结构。
+ * 右侧详情页不再保留就地编辑表单 —— 改名字/目录统一走这里。
+ * 存完只更新内存 + 头部标题/目录 pill + 左栏那行的字，不重画整页（避免丢焦点/状态）。
+ */
+export function editProjectDialog(p) {
+  const dlg = document.createElement('dialog');
+  dlg.id = 'projEditDlg';
+  // id 用 ep 前缀（edit project），避免与新建弹窗的 np* 冲突
+  dlg.innerHTML = `
+    <form method="dialog">
+      <b>编辑项目</b>
+      <label>名字</label><input id="epName" placeholder="例如：班底" value="${esc(p.name ?? '')}" />
+      <label>项目目录</label>
+      <div class="input-icon">
+        <input id="epRoot" placeholder="例如：E:\\02CodeSpace\\bandi" value="${esc(p.root ?? '')}" />
+        <button type="button" class="input-icon-btn" id="epPick" title="选一个本机目录（AI 会在这里干活）" aria-label="选择目录">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5A1.5 1.5 0 0 1 5.5 6h4l2 2h7A1.5 1.5 0 0 1 20 9.5v8A1.5 1.5 0 0 1 18.5 19h-13A1.5 1.5 0 0 1 4 17.5z"/></svg>
+        </button>
+      </div>
+      <div class="dlg-actions">
+        <button type="button" value="cancel">取消</button>
+        <button class="primary" id="epOk" value="ok">保存</button>
+      </div>
+    </form>`;
+  document.body.append(dlg);
+  wireDialogHead(dlg.querySelector('form'));
+  dlg.addEventListener('close', () => dlg.remove());
+  $('epPick').onclick = () => pickProjectDir('epPick', 'epRoot');
+  $('epOk').onclick = async (e) => {
+    e.preventDefault();
+    const name = $('epName').value.trim();
+    const root = $('epRoot').value.trim();
+    if (!name) return toast('给项目起个名字');
+    if (!root) return toast('项目目录不能空 —— AI 要在这儿干活');
+    try {
+      const d = await api('/api/projects/' + encodeURIComponent(p.id), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, root }),
+      });
+      // 写回内存
+      const saved = d?.project;
+      if (saved) {
+        const i = (S.projects ?? []).findIndex((x) => x.id === saved.id);
+        if (i >= 0) S.projects[i] = { ...S.projects[i], ...saved };
+        p.name = saved.name ?? name;
+        p.root = saved.root ?? root;
+      } else {
+        p.name = name;
+        p.root = root;
+      }
+      // 同步详情头部（标题 + 目录 pill）
+      const box = $('projDetail');
+      if (box) {
+        const b = box.querySelector('.fixed-head .head-title > b');
+        if (b) {
+          b.firstChild && b.firstChild.nodeType === 3
+            ? (b.firstChild.nodeValue = p.name)
+            : b.insertBefore(document.createTextNode(p.name), b.firstChild);
+        }
+        const rootPill = box.querySelector('.fixed-head .copy-pill');
+        if (rootPill) {
+          rootPill.textContent = p.root;
+          rootPill.dataset.path = p.root;
+          rootPill.dataset.label = p.root;
+        }
+      }
+      // 同步左栏那一行的名字
+      const items = $('listBody')?.querySelectorAll('[data-proj-sel]') ?? [];
+      items.forEach((el) => {
+        if (el.dataset.projSel !== p.id) return;
+        const b = el.querySelector('.line1 b');
+        if (b) b.firstChild && b.firstChild.nodeType === 3
+          ? (b.firstChild.nodeValue = p.name)
+          : b.insertBefore(document.createTextNode(p.name), b.firstChild);
+      });
+      dlg.close();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  };
+  dlg.showModal();
+  setTimeout(() => $('epName').focus(), 50);
 }

@@ -1330,7 +1330,6 @@ fn service_alive(port: u16) -> bool {
 /// （2026-10-22 QA 实测，原因写在 `offline.html` 文件头）。所以兜底页里没有「重试」按钮，
 /// 只在 flip 时导航。
 fn watch_service(win: tauri::WebviewWindow, app_url: tauri::Url, port: u16) {
-    let target = app_url.as_str().to_string();
     eprintln!("[壳] 健康巡检开始：每 {}s 探一次 127.0.0.1:{port}", HEALTH_INTERVAL.as_secs());
 
     std::thread::spawn(move || {
@@ -1383,7 +1382,7 @@ fn watch_service(win: tauri::WebviewWindow, app_url: tauri::Url, port: u16) {
                 "[壳] 控制面连续 {} 次探不通（127.0.0.1:{port}）—— 换成本地兜底页，开始自动恢复",
                 misses
             );
-            let url = match offline_page(&target).parse::<tauri::Url>() {
+            let url = match offline_page().parse::<tauri::Url>() {
                 Ok(url) => url,
                 // 拼不出来基本只可能是 percent-encoding 出了问题；窗口保持原状，下一轮重新累计再试
                 Err(e) => {
@@ -1427,11 +1426,9 @@ fn watch_service(win: tauri::WebviewWindow, app_url: tauri::Url, port: u16) {
 ///   · 换成自定义协议 origin 能救回交互能力，但要引入协议注册 + ACL + 一条只有真机才能
 ///     验证的加载路径。为一个按钮换来一份没人验证过的机制，不划算。
 ///
-/// 占位符替换不做 HTML 转义：`target` 是我们自己拼的 `http://127.0.0.1:<port>`
-/// （局域网模式下多一个 `?token=<百分号编码>`），不含引号与尖括号。
-fn offline_page(target: &str) -> String {
+/// 占位符替换不做 HTML 转义：`APP_VERSION` 是我们自己写死的版本号，不含引号与尖括号。
+fn offline_page() -> String {
     let html = OFFLINE_HTML
-        .replace("__BANDI_TARGET__", target)
         .replace("__BANDI_VERSION__", APP_VERSION);
     format!("data:text/html;charset=utf-8,{}", pct(&html))
 }

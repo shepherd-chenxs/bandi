@@ -20,8 +20,6 @@ import { controlUrl } from './agent-auth.mjs';
 import { can, roleOf } from './roles.mjs';
 import { rolePackBlock } from './roles/pack.mjs';
 import { shouldRotate } from './session-budget.mjs';
-// 本轮方法论内联（2026-11-22）：按任务文本匹配，命中的技能正文直接放进任务
-import { planSkillInline } from './skill-inline.mjs';
 // 岗位判据（2026-11-22）：手册里能核对的那几条，每轮进合同、收尾由 criteria-audit 核
 import { criteriaFor } from './role-criteria.mjs';
 
@@ -35,8 +33,8 @@ import {
   platformContractBlock,
   repoBriefBlock,
   gitStateBlock,
+  guessDeliveryKind,
   taskContractBlock,
-  constitutionBlock,
   stylePrefBlock,
   buildDirectTask,
   skillsBlock,
@@ -53,7 +51,6 @@ export {
   gitStateBlock,
   guessDeliveryKind,
   taskContractBlock,
-  constitutionBlock,
   buildDirectTask,
   attsBlock,
   skillsBlock,
@@ -291,13 +288,8 @@ export function buildGroupTask({ thread, member, trigger, contextMessages, first
 
   if (firstTime) {
     lines.push(`你在一个项目群里。群名：${thread.title}`, '');
-    // 宪法同样排在身份之前（同 buildDirectTask，见 constitutionBlock 注释）
-    lines.push(constitutionBlock({ roleKey }));
-    // 岗位手册（2026-11-22）：随岗位固定、用户不可见，位置同宪法（排在身份之前）
-    const packBlock = rolePackBlock(roleKey);
-    if (packBlock) lines.push(packBlock, '');
+    // 岗位手册 + 技能清单 + 宪法：2026-12-06 起不再注入（运行时原生就能做好）
     lines.push('你的职责与身份设定如下（后续对话请一直保持）：', (member.instructions ?? '').trim(), '');
-    if (skillLines.length) lines.push(...skillsBlock(skillLines));
     if (connLines.length) lines.push(...connectionsBlock(connLines));
     if (brief) lines.push(brief, '');
   }
@@ -410,6 +402,20 @@ function ensureDispatchable(member, opts = {}) {
 }
 
 /**
+ * **轻量轮次判据**（2026-12-06）：短句 + 无卡/流程/项目 + answer（或判不了）+ 不含代码词。
+ * 只决定"要不要注入仓库地图 / git 状态 / PM 统筹块"，不改变权限、交付或验收。
+ * 判据故意保守：出现代码/仓库/部署类词，或超过 80 字，一律按完整轮次走。
+ * 导出是给冒烟钉边界用的 —— 改词表时冒烟会红，别只改这里。
+ */
+export function isSimpleChatTrigger({ text, card = null, taskId = null, projectId = null, hasWorkflow = false } = {}) {
+  const s = String(text ?? '').trim();
+  if (!s || s.length > 80 || card || taskId || projectId || hasWorkflow) return false;
+  const kind = guessDeliveryKind(s);
+  if (kind !== 'answer' && kind !== null) return false;
+  return !/(代码|仓库|git|repo|提交|分支|PR|pull|commit|merge|文件|目录|源码|报错|bug|部署|运行|启动|接口|api|数据库|服务|版本|日志)/i.test(s);
+}
+
+/**
  * 从"目标已定、闸已过"到"起跑"的公共段：目录派活与排队补派共用，谁也不许另写一份。
  * `trigger` 是已落库的触发消息（主路径刚 addMessage 的；补派是按 rowid 取回来的原消息）。
  *
@@ -446,9 +452,9 @@ function startMemberRun(thread, member, opts, trigger) {
    */
   const p = store.getPersona(member.personaId);
   let brief = [
-    p?.builtin ? steward.stewardBrief() : '',
+    p?.id === steward.STEWARD_ID ? steward.stewardBrief() : '',
     p && can(p, 'card.create') ? pmCardBrief() : '',
-    skillOpsBrief(),
+    // 2026-12-06 砍 skillOpsBrief：跟当前任务无关的平台元信息，每轮白烧 token
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -579,13 +585,27 @@ function startMemberRun(thread, member, opts, trigger) {
   // 他名下未完的卡：问进度时先看这里（2026-11-09 P3a，跨会话也不丢上下文）
   const myTasks = store.listMyOpenTasks(member.personaId, 5);
   /*
+   * **轻量轮次**（2026-12-06 省 token）：一句「现在几点了 / 你好」、没有卡 / 流程 / 项目，
+   * 形态是 answer（或判不了）、又不含代码词 —— 这类轮次不需要仓库地图、git 状态、
+   * PM 统筹块。三块加起来 2~4k 字，是每轮固定开销里最不值的那部分；判据故意保守：
+   * 只要出现代码 / 仓库 / 部署类的词，就照旧全量注入，宁可多花也不答偏。
+   */
+  const simpleChat = isSimpleChatTrigger({
+    text: trigger.text,
+    card: opts.card,
+    taskId: opts.taskId,
+    projectId: opts.projectId,
+    hasWorkflow: !!workflowTask,
+  });
+  /*
    * 岗位判据（2026-11-22）：平台级红线 + 手册 `## 判据` 段，每轮进合同。
    * 取岗位 key 用 persona（群成员身上也带了一份，兜底用它）—— 与首轮注入手册同一口径，
    * 别在这里另判一次"他是什么岗"。
    */
   const criteria = criteriaFor(p?.roleKey ?? member.roleKey ?? '');
-  // 统筹职责（2026-11-11）：只给有建卡权限的岗位（项目经理）——每轮都注入，见 pmDispatchBlock
-  const pmBlock = p && can(p, 'card.create') ? pmDispatchBlock({ persona: p, thread, project }) : '';
+  // 统筹职责（2026-11-11）：只给有建卡权限的岗位（项目经理）——每轮都注入，见 pmDispatchBlock；
+  // 轻量轮次（问时间 / 打招呼）用不上派卡口径，跳过。
+  const pmBlock = p && can(p, 'card.create') && !simpleChat ? pmDispatchBlock({ persona: p, thread, project }) : '';
   /*
    * **不变量拆分**（2026-11-15，借鉴 Cumora 的 out-of-band standing prompt）：
    * 平台契约 + PM 统筹块是**每轮一模一样**的不变量，却一直混在任务文本里 ——
@@ -594,55 +614,25 @@ function startMemberRun(thread, member, opts, trigger) {
    * codex 没有等价 flag，由 runs 按族原样拼回（行为不变）。
    * 动态部分（本轮活 / 台账 / 卡 / 风格）照旧走任务文本。
    */
-  // 仓库地图：不给它结构，它每次都要从 0 摸一遍（2026-11-19 两次"只会查、不会答"的实报）
-  const repoBrief = repoBriefBlock(member.cwd || repoRoot);
+  // 仓库地图：不给它结构，它每次都要从 0 摸一遍（2026-11-19 两次"只会查、不会答"的实报）。
+  // 轻量轮次（问时间 / 打招呼）跳过 —— 省 ~2k 字，真要查文件它自己会 glob/read。
+  const repoBrief = simpleChat ? '' : repoBriefBlock(member.cwd || repoRoot);
   /*
    * 仓库状态（2026-11-19 六改）：雇主问「本地和仓库一致吗 / 要不要建 PR」，
    * 它拿"工作区干净 + 与同名分支同步 + 没 open PR"答了"一致"，而分支上躺着一个没进 main 的提交。
    * 这三样都回答不了那个问题 —— 所以平台自己算好领先/落后几个提交，直接摆在它眼前（见 gitStateBlock）。
+   * 轻量轮次跳过；"仓库 / git / 分支"这类词命中时 simpleChat 已为 false，不会误伤。
    */
-  const gitState = gitStateBlock(member.cwd || repoRoot);
+  const gitState = simpleChat ? '' : gitStateBlock(member.cwd || repoRoot);
   const standing = [platformContractBlock(), repoBrief, gitState, pmBlock].filter(Boolean).join('\n\n');
   const contractBlock = taskContractBlock({ card: opts.card, workflow: workflowTask, project, tasks: myTasks, criteria });
   /*
-   * **本轮方法论内联**（2026-11-22，三个缺口的第一步）。
-   *
-   * 技能正文原先只给路径，让模型自己 Read —— 但续接的会话里连清单都没有，
-   * 读不读全凭自觉，事后也只能翻 run_events 看它读过没有。这里改成：**按这一轮的任务文本匹配**，
-   * 命中的那几份正文直接内联进任务（匹配表与边界见 skill-inline.mjs）。
-   *
-   * 匹配依据用「雇主原话 + 卡标题/描述 + 流程本步要求」，**不含群聊历史** ——
-   * 历史里随便一句"报错"就会把排障方法论塞进一条问进度的消息里，那是噪声不是帮助。
-   * （这里的"依据"是**匹配**用的，别和上面的岗位判据混：判据是收尾核对用的。）
+   * 2026-12-06 砍技能内联与长期记忆召回：运行时原生就能自主规划，平台按任务文本匹配注入
+   * 方法论 / 记忆反而烧 token，还容易劫持运行时的思路。matchText、skillInline 与那个
+   * 调试开关一并删除，不再留"开关还引用未定义变量"的半截代码。
    */
-  const matchText = [
-    trigger.text,
-    opts.card?.title,
-    opts.card?.description,
-    workflowTask?.nodeName,
-    workflowTask?.detail,
-  ]
-    .filter(Boolean)
-    .join('\n');
-  const skillInline = planSkillInline(matchText, skillNames);
-  /*
-   * 回复风格块也会内联一份技能正文（stylePrefBlock → REPLY_STYLES[].skill）。
-   * 同一份正文在一条任务里出现两遍既费 token 又会被模型当成两件事，所以这里把风格那份排掉。
-   */
-  const styleSkill = REPLY_STYLES.find((x) => x.id === replyStyle())?.skill ?? '';
-  const inlinePicked = skillInline.picked.filter((s) => s.name !== styleSkill);
-  /*
-   * **长期记忆**（2026-11-22 缺口①；2026-11-23 补事实层与召回）。
-   * 位置在"这轮要干什么"（task）之后、"附件/风格/方法"之前 —— 先知道活是什么，再看
-   * "我以前在这台机器上栽在哪"，比把它堆在最前面更相关（见 experience.mjs 的配额与取舍）。
-   * 用同一份 `matchText` 做召回：和本轮任务不沾边的口径/坑/事实不该占他的注意力。
-   */
-  const expBlock = memoryBlock({
-    personaId: member.personaId,
-    query: matchText,
-    root: member.cwd || repoRoot,
-  });
-  const fullTask = [cardBlock, task, expBlock, attBlock, stylePrefBlock(), inlineSkillsBlock(inlinePicked), contractBlock]
+  const expBlock = '';
+  const fullTask = [cardBlock, task, attBlock, stylePrefBlock(), contractBlock]
     .filter(Boolean)
     .join('\n\n');
 
@@ -665,25 +655,11 @@ function startMemberRun(thread, member, opts, trigger) {
     from: opts.fromPersonaId ?? null,
     triggerRowid: trigger.rowid,
   });
-  /*
-   * 内联了哪几份、为什么 —— 落日志。
-   * 这一步是缺口三的**最小兑现**：不靠模型自述、不靠事后翻工具事件，注入这件事本身有账。
-   * （要进界面/看板的话再加一列，别在 run_events 里插 seq，那会撞事件流。）
-   */
-  if (inlinePicked.length) {
-    console.log(
-      `[技能注入] ${run.id} ${member.name ?? member.personaId} ← ` +
-        inlinePicked.map((s) => `${s.name}(${s.chars}字·${s.hits.join('/')})`).join('、'),
-    );
-  }
   // 经验簿注入也留一行账（注了什么、多长）—— 空着不印，免得日志里一堆"0 条"
   if (expBlock) {
     console.log(
       `[经验簿注入] ${run.id} ${member.name ?? member.personaId} ← ${expBlock.length} 字`,
     );
-  }
-  if (process.env.BANDI_SKILL_INLINE_DEBUG === '1') {
-    for (const s of skillInline.skipped) console.log(`[技能注入] ${run.id} 跳过 ${s.name}：${s.reason}`);
   }
   markBatch(trigger.rowid, [member.personaId]);
   return run;

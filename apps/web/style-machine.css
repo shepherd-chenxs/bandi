@@ -123,6 +123,10 @@
 /* 卡片网格：auto-fill 自适配列宽 —— 宽屏一行 3~4 张，窄屏自动换行（同 .wb-grid 的思路） */
 .expert-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
                gap: 12px; justify-content: start; }
+/* 专家分区（2026-12-05 按部门分组）：每节一个小标题 + 一组卡片 */
+.expert-section + .expert-section { margin-top: 28px; }
+.expert-section-title { font-size: 13px; font-weight: 600; color: var(--text);
+                        padding: 0 2px 10px; letter-spacing: .3px; }
 .expert-card { display: flex; flex-direction: column; gap: 10px; padding: 14px;
                border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
 .expert-top { display: flex; align-items: center; gap: 10px; min-width: 0; }

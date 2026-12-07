@@ -26,6 +26,7 @@
 import { handleEvents } from './events.mjs';
 import { handleConversation } from './conversation.mjs';
 import { handlePersona } from './persona.mjs';
+import { handleRoles } from './roles.mjs';
 import { handleAgentCards } from './agent-cards.mjs';
 import { handleAgentDeliver } from './agent-deliver.mjs';
 import { handleAgentFiles } from './agent-files.mjs';
@@ -59,6 +60,8 @@ export const CHAIN = [
   { id: 'events', handle: handleEvents, note: '全局 SSE（/api/events）—— 长命连接，链头' },
   { id: 'conversation', handle: handleConversation, note: '会话详情与发消息' },
   { id: 'persona', handle: handlePersona, note: '数字员工' },
+  // 员工权限查询（2026-12-06）：PERMISSIONS 人话清单 + ROLES 岗位表 + 运行钥匙 API 路径清单
+  { id: 'roles', handle: handleRoles, note: '员工权限 / 岗位 / 运行钥匙 API 查询' },
 
   // ── 员工"工作证"通道：自成一套身份（run token），不能跟在别的鉴权后面
   { id: 'agent-cards', handle: handleAgentCards, note: '建卡通道（X-Bandi-Run-Token）' },

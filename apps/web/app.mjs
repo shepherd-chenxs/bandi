@@ -142,7 +142,8 @@ document.addEventListener('click', (e) => {
 //    右沿、但挂在 body 下 —— 不跳过的话，点卡的瞬间面板先被收走，卡成了孤儿（2026-11-24）。
 document.addEventListener('click', (e) => {
   if (openCombo && e.target.isConnected && !e.target.closest('.combo')
-      && !e.target.closest?.('#ctxMenu') && !e.target.closest?.('#ctxScrim')) openCombo.close();
+      && !e.target.closest?.('#ctxMenu') && !e.target.closest?.('#ctxScrim')
+      && !e.target.closest?.('.dt-portal') && !e.target.closest?.('.combo-portal')) openCombo.close(); // 日期/查询条浮层挂在 body 下，点它内部不算"点外面"
 });
 
 
@@ -199,11 +200,9 @@ window.addEventListener('pagehide', () => { if (detailSave.flush) detailSave.flu
 
 
 
-/* 点别处就把筛选/列设置弹层收起来（点层内不关：多选得能连着点） */
+/* 点别处就把「列设置」弹层收起来（点层内不关）。筛选 2026-12-05 已搬进右侧固定栏，不再有弹层 */
 document.addEventListener('click', (e) => {
   if (e.target?.closest?.('.kbf')) return;
-  const pop = $('kbFilterPop');
-  if (pop && !pop.hidden) pop.hidden = true;
   const setPop = $('kbColsSetPop');
   if (setPop && !setPop.hidden) setPop.hidden = true;
 });
@@ -211,8 +210,8 @@ document.addEventListener('click', (e) => {
 
 
 /**
- * Esc = 逐级往后退（清搜索词 → 二级退一级 → 收起），跟点「返回」同一条路。
- * 只在弹层开着时接管；层没开就什么都不做，别抢别处对话框的 Esc。
+ * Esc = 逐级往后退（清搜索词 → 二级退一级），跟点「返回」同一条路。
+ * 右侧栏的筛选一直摊着、没有"收起"这一步，所以只在二级 / 有搜索词时才接管。
  */
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
@@ -223,19 +222,18 @@ document.addEventListener('keydown', (e) => {
     $('kbColsSetBtn')?.focus();
     return;
   }
-  const pop = $('kbFilterPop');
-  if (!pop || pop.hidden) return;
+  if (!S.kbPane && !S.kbSearch) return;
   e.stopPropagation();
   if (S.kbSearch) {
     // 搜索词先清（焦点在搜索框时这一下由输入框自己吃掉，走不到这儿）
     S.kbSearch = '';
+    const q = $('kbFilterSearch');
+    if (q) q.value = '';
     kbRepaintRows();
-  } else if (S.kbPane) {
+  } else {
     S.kbPane = '';
     kbRepaint();
-    $('kbFilterBtn')?.focus();
-  } else {
-    pop.hidden = true;
+    $('kbSideFilter')?.querySelector('[data-kbf-dim]')?.focus();
   }
 });
 

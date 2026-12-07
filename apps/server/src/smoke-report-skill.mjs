@@ -54,7 +54,6 @@ console.log('\n③ 岗位默认挂载（不需要人工去技能库点）');
 // 2026-11-11 Phase 3：技能清单从专家包搬到**岗位**上（roles.mjs），雇佣/同步时自动挂载。
 // 2026-11-22：岗位方法论搬去 roles/packs/，通用技能包只剩跨岗位技能（bandi-report 仍在）。
 check('PM 岗位技能包里有 bandi-report', /key: 'pm'[\s\S]*?skills: \[[^\]]*'bandi-report'/.test(roles), '');
-check('助理岗位技能包里有 bandi-report', /key: 'assistant'[\s\S]*?skills: \[[^\]]*'bandi-report'/.test(roles), '');
 check('专家包不再各写一份技能清单（单一来源在 roles.mjs）', !/^\s*skills: \[/m.test(experts), '');
 
 console.log('\n④ 平台注入与 PM 技能都指向它（一处维护）');
@@ -63,9 +62,10 @@ console.log('\n④ 平台注入与 PM 技能都指向它（一处维护）');
  * dispatch.platformContractBlock —— 所有员工每轮都拿得到，不再分岗位、不再靠首轮。
  */
 check('每轮契约由 dispatch 统一产出（platformContractBlock）', /platformContractBlock/.test(dispatchSrc));
-// P5 后第 1 条先判交付形态（问答/做事），"已做完"这类汇报措辞挪进了任务合同的做事分支
-check('契约含结论 / 不空转 / Next 禁令 / 交付形态',
-  /结论/.test(contractSrc) && /不空转/.test(contractSrc) && /Next:/.test(contractSrc) && /交付形态/.test(contractSrc));
+// 2026-12-06：平台契约从 14 条方法论收敛成 4 条业务红线；这里只钉红线还在，
+// 汇报格式（结论 / 不空转 / Next 禁令）已交回运行时与 bandi-report 技能本身。
+check('契约仍是业务红线（交付标记 / @群主 / 说人话 / 禁杀 node）',
+  /\[完成\]/.test(contractSrc) && /@ 群主/.test(contractSrc) && /说人话/.test(contractSrc) && /按进程名杀/.test(contractSrc));
 check('契约指向 bandi-report（全文入口，不重复长文）', /bandi-report/.test(contractSrc) && /bandi-report/.test(pmSkill));
 // P5 压缩了运行钥匙提醒（操作说明只留怎么用钥匙；建卡/改卡口径在 PM 首轮 brief 与 PM 技能里）
 check('运行钥匙提醒只讲怎么用钥匙（不重复汇报/建卡口径）', /BANDI_RUN_TOKEN/.test(runsSrc) && /E2056/.test(runsSrc) && !/汇报（每轮都算/.test(runsSrc) && !/查台账：问进度/.test(runsSrc));

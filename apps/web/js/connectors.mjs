@@ -1980,6 +1980,8 @@ export const CRUMB_GO = {
   // 带 arg 就是"项目清单里选中它"（面包屑里点某个项目的名字回到它的详情页）
   projects: (id) => openProjectsPage(id ?? undefined),
   board: () => openTaskBoard(),
+  // 任务一级栏：点面包屑回到全局面板（2026-12-05 任务升成一级栏，跟 workbench 并列）
+  tasks: () => { setNav('tasks', { skipOpen: true }); return openTaskBoard(); },
   // 这台机器页（旧的设备详情页 / CLI 详情页已撤，都回到这里）
   devices: () => renderMachinePage(),
   device: () => renderMachinePage(),

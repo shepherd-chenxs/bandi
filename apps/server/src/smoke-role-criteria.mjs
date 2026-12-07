@@ -117,8 +117,9 @@ console.log('\n⑤ 接线：判据进契约、收尾核对挂在台账核对之�
   check('没有判据 → 契约不长一个字', criteriaLines([]).length === 0);
 
   const contract = taskContractBlock({ criteria: dev });
-  check('taskContractBlock 接得住 criteria', /本岗判据/.test(contract) && /npm test/.test(contract));
-  check('判据排在验收之前（比验收更硬）', contract.indexOf('本岗判据') < contract.indexOf('- 验收：'));
+  // 2026-12-06：岗位判据不再注入任务合同（运行时原生收尾），但判据引擎与收尾核对仍保留。
+  check('taskContractBlock 不再接 criteria（交还运行时）', !/本岗判据/.test(contract));
+  check('判据不再混进任务文本（连示例命令都不出现）', !/npm test/.test(contract));
 
   const dispatchSrc = read('apps/server/src/dispatch.mjs');
   const serverSrc = read('apps/server/src/server.mjs');

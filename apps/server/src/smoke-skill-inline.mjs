@@ -83,26 +83,17 @@ console.log('\n④ 边界：注入只教"怎么做"，不决定"交什么"');
   check('没命中就完全不出这一块（任务不长一个字）', inlineSkillsBlock([]) === '' && inlineSkillsBlock(null) === '');
 }
 
-console.log('\n⑤ 接线：派活链路真的用上了');
+console.log('\n⑤ 接线：2026-12-06 已从派活链路摘除（纯函数保留，防止误接回）');
 {
   const dispatchSrc = read('apps/server/src/dispatch.mjs');
   const contractSrc = read('apps/server/src/dispatch/contract.mjs');
-  check('dispatch 组装前先 planSkillInline', /const skillInline = planSkillInline\(/.test(dispatchSrc));
-  const matchTextBlock = dispatchSrc.slice(
-    dispatchSrc.indexOf('const matchText'),
-    dispatchSrc.indexOf('planSkillInline(matchText'),
-  );
-  check(
-    '判据含雇主原话 + 卡标题/描述',
-    /trigger\.text/.test(matchTextBlock) &&
-      /opts\.card\?\.title/.test(matchTextBlock) &&
-      /opts\.card\?\.description/.test(matchTextBlock),
-  );
-  check('长期记忆召回与技能内联共用同一份 matchText', /planSkillInline\(matchText, skillNames\)/.test(dispatchSrc));
+  check('dispatch 不再调 planSkillInline', !/planSkillInline\(/.test(dispatchSrc));
+  check('长期记忆 / 内联的共用 matchText 已随对象删除', !/planSkillInline\(matchText/.test(dispatchSrc));
   check('不含群聊历史（避免"报错"两字把排障塞进问进度）', !/planSkillInline\(\s*context/i.test(dispatchSrc));
-  check('fullTask 里内联块排在合同之前', /inlineSkillsBlock\(inlinePicked\), contractBlock/.test(dispatchSrc));
-  check('与回复风格内联的那份去重（同一条任务里不出现两遍）', /s\.name !== styleSkill/.test(dispatchSrc));
-  check('注入了哪几份落日志（缺口三的最小账）', /\[技能注入\]/.test(dispatchSrc));
+  check('fullTask 不再拼内联块', !/inlineSkillsBlock\(inlinePicked\), contractBlock/.test(dispatchSrc));
+  check('去重逻辑随内联块删除', !/s\.name !== styleSkill/.test(dispatchSrc));
+  check('dispatch 不再引用 skill-inline 模块（无半截 import）', !/from '\.\/skill-inline\.mjs'/.test(dispatchSrc));
+  check('技能注入的调试日志已随链路删除', !/\[技能注入\]/.test(dispatchSrc));
   check('清单措辞改成"没给正文的才去读"', /那些不用再去读文件/.test(contractSrc) && /没给正文的，需要时按路径读/.test(contractSrc));
   check('内联块从 contract.mjs 导出、dispatch 再导出（barrel 不变）', /export function inlineSkillsBlock/.test(contractSrc) && /inlineSkillsBlock,/.test(dispatchSrc));
   check('旧清单块仍在（渐进披露没被删掉）', /export function skillsBlock/.test(contractSrc) && /export function inlineSkillsBlock/.test(contractSrc));

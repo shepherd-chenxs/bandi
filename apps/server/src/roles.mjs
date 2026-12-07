@@ -87,9 +87,6 @@ export const ROLES = [
   { key: 'repo-keeper', name: '仓库管家', kind: 'expert', permissions: ['repo.deliver'],
     playbook: 'repo-keeper',
     skills: ['bandi-git', 'verification-before-completion'] },
-  { key: 'assistant', name: '助理', kind: 'builtin', permissions: [],
-    playbook: 'assistant',
-    skills: ['bandi-report'] },
   { key: 'steward', name: '系统管家', kind: 'builtin', permissions: [],
     playbook: 'steward',
     skills: [] },
@@ -155,7 +152,6 @@ const LEGACY_ROLE_KEYS = {
   '文案策划': 'copywriter',
   '短视频编导': 'director',
   '仓库管家': 'repo-keeper',
-  '助理': 'assistant',
   '系统管家': 'steward',
   // 简写别名：存量自由文本里出现过「研发」「架构」这类写法（冒烟里也有）
   '研发': 'dev',

@@ -282,9 +282,9 @@ export function setRoute(view, params = {}) {
 export async function restorePlace() {
   const p = readPlace();
   // 跟页面无关的界面状态先还原（看板筛选）
-  if (Array.isArray(p?.kbStatuses)) S.kbFilter.statuses = p.kbStatuses.filter((x) => typeof x === 'string');
+  // 2026-12-05：状态 / 项目两维的筛选入口已从右侧栏撤掉（状态统计行、顶部项目下拉在上面已经有了），
+  // 不再还原 —— 旧记录里残留的勾选要是还生效，就成了"看不见却把卡筛掉"的幽灵过滤器。
   if (Array.isArray(p?.kbAssignees)) S.kbFilter.assignees = p.kbAssignees.filter((x) => typeof x === 'string');
-  if (Array.isArray(p?.kbProjects)) S.kbFilter.projects = p.kbProjects.filter((x) => typeof x === 'string');
   if (Array.isArray(p?.kbSources)) S.kbFilter.sources = p.kbSources.filter((x) => typeof x === 'string');
   if (Array.isArray(p?.kbHiddenCols)) S.kbHiddenCols = p.kbHiddenCols.filter((x) => typeof x === 'string');
   // 「只看我的 / 全量」：没存过（老位置记录）就按默认「只看我的」

@@ -1041,9 +1041,45 @@ export function removePersona(personaId) {
   }
 }
 
+/**
+ * 内置管家并入专家库后的 id 搬家（2026-12-06）：老库里他顶着 `p-xier` / `p-cuilaosan`，
+ * 现在统一 `p-expert-zhangsan`。apps 是 personaId → 配置，links 的 key 是
+ * `${chatId}:${personaId}` —— 两个文件里的旧 key 一起改指新 id，幂等（旧 key 不在就不写）。
+ * 只在现任存在时搬：全新库没那个人，别凭空造出一份配置。
+ */
+function migrateStewardPersonaId() {
+  const to = STEWARD_ID;
+  if (!store.getPersona(to)) return;
+  const from = ['p-xier', 'p-cuilaosan'].filter((id) => id !== to);
+
+  const apps = readApps();
+  let appsChanged = false;
+  for (const old of from) {
+    if (!(old in apps)) continue;
+    if (to in apps) delete apps[old];
+    else { apps[to] = apps[old]; delete apps[old]; }
+    appsChanged = true;
+  }
+  if (appsChanged) writeApps(apps);
+
+  const links = readJson(linksFile());
+  let linksChanged = false;
+  const next = { ...links };
+  for (const [key, val] of Object.entries(links)) {
+    const i = key.lastIndexOf(':');
+    if (i < 0 || !from.includes(key.slice(i + 1))) continue;
+    const fresh = `${key.slice(0, i + 1)}${to}`;
+    if (!(fresh in next)) next[fresh] = val;
+    delete next[key];
+    linksChanged = true;
+  }
+  if (linksChanged) writeJson(linksFile(), next);
+}
+
 /** 开机同步（server.mjs 启动时调一次）：先做一次性迁移，再把所有开着"自启"的员工逐个拉起。
  *  起不来只 warn 不拦启动 —— 通道是外部的，班底该照常开张 */
 export function bootSync() {
+  migrateStewardPersonaId();
   migrateLegacyConfig();
   const apps = readApps();
   for (const [personaId, cfg] of Object.entries(apps)) {

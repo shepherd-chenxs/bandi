@@ -498,7 +498,7 @@ export function startRun({ thread, member, task, standing = null, watermark = 0,
     );
   }
   const agentTask =
-    (cred ? `${baseTask}\n\n${runCredentialBrief(can(store.getPersona(personaId), 'card.create'))}` : baseTask) +
+    (cred ? `${baseTask}\n\n${runCredentialBrief({ pm: can(persona, 'card.create'), persona })}` : baseTask) +
     // 真发了 git 能力才说 —— 没说等于让它继续以为"代码动作归平台、我推不了"
     (Object.keys(gitEnv).length ? `\n\n${gitAbilityBrief()}` : '') +
     (sandboxBlocked

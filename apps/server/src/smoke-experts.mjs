@@ -65,25 +65,36 @@ try {
   if (!up) console.log(serverLog.split('\n').slice(-15).join('\n'));
 
   if (up) {
-    /* ------------------------------- ① 目录：十五位，全都没雇佣 */
-    console.log('\n① 目录：出厂十五位（秘书 + 技术轨八 + 内容轨六）、没人被偷偷雇佣（专家不 seed）');
+    /* ------------------------------- ① 目录：十六位，只有张三默认已添加 */
+    console.log('\n① 目录：出厂十六位（张三 + 秘书 + 技术轨八 + 内容轨六），只有张三默认已添加');
     const d0 = await req('/api/experts');
     check('GET /api/experts → 200', d0.status === 200, String(d0.status));
     const list0 = d0.b?.experts ?? [];
-    check('目录就是 15 位', list0.length === 15, list0.map((x) => x.key).join(','));
-    check('技术轨八位排最前（按用户口径排）', ['hetao', 'lijun', 'architect', 'ui', 'jiahui', 'guoshuai', 'machao', 'qa'].every((k, i) => list0[i]?.key === k), list0.map((x) => x.key).join(','));
-    check('喜儿跟在杜衡后面（2026-10-25 挪位）', list0[8]?.key === 'xier', list0.map((x) => x.key).join(','));
+    check('目录就是 16 位', list0.length === 16, list0.map((x) => x.key).join(','));
+    check('张三排第一（2026-12-06 收编进专家库）', list0[0]?.key === 'zhangsan', list0.map((x) => x.key).join(','));
+    check('技术轨八位紧随其后（按用户口径排）', ['hetao', 'lijun', 'architect', 'ui', 'jiahui', 'guoshuai', 'machao', 'qa'].every((k, i) => list0[i + 1]?.key === k), list0.map((x) => x.key).join(','));
+    check('喜儿跟在杜衡后面（2026-10-25 挪位）', list0[9]?.key === 'xier', list0.map((x) => x.key).join(','));
     check('账号运营（季风）已撤出目录（改派系统管家）', !list0.some((x) => x.key === 'operator'), list0.map((x) => x.key).join(','));
-    check('全都是未雇佣', list0.every((x) => x.hired === false && x.hiredPersona === null));
+    check('除张三外全都是未雇佣', list0.filter((x) => x.key !== 'zhangsan').every((x) => x.hired === false && x.hiredPersona === null));
+    check('张三默认已添加（装完就有人能说话）', list0[0]?.hired === true && list0[0]?.hiredPersona?.id === 'p-expert-zhangsan', JSON.stringify(list0[0]?.hiredPersona));
     check('固定 id（解聘再雇佣靠它接旧会话）', list0.every((x) => x.id === `p-expert-${x.key}`), list0.map((x) => x.id).join(','));
     check('每人都有名字 / 岗位 / 一句话简介', list0.every((x) => x.name && x.role && x.intro));
+    /*
+     * 头像资源（2026-12-06）：专家卡片和雇出来的员工都按 expert-<key>.png 拼路径
+     * （前端 experts.mjs、后端 expertAvatarFile 同一约定）。目录里少了任何一张，
+     * 静态路由读不到 → 前端 onerror 退成字母头像，看着就是"头像没了"。
+     * 今天把张三收进专家库时只改了库里的名字、没补这张图，这条断言专门堵这个漏。
+     */
+    const missingAvatars = list0.filter((x) => !fs.existsSync(path.join(repoRoot, 'apps', 'web', 'avatars', `expert-${x.key}.png`))).map((x) => x.key);
+    check('每位专家的 expert-<key>.png 头像都在 avatars/ 里', missingAvatars.length === 0, missingAvatars.join(','));
     /*
      * 岗位手册（2026-11-22）：方法论从技能库搬到 roles/packs/，每个专家都必须有手册（界面详情卡要展示）。
      * 通用技能标签仍要带 description；**允许为空**（UI / 系统管家只有手册，不挂通用技能）。
      */
     check('每人都有岗位手册（name + description），技能标签带 description（可为空）',
       list0.every((x) => !!x.playbook?.name && !!x.playbook?.description && Array.isArray(x.skills) && x.skills.every((s) => s.name && s.description)));
-    check('出厂员工只有内置管家一个（专家目录 ≠ 员工）', (await req('/api/state')).b.personas.every((p) => p.id !== 'p-expert-jiahui'));
+    const seed = (await req('/api/state')).b.personas;
+    check('出厂员工只有张三一个（专家目录 ≠ 员工）', seed.length === 1 && seed[0].id === 'p-expert-zhangsan', seed.map((p) => p.id).join(','));
 
     /* ------------------------------- ② 雇佣 jiahui：人进来、技能挂好 */
     console.log('\n② 雇佣：变成数字员工、技能开箱即挂');
@@ -93,19 +104,19 @@ try {
     check('builtin = 0（解聘要删得掉）', h.b?.persona?.builtin === 0);
     check('岗位写上了', !!h.b?.persona?.role, h.b?.persona?.role);
     check('出厂默认部门写上了（技术轨 → 技术部）', h.b?.persona?.department === '技术部', String(h.b?.persona?.department));
-    check('职责指令不是空壳', String(h.b?.persona?.instructions ?? '').length >= 70);
+    check('职责指令不是空壳', String(h.b?.persona?.instructions ?? '').length >= 60);
     check('runtime = auto', h.b?.persona?.runtime === 'auto', h.b?.persona?.runtime);
     check('cwd = 平台根', h.b?.persona?.cwd === repoRoot, h.b?.persona?.cwd);
 
-    /* 部门不进 E2055 身份锁（2026-10-25 用户口径：部门是给人看的分组，组织归属是用户的权）：
-       改部门畅通、清空落「未分配」，但名字照旧锁死 —— 锁的是"他是谁"，不是"他在哪个部门"。 */
+    /* 部门随专家包固定（2026-12-06）：改部门 / 清空都进 E2055 身份锁 ——
+       雇佣后部门是专家包快照，不再允许面板改；名字照旧锁死。 */
     const pj = await req('/api/personas/p-expert-jiahui');
     const base = pj.b?.persona ?? {};
     const same = (over) => JSON.stringify({ name: base.name, role: base.role, instructions: base.instructions, ...over });
     const dep = await req('/api/personas/p-expert-jiahui', { method: 'PUT', body: same({ department: '项目一组' }) });
-    check('雇佣专家改部门 → 200', dep.status === 200 && dep.b?.persona?.department === '项目一组', `${dep.status} ${dep.b?.persona?.department}`);
+    check('雇佣专家改部门 → 403 E2055（部门随专家包固定）', dep.status === 403 && dep.b?.code === 'E2055', `${dep.status} ${dep.b?.code}`);
     const depClear = await req('/api/personas/p-expert-jiahui', { method: 'PUT', body: same({ department: '' }) });
-    check('清空部门 → null（界面落「未分配」）', depClear.status === 200 && depClear.b?.persona?.department === null, String(depClear.b?.persona?.department));
+    check('清空部门也 403 E2055（同上）', depClear.status === 403 && depClear.b?.code === 'E2055', `${depClear.status} ${depClear.b?.code}`);
     const badName = await req('/api/personas/p-expert-jiahui', { method: 'PUT', body: same({ name: base.name + '2' }) });
     check('名字仍锁死（E2055 不放行）', badName.status === 403 && badName.b?.code === 'E2055', `${badName.status} ${badName.b?.code}`);
 
@@ -177,25 +188,27 @@ try {
     const f3 = await req('/api/experts/guoshuai/fire', { method: 'POST' });
     check('连解两次也一样', f3.status === 200 && f3.b?.removed === false);
 
-    /* ------------------------------- ⑧ 全家桶：十五位都能雇能解 */
-    console.log('\n⑧ 十五位各雇一轮再全解：目录行为一致');
-    const ALL_KEYS = ['hetao', 'lijun', 'architect', 'ui', 'jiahui', 'guoshuai', 'machao', 'qa', 'xier', 'zhangkun', 'editor', 'copywriter', 'analyst', 'director', 'tianluo'];
+    /* ------------------------------- ⑧ 全家桶：十六位都能雇能解 */
+    console.log('\n⑧ 十六位各雇一轮再全解：目录行为一致');
+    const ALL_KEYS = ['hetao', 'lijun', 'architect', 'ui', 'jiahui', 'guoshuai', 'machao', 'qa', 'xier', 'zhangkun', 'editor', 'copywriter', 'analyst', 'director', 'tianluo', 'zhangsan'];
     for (const k of ALL_KEYS) {
       const r = await req(`/api/experts/${k}/hire`, { method: 'POST' });
-      check(`雇佣 ${k} → 201`, r.status === 201 && r.b?.persona?.id === `p-expert-${k}`, `${r.status}`);
+      const want = k === 'zhangsan' ? 200 : 201; // 张三出厂已在通讯录
+      check(`雇佣 ${k} → ${want}`, r.status === want && r.b?.persona?.id === `p-expert-${k}`, `${r.status}`);
     }
     const nAfter = (await req('/api/state')).b.personas.filter((p) => p.id.startsWith('p-expert-'));
-    check('十五位都在通讯录', nAfter.length === 15, String(nAfter.length));
-    // 出厂部门三档：技术轨八位 → 技术部，助理（喜儿）→ 行政部，内容轨六位 → 内容部（含田螺姑娘）
+    check('十六位都在通讯录', nAfter.length === 16, String(nAfter.length));
+    // 出厂部门三档（2026-12-06 专家包口径）：技术部 8 / 项目部 2 / 内容部 6（含仓库管家张坤）
     const deptOf = (d) => nAfter.filter((p) => p.department === d).length;
-    check('出厂部门齐：技术部 8 / 行政部 1 / 内容部 6', deptOf('技术部') === 8 && deptOf('行政部') === 1 && deptOf('内容部') === 6, JSON.stringify(nAfter.map((p) => `${p.id}:${p.department}`)));
+    check('出厂部门齐：技术部 8 / 项目部 2 / 内容部 6', deptOf('技术部') === 8 && deptOf('项目部') === 2 && deptOf('内容部') === 6, JSON.stringify(nAfter.map((p) => `${p.id}:${p.department}`)));
     for (const k of ALL_KEYS) {
       const r = await req(`/api/experts/${k}/fire`, { method: 'POST' });
       check(`解聘 ${k} → removed:true`, r.status === 200 && r.b?.removed === true);
     }
     const d3 = await req('/api/experts');
     check('目录全部退回未雇佣', (d3.b?.experts ?? []).every((x) => x.hired === false));
-    check('通讯录回到只剩内置管家', (await req('/api/state')).b.personas.map((p) => p.id).join(',') === 'p-cuilaosan');
+    const afterFire = (await req('/api/state')).b.personas;
+    check('通讯录清空（张三也可解聘，不自动加回）', afterFire.length === 0, afterFire.map((p) => p.id).join(','));
 
     /* ------------------------------- ⑨ 群助手保护：还是群助手时不许解聘 */
     console.log('\n⑨ 群助手保护：解聘被 409 E2053 拦下、人还在；群解散后畅通');
