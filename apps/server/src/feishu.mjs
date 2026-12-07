@@ -117,7 +117,8 @@ export function personaConfigSnapshot(personaId) {
 
 /**
  * 旧配置迁移（2026-10-29 员工级改造）：启动时若旧 `feishu.json` 存在且有 appId+appSecret，
- * 把它迁到 p2pPersonaId 指向的员工（那人不在就落系统管家），旧文件改名 `.migrated.bak`
+ * 把它迁到 p2pPersonaId 指向的员工（那人不在就先落系统管家；系统管家也不在 —— 2026-12-07
+ * 起出厂默认是贺韬，张三不再默认 —— 再落通讯录第一位），旧文件改名 `.migrated.bak`
  * 留底不删。**幂等**：.bak 已存在就不再迁 —— 迁移是一次性的事，反复迁会把用户后来
  * 改的员工级配置用旧值盖掉。
  */
@@ -127,8 +128,11 @@ export function migrateLegacyConfig() {
   const legacy = readJson(legacyCfgFile());
   if (!legacy.appId || !legacy.appSecret) return null; // 没配过或半截配置：没什么可迁的
   const target =
-    (legacy.p2pPersonaId && store.getPersona(legacy.p2pPersonaId)) || store.getPersona(STEWARD_ID);
-  if (!target) return null; // 连系统管家都不在（几乎不可能）：不动旧文件，下次启动再试
+    (legacy.p2pPersonaId && store.getPersona(legacy.p2pPersonaId))
+    || store.getPersona(STEWARD_ID)
+    || store.listPersonas()[0] // 系统管家不一定在（默认员工已换成贺韬）：兜底落通讯录第一位
+    || null;
+  if (!target) return null; // 一个人都没有：不动旧文件，下次启动再试
   const apps = readApps();
   const ids = Array.isArray(legacy.allowOpenIds) ? legacy.allowOpenIds.map(String).filter(Boolean) : [];
   apps[target.id] = {

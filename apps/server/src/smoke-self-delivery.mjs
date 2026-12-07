@@ -29,6 +29,7 @@ process.env.BANDI_PORT = String(PORT);
 const store = await import('./store.mjs');
 const workflows = await import('./workflows.mjs');
 const selfDelivery = await import('./self-delivery.mjs');
+const experts = await import('./experts.mjs');
 
 let failed = 0;
 const check = (label, ok, detail = '') => {
@@ -67,9 +68,14 @@ check('幂等：节点没有被重复写坏', workflows.nodesOf(again).length ==
   check('刷名不丢发布态 / 自主标记', !!after.publishedAt && Number(after.autonomous) === 1, `${!!after.publishedAt}/${after.autonomous}`);
 }
 
-// 按岗位指派需要库里真有这几个岗位的员工；不 hire 专家（那会带一堆内建会话），直接建最小人
+// 按岗位指派需要库里真有这几个岗位的员工；不 hire 专家（那会带一堆内建会话），直接建最小人。
+// 2026-12-07 起出厂默认添加贺韬（p-expert-hetao，pm 岗）—— 先把默认员工落库，PM 直接用他，
+// 别再建第二个 pm（否则服务一启动又补进贺韬，按岗位派会派到他，断言对不上）。
+experts.ensureDefaultExpert();
 const people = {};
-for (const [key, name] of [['pm', '验收PM'], ['architect', '验收架构'], ['dev', '验收研发'], ['test', '验收测试']]) {
+people.pm = store.getPersona('p-expert-hetao')
+  ?? store.createPersona({ name: '验收PM', roleKey: 'pm', runtime: 'codex', cwd: tmp, instructions: '' });
+for (const [key, name] of [['architect', '验收架构'], ['dev', '验收研发'], ['test', '验收测试']]) {
   people[key] = store.createPersona({ name, roleKey: key, runtime: 'codex', cwd: tmp, instructions: '' });
 }
 
