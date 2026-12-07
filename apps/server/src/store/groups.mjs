@@ -53,8 +53,7 @@ export function getGroup(id) {
 export function listGroupMembers(groupId) {
   return db
     .prepare(
-      `SELECT gm.personaId, gm.joinedAt, p.name, p.role, p.roleKey, p.runtime, p.sandbox, p.cwd, p.model, p.instructions, p.rootDirs,
-              p.builtin
+      `SELECT gm.personaId, gm.joinedAt, p.name, p.role, p.roleKey, p.runtime, p.sandbox, p.cwd, p.model, p.instructions, p.rootDirs
          FROM group_members gm JOIN personas p ON p.id = gm.personaId
         WHERE gm.groupId = ? ORDER BY gm.joinedAt, p.name`,
     )
@@ -274,8 +273,7 @@ export function removeMember(threadId, personaId) {
 export function listMembers(threadId) {
   return db
     .prepare(
-      `SELECT tm.personaId, tm.joinedAt, p.name, p.role, p.roleKey, p.runtime, p.sandbox, p.cwd, p.model, p.instructions, p.rootDirs,
-              p.builtin
+      `SELECT tm.personaId, tm.joinedAt, p.name, p.role, p.roleKey, p.runtime, p.sandbox, p.cwd, p.model, p.instructions, p.rootDirs
          FROM thread_members tm JOIN personas p ON p.id = tm.personaId
         WHERE tm.threadId = ? ORDER BY tm.joinedAt, p.name`,
     )

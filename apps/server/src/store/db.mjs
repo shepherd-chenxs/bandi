@@ -131,7 +131,7 @@ db.exec(`PRAGMA busy_timeout = 5000;`);
  *     前端 blockReason 就永远灰着合并按钮（2026-11-24 用户实报）。按仓库关掉后 none 不拦，
  *     真有 gate 的仓库仍照旧等绿，不用为个别仓库放宽全局规则。
  */
-export const SCHEMA_VERSION = 17;
+export const SCHEMA_VERSION = 18; // 18（2026-12-07）：personas.builtin 删列，内置员工机制作废
 
 const dbVersion = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0);
 if (dbVersion > SCHEMA_VERSION) {
@@ -302,6 +302,12 @@ export function ensureColumn(table, column, ddl) {
   if (!cols.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
 }
 
+// 轻量迁移：删列（幂等）。2026-12-07 拆除员工「内置」机制时第一次用 —— 列彻底不要了，只删不补。
+export function dropColumn(table, column) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  if (cols.includes(column)) db.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
+}
+
 // 轻量迁移：更早的库里这一列叫 dshSessionId
 
 {
@@ -387,15 +393,12 @@ ensureColumn('personas', 'rootDirs', 'rootDirs TEXT');
 ensureColumn('personas', 'role', 'role TEXT');
 
 /*
- * **内置员工**（2026-10-18）：出厂自带、删不掉的那种（第一个名额现在是系统管家「崔老三」，
- * 2026-10-23 前是秘书「喜儿」—— 名额换了人，机制没换）。
- *
- * 为什么用标记而不是"按名字认"：名字是给人看的，历史上有段时期用户还能改（"喜儿"改成"小秘"很正常）。
- * 系统要认的是"这一个"，所以认 id + 这个标记；改名不影响身份（与 system_key 同一个道理）。
- * （2026-10-22 收编后名字/岗位/指令也锁死了，路由层 E2055；store 层拦的只有"删"，语义同前：**不许丢**。）
+ * **内置员工已拆除（2026-12-07）**：员工现在全部是专家库（`p-expert-*`），
+ * 「出厂自带、删不掉」这个机制随 `builtin` 标记一并作废 —— 存量库把这一列直接删掉，
+ * 新库也不会再建它。前端「内置 · 不可删」随之撤走。
  */
 
-ensureColumn('personas', 'builtin', 'builtin INTEGER NOT NULL DEFAULT 0');
+dropColumn('personas', 'builtin');
 
 /*
  * **头像**（2026-10-22）：存的是**文件名**，不是图片二进制 —— 图片放 apps/web/avatars/ 里，

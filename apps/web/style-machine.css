@@ -57,6 +57,9 @@
 .dm-item-sub { flex: none; font-size: 12px; color: var(--dim); }
 .dm-empty { padding: 6px 0 10px; font-size: 12.5px; color: var(--dim); line-height: 1.75; }
 
+/* 运行时页头右侧动作（2026-12-07）：有新版时多一颗「全部更新」，与「识别本机运行时」并排 */
+.rt-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+
 /* —— 「这台机器」· 运行时空态（2026-11-04）：识别不到 CLI 时的引导卡，
       替换原来两行灰字 —— 虚线框是"这里是空的"的全站语言，居中排版别抢眼 —— */
 .rt-empty { border: 1px dashed var(--line); border-radius: 10px;
@@ -102,6 +105,17 @@
    （它不是"成功"，只是"没有变化"，用绿会显得每次检查都在报喜）。 */
 .about-ver { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
 .about-ver-line { display: flex; align-items: center; gap: 10px; }
+/* 2026-12-07 用户：版本行「检查更新」做成纯字体按钮（无边框 / 底色），字号与 .machine-data 同号 */
+#machineCheck {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--accent);
+  cursor: pointer;
+}
+#machineCheck:hover { text-decoration: underline; }
 .about-upd-note { margin: 0; font-size: 11.5px; line-height: 1.45; color: var(--dim); }
 .about-upd-note[data-tone="ok"] { color: var(--ok); }
 .about-upd-note[data-tone="warn"] { color: var(--warn); }

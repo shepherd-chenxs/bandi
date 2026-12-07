@@ -5229,10 +5229,10 @@ export const skAssignPicked = new Set();
 
 export function renderSkAssignList() {
   const q = ($('skAssignSearch').value || '').trim().toLowerCase();
-  // 被锁员工不进名单（2026-10-23；2026-10-22 扩到内置员工）：专家包雇来的 + 出厂的喜儿，
-  // 技能都随出厂定义固定，这里列出来也点不了（服务端同判据：experts.lockKindOf）
+  // 被锁员工不进名单：专家包雇来的（p-expert-*），技能随出厂定义固定，列出来也点不了
+  // （服务端同判据：experts.lockKindOf）。2026-12-07 起员工不再分内置 / 自建。
   const rows = (S.personas ?? [])
-    .filter((p) => !String(p.id || '').startsWith('p-expert-') && !p.builtin)
+    .filter((p) => !String(p.id || '').startsWith('p-expert-'))
     .filter((p) => !q || p.name.toLowerCase().includes(q));
   $('skAssignList').innerHTML = rows.length
     ? rows
