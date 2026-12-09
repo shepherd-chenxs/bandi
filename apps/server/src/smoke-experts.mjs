@@ -199,9 +199,10 @@ try {
     }
     const nAfter = (await req('/api/state')).b.personas.filter((p) => p.id.startsWith('p-expert-'));
     check('十六位都在通讯录', nAfter.length === 16, String(nAfter.length));
-    // 出厂部门三档（2026-12-06 专家包口径）：技术部 8 / 项目部 2 / 内容部 6（含仓库管家张坤）
+    // 出厂部门三档（2026-12-06 专家包口径）：技术部 9 / 项目部 2 / 内容部 5
+    // （2026-12-09 用户纠正：仓库管家张坤归技术部）
     const deptOf = (d) => nAfter.filter((p) => p.department === d).length;
-    check('出厂部门齐：技术部 8 / 项目部 2 / 内容部 6', deptOf('技术部') === 8 && deptOf('项目部') === 2 && deptOf('内容部') === 6, JSON.stringify(nAfter.map((p) => `${p.id}:${p.department}`)));
+    check('出厂部门齐：技术部 9 / 项目部 2 / 内容部 5', deptOf('技术部') === 9 && deptOf('项目部') === 2 && deptOf('内容部') === 5, JSON.stringify(nAfter.map((p) => `${p.id}:${p.department}`)));
     for (const k of ALL_KEYS) {
       const r = await req(`/api/experts/${k}/fire`, { method: 'POST' });
       check(`解聘 ${k} → removed:true`, r.status === 200 && r.b?.removed === true);
