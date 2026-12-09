@@ -2,7 +2,7 @@
  * 2026-10-22 由 app.js（15537 行单文件）拆出，原生 ESM、无打包器；逻辑逐字搬运。 */
 // openRoute：手机「直达实例页」返回时按来路画回上一层（见 flowDirectLeave）。
 // shell.mjs 也 import 本文件（ROUTES.flowRun）—— 本来就是环，两边都是函数声明，调用时才取。
-import { esc, openRoute, personLabel, savePlace, setRoute, toast } from './shell.mjs';
+import { esc, openRoute, personLabel, roleNameOf, savePlace, setRoute, toast } from './shell.mjs';
 import { api, createCombo, renderMarkdown } from './ui.mjs';
 import { load, setNav } from './state.mjs';
 import { headRow } from './connectors.mjs';
@@ -282,6 +282,9 @@ export async function openFlowRun(templateId, pickRunId) {
   const footBar = $('listFoot');
   if (footBar) footBar.innerHTML = '';
   $('search').closest('.list-search')?.classList.add('hidden');
+
+  // 实例页的「经办人」也能选整本专家库（还没添加的专家照样认得出名字）
+  await ensureExpertsCatalog();
 
   let data = { runs: [], templates: [] };
   try {
@@ -866,7 +869,7 @@ export function runHTML(v) {
       // 经办人做成选择器（点一下弹选项）；不能改的退回纯文本 ——
       // 不做成禁用态：既占地方，又让人以为是坏了。
       const alive = v.status === 'doing';
-      const canAssign = isCur && alive && (S.personas ?? []).length > 0;
+      const canAssign = isCur && alive && ((S.personas ?? []).length > 0 || (S.experts ?? []).length > 0);
       // 经办人后面**不再摆按钮**（2026-10-21）：那颗气泡 2026-10-19 起开的是任务卡，
       // 气泡图标语义错位 —— 入口是节点名后面的「查看」眼睛（见 cardView）。
       const who = `<div class="run-who">
@@ -1168,7 +1171,9 @@ export function wireRun(v) {
     const backTo = cur.assigneePersonaId ?? '';
     assignCombo = createCombo({
       mount: assignMount,
-      items: (S.personas ?? []).map((p) => ({ id: p.id, label: personLabel(p) })),
+      // 整本专家库（未添加的也能选；服务端在指派那一刻才把他落地成员工）。
+      // 这里不摆「未分配」—— 改派必须落到一个具体的人。
+      items: assigneeComboItems().filter((it) => it.header !== undefined || it.id !== ''),
       value: backTo,
       blank: '没人',
       // 人多了就得能搜 —— 用词跟流程设计里那个人选下拉（mountAssigneePicker）保持一致
@@ -1177,7 +1182,9 @@ export function wireRun(v) {
       empty: '没有匹配的人',
       onChange: async (id) => {
         if (!id || id === backTo) return; // 点回原来那个人：什么都没变，别白派一次
-        const who = (S.personas ?? []).find((p) => p.id === id)?.name ?? '这个人';
+        const who = (S.personas ?? []).find((p) => p.id === id)?.name
+          ?? (S.experts ?? []).find((x) => x.id === id)?.name
+          ?? '这个人';
         const ask = cur.assigneeName
           ? `把「${cur.nodeName}」从「${cur.assigneeName}」改派给「${who}」？\n\n这一步会回到「待办」并马上派活（他正忙就 30 秒内自动再试）。`
           : `把「${cur.nodeName}」指派给「${who}」？\n\n会立刻派活。`;
@@ -1575,6 +1582,8 @@ export async function openDesigner(templateId = null) {
     clearDraft(); // 和模板一样 → 留着没意义，还会下次误报
   }
 
+  // 选人面向整个专家库：先把目录拉一次，画「谁来办」时才认得出预置/未添加的专家
+  await ensureExpertsCatalog();
   // 左栏顶上：工作台 › 流程编排（当前流程名在页头那个输入框里，不再往面包屑里塞第三段）
   setListTitle([{ label: '工作台', to: 'workbench' }, { label: '流程编排' }]);
   renderFlowList();
@@ -1665,23 +1674,79 @@ export function nodeOf(id) {
 
 
 /**
+ * 专家库目录（与专家库页共用 S.experts）：选人、显示预置员工都要它。
+ * 拉不到保持 null —— 下拉退化成只列通讯录里的人，功能不崩，也不把目录画成"空的"。
+ */
+export async function ensureExpertsCatalog() {
+  if (Array.isArray(S.experts)) return;
+  try {
+    S.experts = (await api('/api/experts')).experts ?? [];
+  } catch {
+    S.experts = null;
+  }
+}
+
+/** 专家对象（还没添加进通讯录的那一版）按固定 id 找 */
+function expertById(id) {
+  return (Array.isArray(S.experts) ? S.experts : []).find((x) => x.id === id) ?? null;
+}
+
+/**
+ * 这一步实际落到谁：点名的人优先；没有就看岗位 —— 通讯录里该岗位的人，
+ * 其次专家库里该岗位的出厂专家。返回的是**员工 id**（专家库里的也是固定 id `p-expert-<key>`）。
+ */
+export function assigneeIdOf(n) {
+  if (!n) return '';
+  if (n.personaId) return n.personaId;
+  if (n.roleKey) {
+    const hired = (S.personas ?? []).find((p) => p.roleKey === n.roleKey);
+    if (hired) return hired.id;
+    const x = (S.experts ?? []).find((e) => e.roleKey === n.roleKey);
+    if (x) return x.id;
+  }
+  return '';
+}
+
+/**
  * 「谁来办」显示成什么：
- *   · 点名了人 → 人名
- *   · 没点名 → `未分配`（这一步到站就阻塞，等人指派；**不按技能顶人**）
+ *   · 点名了人 → 人名（还没添加进通讯录的专家也从目录里认出名字 —— 外包，不要求先雇）
+ *   · 点了岗位 → 该岗位的人名（通讯录里没有就显示目录里的出厂专家）
+ *   · 都没有 → `未分配`（这一步到站就阻塞，等人指派）
  *
  * 节点上不再有"技能"这一维：技能是员工身上的能力，不是流程的路由键。
  * 而且不是每个节点都有对应技能 —— 所以这里连提示都不显示。
  */
 export function assigneeLabel(n, bare = false) {
   if (!n) return '';
-  if (n.personaId) {
-    const p = (S.personas ?? []).find((x) => x.id === n.personaId);
-    return p ? p.name : bare ? '' : '（点名的人不在了）';
+  const id = assigneeIdOf(n);
+  if (id) {
+    const p = (S.personas ?? []).find((x) => x.id === id);
+    if (p) return p.name;
+    const x = expertById(id);
+    if (x) return x.name;
+    return bare ? '' : '（点名的人不在了）';
   }
   return bare ? '' : '未分配';
 }
 
-
+/**
+ * 「谁来办」下拉的清单（**整本专家库**，2026-12-09）：
+ *   · 通讯录：已经添加的数字员工（雇主常用的那几位）；
+ *   · 专家库（未添加）：选中**只指派、不添加** —— 流程真走到这一步才落地成员工。
+ * 两个分区共用一个 `createCombo`（带搜索、键盘上下键、✓ 标记、点外面收起）。
+ */
+function assigneeComboItems() {
+  const personas = S.personas ?? [];
+  const hiredIds = new Set(personas.map((p) => p.id));
+  const items = [{ id: '', label: '未分配' }];
+  for (const p of personas) items.push({ id: p.id, label: personLabel(p) });
+  const rest = (Array.isArray(S.experts) ? S.experts : []).filter((x) => !x.hired && !hiredIds.has(x.id));
+  if (rest.length) {
+    items.push({ header: '专家库（未添加）' });
+    for (const x of rest) items.push({ id: x.id, label: `${x.name}（${x.role || roleNameOf(x)}）`, hint: '未添加' });
+  }
+  return items;
+}
 
 /**
  * 「谁来办」用**现成的 createCombo**（带搜索、键盘上下键、✓ 标记、点外面收起）。
@@ -1691,6 +1756,7 @@ export function assigneeLabel(n, bare = false) {
  * **只选人，不按技能顶人**（用户 2026-10-14 定）：值就是 `personaId`，
  * 既不拿"技能解析出来的人"预填，也不从技能反推候选。
  * 没选 = 这一步故意留空，到站即「已阻塞」，等人来指派。
+ * 2026-12-09：候选扩到整个专家库；没添加的专家选中只记 id，不立刻进通讯录。
  */
 export function mountAssigneePicker(view, sel) {
   const mount = view.querySelector('[data-vd-pick-mount]');
@@ -1700,12 +1766,18 @@ export function mountAssigneePicker(view, sel) {
     search: true,
     placeholder: '搜名字…',
     empty: '没有匹配的人',
-    value: sel.personaId || '',
-    items: [{ id: '', label: '未分配' }].concat((S.personas ?? []).map((p) => ({ id: p.id, label: personLabel(p) }))),
+    value: assigneeIdOf(sel),
+    items: assigneeComboItems(),
     onChange: (id) => {
       const n = nodeOf(S.designerSel);
       if (!n) return;
-      n.personaId = id || '';
+      if (!id) {
+        // 「未分配」= 连出厂预置的岗位一起撤掉，否则按钮写着没人、流程里还按岗位派人
+        n.personaId = '';
+        delete n.roleKey;
+      } else {
+        n.personaId = id;
+      }
       paintDesigner();
     },
   });
@@ -1749,7 +1821,7 @@ export function paintDesigner() {
           ${bad ? '<span class="vd-bad" title="驳回目标不存在">!</span>' : ''}
           <button class="mini" data-vd-del="${esc(n.id)}" title="删掉这个节点">×</button>
         </div>
-        <div class="vd-sub">${esc(assigneeLabel(n))} · ${esc(back)}</div>
+        <div class="vd-sub">${esc(n.action ? '平台执行' : assigneeLabel(n))} · ${esc(back)}</div>
       </div>`;
   };
 

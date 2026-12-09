@@ -452,6 +452,20 @@ export function getExpert(key) {
 }
 
 /**
+ * 按固定 persona id（`p-expert-<key>`）找目录项。
+ * 流程节点、任务指派人存的都是**员工 id**，不是 key —— 选了专家库里的谁，认的就是这个 id。
+ * 找不到返回 null（用户自建的人 / 已经不存在的 id）。
+ */
+export function getExpertByPersonaId(id) {
+  return EXPERTS.find((x) => x.id === id) ?? null;
+}
+
+/** 某个岗位在目录里的出厂专家（岗位预置/按岗位派活时用；这个岗位没人返回 null） */
+export function expertOfRole(roleKey) {
+  return EXPERTS.find((x) => x.roleKey === roleKey) ?? null;
+}
+
+/**
  * 给界面的目录：目录项 + 每项的**雇佣状态**。
  *
  * · `hired`：persona 在不在（按固定 id 查，不另立雇佣表 —— persona 在就是雇着，不在就是解了）；

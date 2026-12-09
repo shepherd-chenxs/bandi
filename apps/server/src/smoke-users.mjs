@@ -191,11 +191,11 @@ try {
   check('表单提交到本机 /hub/login（人不跳域）', html0.includes('action="/hub/login"'));
   check('用户名 / 密码字段在', html0.includes('name="username"') && html0.includes('name="password"'));
   /*
-   * 断言"登录即注册"，不数 `<button>` 总数（2026-11-29 改）：页面上还有一颗
+   * 断言"账号开通制"（2026-12-09），不数 `<button>` 总数（2026-11-29 改）：页面上还有一颗
    * **密码显隐**按钮（`type="button"`，`apps/web/login-pw.js` 接线），数按钮个数
    * 会把它也算成"第二个动作"，报的却是"有注册按钮"—— 判据换成"提交按钮只有一个"。
    */
-  check('登录即注册：没有单独的注册按钮',
+  check('账号由管理员开通：没有单独的注册按钮',
     !html0.includes('value="register"') && (html0.match(/type="submit"/g) ?? []).length === 1);
   const me0 = await call('GET', '/api/me');
   check('回环 /api/me → {kind:user, via:loopback}（operator 2026-11-20 下线）',
@@ -476,10 +476,10 @@ try {
   const bad = await hubLogin(BASE, { username: '甲', password: 'not-the-password', origin: BASE });
   check('错密码 → 401 回登录页（表单还在，能重输）', bad.status === 401 && bad.html.includes('action="/hub/login"'),
     `HTTP ${bad.status}`);
-  // 登录即注册 + 登录即放行：没见过的手机号在中枢注册成功，进门自动建自己的影子账号
+  // 账号开通制（2026-12-09）：没开通的手机号不会被中枢注册，登录原地回登录页
   const ghostLogin = await hubLogin(BASE, { username: '13900139000', password: 'whatever-123', origin: BASE });
-  check('没注册过的手机号 → 中枢自动注册，进门自动建影子账号 → 302',
-    ghostLogin.status === 302 && !!ghostLogin.sid, `HTTP ${ghostLogin.status}`);
+  check('没开通的手机号 → 401 回登录页（不自动注册、不建影子账号）',
+    ghostLogin.status === 401 && !ghostLogin.sid, `HTTP ${ghostLogin.status}`);
 
   /* ============ ⑩ 会话落库 + 服务器形态 ============ */
   console.log('\n⑩ 会话落库：重启后仍有效；服务器形态下死票 / 伪造票一律 401');

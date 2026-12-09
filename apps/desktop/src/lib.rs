@@ -77,6 +77,21 @@ static SHOWN: AtomicBool = AtomicBool::new(false);
 /// 手机那头、局域网里别的设备都还连着它。只有这个旗子立起来，关窗才允许真的关。
 static QUITTING: AtomicBool = AtomicBool::new(false);
 
+/// 应用内更新是否正在跑（2026-12-09）。
+///
+/// 前端那道 `upgrading` 闸是**按页面**的：刷新页面、开第二个窗口都会重置，不能当
+/// 唯一防线。这里再锁一道，同时点两次也只会有一个真去下载/安装。
+static UPDATE_BUSY: AtomicBool = AtomicBool::new(false);
+
+/// 提前返回（查不到更新 / 下载失败）时自动放锁；安装成功这条路进程会被安装器关掉，
+/// 锁放不放已经无所谓了。
+struct UpdateBusyGuard;
+impl Drop for UpdateBusyGuard {
+    fn drop(&mut self) {
+        UPDATE_BUSY.store(false, Ordering::SeqCst);
+    }
+}
+
 /// 把主窗口从托盘里找回来：还原 → 显示 → 提到前台。
 ///
 /// 三个动作各管一件事，缺一个都有问题：`unminimize` 管"从任务栏最小化里出来"，
@@ -1007,6 +1022,13 @@ async fn update_install(app: tauri::AppHandle) -> Result<serde_json::Value, Stri
     use std::sync::atomic::{AtomicU64, Ordering};
     use tauri::Emitter;
     use tauri_plugin_updater::UpdaterExt;
+
+    // 先占锁：第二次点「更新」（另一个入口 / 刷新后的页面 / 第二个窗口）直接回绝，
+    // 不然会并发下载、并发起安装器，最坏是装到一半互相覆盖。
+    if UPDATE_BUSY.swap(true, Ordering::SeqCst) {
+        return Err("已经在更新中了，等这次装完再试".to_string());
+    }
+    let _busy = UpdateBusyGuard;
 
     let updater = app.updater().map_err(|e| format!("更新器没准备好：{e}"))?;
     let Some(update) = updater.check().await.map_err(|e| format!("查不到最新版本：{e}"))?

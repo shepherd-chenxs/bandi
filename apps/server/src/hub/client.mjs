@@ -164,7 +164,7 @@ export async function fetchPublicKey(baseUrl) {
  * 一张票（主机自己验）+ 本机的设备身份（写 hub.json）+ 中枢账号信息（绑本地用户）。
  *
  * @param {string} baseUrl
- * @param {{ username: string, password: string, mode?: 'login'|'register', deviceId?: string|null, deviceToken?: string|null, name?: string, platform?: string, version?: string|null, lanAddrs?: string[], scheme?: 'http'|'https', port?: number }} input
+ * @param {{ username: string, password: string, product?: string, deviceId?: string|null, deviceToken?: string|null, name?: string, platform?: string, version?: string|null, lanAddrs?: string[], scheme?: 'http'|'https', port?: number }} input
  * @returns {Promise<{ ticket: string, deviceId: string, deviceToken: string, publicKey?: string|null, account: { id: string, login: string, name?: string|null } }>}
  */
 export async function deviceLogin(baseUrl, input) {
@@ -174,7 +174,8 @@ export async function deviceLogin(baseUrl, input) {
     body: {
       username: input.username,
       password: input.password,
-      mode: input.mode ?? 'login',
+      // 产品域（2026-12-09）：班底的账号与词元驿站分开；老中枢不认识这个字段会忽略它
+      product: input.product ?? 'bandi',
       deviceId: input.deviceId ?? null,
       name: input.name,
       platform: input.platform ?? process.platform,

@@ -897,12 +897,13 @@ function hubOf(auth) {
  *   · 整页只有一层「面」：页底就是窗口的底，自绘标题栏与正文同色、不再切一条白条；
  *   · 内容列 340px 居中、直接落在页面上，分区靠**留白与字号层级**，不靠容器边框；
  *   · 品牌块（标识 48 + 「登录班底」+ 一行说明）当抬头，表单紧随其后；
- *   · 记忆点交给标识和「没注册过？提交即自动创建」，不交给装饰（VI 人格：装饰 2/10）。
+ *   · 记忆点交给标识和「还没有账号？请联系管理员开通」，不交给装饰（VI 人格：装饰 2/10）。
  *
  * 口径不变（这几条是这页的底线，改版别丢）：
  *
  *   · 提交到本机 `POST /hub/login`，由主机转给中枢（不跳域，桌面壳里不白屏）；
- *   · **登录即注册**：手机号没注册过就当场创建（中枢说了算），不用找"注册页"；
+ *   · **账号开通制**（2026-12-09 用户定稿）：用户端不再自助注册 —— 手机号与密码由
+ *     管理员在将军令页面开通；没开通的号与密码错同一句拒掉，不做账号枚举；
  *   · 页面**零脚本**：表单是原生 HTML，脚本挂了人也得能登进来。桌面壳小登录窗的
  *     标题栏标记与两颗按钮的接线由壳的 initialization_script 注入（不在本页里，
  *     也不受登录闸 / CSP 影响）；
@@ -1075,7 +1076,7 @@ function loginHubPage({ hub, error = null, username = '', mobile = false, csrf =
   button:active { transform: translateY(1px); filter: brightness(.97); }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   button:disabled { opacity: .55; cursor: not-allowed; filter: none; transform: none; }
-  /* 脚注跟表单同一条左边界。"提交即自动创建"是这页最该被读到的一句，不能是唯一居中又最小的一行 */
+  /* 脚注跟表单同一条左边界。"联系管理员开通"是这页最该被读到的一句，不能是唯一居中又最小的一行 */
   .foot { margin: 14px 0 0; font-size: 12.5px; color: var(--dim); line-height: 1.6; }
   .foot strong { font-weight: 500; color: var(--text); }
   code { font-family: ui-monospace, Consolas, monospace; font-size: .92em; letter-spacing: 0; }
@@ -1190,7 +1191,7 @@ function loginHubPage({ hub, error = null, username = '', mobile = false, csrf =
     </form>
     <p class="foot">${error
       ? `<span class="err" role="alert">${esc(error)}</span>`
-      : '没注册过？<strong>提交即自动创建</strong>'}</p>
+      : '还没有账号？<strong>请联系将军令管理员开通</strong>'}</p>
   </main>
   <!-- 只为一件事：把密码从密文切到明文。放外部文件不是随手写的 —— 全站 CSP 的
        script-src 只认 'self' 和 index.html 那几个内联哈希，登录页是另渲染的一张页，

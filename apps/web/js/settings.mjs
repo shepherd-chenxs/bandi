@@ -12,7 +12,17 @@ import { renderList, showView } from './contacts.mjs';
 import { setListTitle } from './flowpages.mjs';
 import { openCodeRepoPage, renderSkillCards } from './skills.mjs';
 /* 「这台机器」版本行的「检查更新」（2026-12-02 v1.8.4）：与标题栏那颗共用同一份状态 */
-import { busy as updating, check, labelOf, onInfo, startUpgrade, snapshot } from './update.mjs';
+import {
+  activeState,
+  busy as updating,
+  check,
+  labelOf,
+  onInfo,
+  onProgress,
+  progressSnapshot,
+  startUpgrade,
+  snapshot,
+} from './update.mjs';
 
 // 设置 › 审计日志（2026-10-31 IAM Phase 1 建为「安全」；「我的会话」2026-12-07 下线后只剩审计）
 import { renderSecurity } from './securityadmin.mjs';
@@ -1410,6 +1420,7 @@ document.addEventListener('mb-logout', () => void logout());
 
 /** 上次挂在这颗按钮上的退订函数 —— 进一次「这台机器」页重挂一次，别让订阅无限累积 */
 let machineOffInfo = null;
+let machineOffProgress = null;
 
 /**
  * 「设置 › 这台机器 › 版本行」那颗「检查更新」（2026-12-02 v1.8.4）。
@@ -1540,6 +1551,29 @@ function wireMachineUpdate() {
       say(`已是最新版本${info.current ? ` v${info.current}` : ''}`, '');
     }
   });
+
+  /*
+   * 进度与标题栏同源（2026-12-09）：不管哪颗按钮发起的更新，这一行都显示同一句
+   * 「下载中 N%」并禁用 —— 否则另一颗还亮着，点下去又静默返回，像坏了。
+   */
+  const paintProgress = () => {
+    const job = progressSnapshot();
+    if (activeState(job)) {
+      btn.disabled = true;
+      btn.classList.remove('primary');
+      btn.textContent = labelOf(job) || '正在更新…';
+      return true;
+    }
+    return false;
+  };
+  machineOffProgress?.();
+  machineOffProgress = onProgress(() => {
+    if (paintProgress()) return;
+    if (updating()) return; // 本页 doApply 收尾时会自己恢复按钮
+    if (found?.hasUpdate) offerBtn(found);
+    else idleBtn();
+  });
+  paintProgress(); // 进页面时正好在更新，也直接摆出来
 }
 
 /*

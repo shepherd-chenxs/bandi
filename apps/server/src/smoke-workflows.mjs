@@ -344,6 +344,17 @@ check('末行受阻：流程不自动流转（还停在这一步）', store.getW
 check('末行受阻：原因进了小结（取标记后面那句，不是正文首行）',
   /批生产库的写权限/.test(JSON.parse(blkOut2?.result ?? '{}').summary ?? ''), blkOut2?.result);
 
+/*
+ * ⑭ 内置流程预置岗位（2026-12-09）：节点上**不做"未分配"**，按岗位预置；
+ * 人还没添加进通讯录时，实例视图回落专家库里的名字（真派活才落地成员工）。
+ */
+console.log('\n⑭ 内置流程预置岗位：没点名也显示谁来办');
+const builtTpl = store.getWorkflowTemplate('bandi-delivery');
+check('「写代码」预置研发岗', workflows.nodesOf(builtTpl).find((n) => n.id === 'n3')?.roleKey === 'dev');
+const presetRun = workflows.startWorkflow({ templateId: 'bandi-delivery', title: '预置岗位', autoStart: false });
+const presetView = workflows.getWorkflowView(presetRun.id);
+check('人还没落地时也显示岗位默认专家的名字', presetView.nodes.find((n) => n.id === 'n3')?.assigneeName === '嘉辉', String(presetView.nodes.find((n) => n.id === 'n3')?.assigneeName));
+
 try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 临时目录，删不掉就算了 */ }
 console.log(`\n结论：${failed ? '有 ' + failed + ' 项没通过' : '全通过'}`);
 process.exit(failed ? 1 : 0);

@@ -60,6 +60,39 @@ let info = null;
  */
 let upgrading = false;
 
+/**
+ * 正在跑的那次升级的进度（2026-12-09 用户实报："两处更新入口，点了下面这颗，
+ * 上面那颗还亮着"）。`null` = 没在跑。
+ *
+ * 光有 `upgrading` 不够：它只能拦住第二次点击，**没法让另一个入口显示进度** ——
+ * 于是没被点的那颗看起来还能点，点了又静默返回。所以进度也要像检查结果一样广播。
+ */
+let progress = null;
+const progressWatchers = new Set();
+
+/** 订阅升级进度（null = 已结束）。返回退订函数。 */
+export function onProgress(fn) {
+  progressWatchers.add(fn);
+  return () => progressWatchers.delete(fn);
+}
+
+/** 最近一次升级进度（可能为 null） */
+export function progressSnapshot() {
+  return progress;
+}
+
+function publishProgress(job) {
+  progress = job;
+  for (const fn of progressWatchers) {
+    try { fn(progress); } catch { /* 单个入口渲染失败不影响别人 */ }
+  }
+}
+
+/** 进度里这三种状态算"正在更新"，按钮该禁用并显示进度 */
+export function activeState(job) {
+  return !!job && ['downloading', 'verifying', 'installing'].includes(job.state);
+}
+
 /** 检查结果的订阅者。标题栏与关于页各自注册，谁在页面上谁重绘。 */
 const watchers = new Set();
 
@@ -197,9 +230,23 @@ async function startShellUpgrade(invoke, onState) {
 
 export async function startUpgrade({ onState = () => {} } = {}) {
   if (upgrading) return null;
+  /* 每次状态变化同时广播给两个入口，谁点的那颗不再独占进度显示 */
+  const emit = (job) => {
+    publishProgress(job);
+    onState(job);
+  };
   // 壳里：应用内更新器（不碰 cmd，不会有黑框）。浏览器/手机：服务端那条老路。
   const invoke = tauriInvoke();
-  if (invoke) return startShellUpgrade(invoke, onState);
+  try {
+    if (invoke) return await startShellUpgrade(invoke, emit);
+    return await startServerUpgrade(emit);
+  } finally {
+    publishProgress(null);
+  }
+}
+
+/** 浏览器 / 手机那条路：服务端下载 → 校验 → 静默装，1 秒轮询进度 */
+async function startServerUpgrade(onState) {
   upgrading = true;
   const started = Date.now();
   try {

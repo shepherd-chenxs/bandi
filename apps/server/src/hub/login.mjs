@@ -23,12 +23,11 @@ import { verifyTicket, VERIFY_ERRORS } from './verify.mjs';
  * @param {string} input.dataDir
  * @param {string} input.username
  * @param {string} input.password
- * @param {'login'|'register'} [input.mode]
  * @param {number} [input.port]
  * @param {string|null} [input.version]
  * @returns {Promise<{ account: { id: string, login: string, name: string|null }, cfg: any, payload: any }>}
  */
-export async function loginThroughHub({ dataDir, username, password, mode = 'login', port, version = null }) {
+export async function loginThroughHub({ dataDir, username, password, port, version = null }) {
   const cfg = readHubConfig(dataDir);
   const baseUrl = hubBaseUrl(dataDir);
 
@@ -36,7 +35,9 @@ export async function loginThroughHub({ dataDir, username, password, mode = 'log
   const res = await client.deviceLogin(baseUrl, {
     username,
     password,
-    mode,
+    // 产品域（2026-12-09）：这台是班底主机，账号不能串到词元驿站
+    product: 'bandi',
+    // 账号由管理员在将军令开通：这里只认已开通的号，不传注册标记（中枢也不再有注册分支）
     // 第二次之后的登录把设备身份带上：中枢据此复用同一行名册，而不是每次多一台机器
     deviceId: cfg?.deviceId ?? null,
     deviceToken: cfg?.deviceToken ?? null,
