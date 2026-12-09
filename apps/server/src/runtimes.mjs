@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { runtimesPath } from './config.mjs';
+import { runtimesPath, npmGlobalDir } from './config.mjs';
 import { pathDirs, wellKnownBins } from './path-env.mjs';
 import * as codex from './codex.mjs';
 import * as claude from './claude.mjs';
@@ -666,7 +666,8 @@ function findOnPath(names) {
  * 加进去的必须是"直接装着 node_modules 的那个目录"，不带 node_modules 的落点会被下面的检查滤掉。
  */
 function npmPrefixes() {
-  const dirs = [...pathDirs(), ...wellKnownBins()];
+  // 最后一条是 bandi 自带 npm 的私有 prefix（装在那儿就必须扫得到，否则「装完不认」）
+  const dirs = [...pathDirs(), ...wellKnownBins(), npmGlobalDir];
   const out = new Set();
   for (const d of dirs) {
     try {

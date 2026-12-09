@@ -25,6 +25,7 @@ import { spawn } from 'node:child_process';
 import * as runtimes from './runtimes.mjs';
 import { pathDirs } from './path-env.mjs';
 import { cmpVer } from './update.mjs';
+import { npmGlobalDir } from './config.mjs';
 
 /** 各族在 npm 上的包名 + 「它是不是厂商原生安装器装的」判据（路径形态来自 magpie cliSpec） */
 const SPEC = {
@@ -42,7 +43,11 @@ const SPEC = {
   },
 };
 
-const REGISTRY = String(process.env.BANDI_NPM_REGISTRY ?? 'https://registry.npmjs.org').replace(/\/+$/, '');
+/*
+ * 默认走 npmmirror（2026-12-09）：终端用户在国内，registry.npmjs.org 经常几十秒才回
+ * 甚至连不上；查版本和 `npm install` 都要用同一个源。有私有源用 BANDI_NPM_REGISTRY 覆盖。
+ */
+const REGISTRY = String(process.env.BANDI_NPM_REGISTRY ?? 'https://registry.npmmirror.com').replace(/\/+$/, '');
 const UA = 'bandi-runtime-updater';
 /** 版本查询缓存：npm registry 是公共池，页面反复打开别每次都打 */
 const CHECK_TTL_MS = 10 * 60 * 1000;
@@ -258,9 +263,10 @@ export async function startUpdate({ ids = null, all = false } = {}) {
 
 /**
  * **安装一个运行时**（2026-12-07 用户在运行时页点「安装」）：
- * `npm install -g <pkg>@latest`，装到**用户 PATH 上那个 npm** 的全局 prefix
- * （不钉 prefix —— 让 npm 用它自己的家，这样后续探测一定找得到；bandi 自带的
- * node/npm 只在 PATH 上根本没有 npm 时兜底）。
+ * `npm install -g <pkg>@latest`。优先用**安装包自带的 npm**（终端用户机器上没有 npm，
+ * 2026-12-09 起自带），装进 bandi 私有 prefix（`<数据目录>/npm-global`）——
+ * 探测会扫这里，所以装完一定认得出，也不会跟用户自己的全局包混在一起。
+ * 只有旧安装包 / 开发机没有自带 npm 时，才退回 PATH 上那个（装到它自己的 prefix）。
  *
  * 装完**重新探测**，找到能用的真身就自动接入（addRuntime），不需要用户再点识别。
  * 已装但没接入的，直接接入、不重复跑 npm。任务同样走 `status()` 轮询。
@@ -308,7 +314,9 @@ export async function startInstall({ family } = {}) {
   };
   (async () => {
     try {
-      const res = await npmInstall(spec.npm, null, findPathNpm());
+      // 自带 npm 优先：用户机器上通常没有第二个 npm；用它就把包钉进私有 prefix
+      const bundled = findBundledNpm();
+      const res = await npmInstall(spec.npm, bundled ? npmGlobalDir : null, bundled ?? findPathNpm());
       const hit = runtimes.detectFamily(family).find((c) => c.usable);
       if (!hit) throw new Error(`装完了但没探测到可执行文件：${res.tail || '没有输出'}`);
       const added = runtimes.addRuntime('local', { family, path: hit.path });
@@ -349,8 +357,8 @@ async function updateOne(r) {
 }
 
 /**
- * **用户 PATH 上的 npm** —— 安装时优先用它：它的全局 prefix 才是"用户平时 npm i -g
- * 装到哪儿"，装完探测一定找得到。找不到再退回 bandi 自己那份（见 findNpm）。
+ * **PATH 上的 npm** —— 只有没有自带 npm 时才用（开发机 / 旧安装包）。它的全局 prefix
+ * 就是用户平时 `npm i -g` 装到哪儿，装完探测也找得到。
  */
 function findPathNpm() {
   const names = process.platform === 'win32' ? ['npm.cmd', 'npm.exe', 'npm'] : ['npm'];
@@ -363,16 +371,31 @@ function findPathNpm() {
   return null;
 }
 
-/** 找 npm：优先用当前 node 自带的那份 npm-cli.js（和 codex 用 node 跑 .js 同一套路） */
-function findNpm() {
-  const dir = path.dirname(process.execPath);
+/**
+ * node **旁边**自带的 npm-cli.js —— 安装包把 `node_modules/npm` 与 node.exe 并排放
+ * （见 `apps/desktop/fetch-node.mjs`）。除自带布局外，也认旧的 prefix 布局（上一级）。
+ */
+export function npmCliBeside(execDir) {
   const cands = [
-    path.resolve(dir, '..', 'node_modules', 'npm', 'bin', 'npm-cli.js'), // Windows prefix 布局
-    path.resolve(dir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'), // POSIX prefix 布局
+    path.join(execDir, 'node_modules', 'npm', 'bin', 'npm-cli.js'), // 自带（Windows）
+    path.join(execDir, 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'), // 自带（POSIX）
+    path.resolve(execDir, '..', 'node_modules', 'npm', 'bin', 'npm-cli.js'), // prefix 布局（Windows）
+    path.resolve(execDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'), // prefix 布局（POSIX）
   ];
-  for (const c of cands) {
-    if (exists(c)) return { file: process.execPath, args: [c], shell: false };
-  }
+  for (const c of cands) if (exists(c)) return c;
+  return null;
+}
+
+/** 自带 npm 的启动器：用同一个 node 跑 npm-cli.js（和 codex 用 node 跑 .js 同一套路） */
+function findBundledNpm() {
+  const cli = npmCliBeside(path.dirname(process.execPath));
+  return cli ? { file: process.execPath, args: [cli], shell: false } : null;
+}
+
+/** 找 npm：**自带优先**（终端用户没有 npm）；没有再看 PATH（开发机 / 旧安装包） */
+function findNpm() {
+  const bundled = findBundledNpm();
+  if (bundled) return bundled;
   // 退路：PATH 上找 npm（Windows 的 .cmd 必须挂 shell）
   const names = process.platform === 'win32' ? ['npm.cmd', 'npm.exe'] : ['npm'];
   for (const d of pathDirs()) {
@@ -395,6 +418,7 @@ function npmInstall(pkg, prefix, runner = null) {
     // 钉死 prefix：否则可能装进 bandi 自己那份 node 的全局目录，用户看到"更新成功但版本没变"
     ...(prefix ? { npm_config_prefix: prefix } : {}),
     npm_config_global: 'true',
+    npm_config_registry: REGISTRY, // 与查版本同一个源，国内不至于卡在 registry.npmjs.org
     // GUI 起的 bandi 进程 PATH 往往缺版本管理器目录；探测用的这份就是"此刻的 PATH"
     PATH: pathDirs().join(path.delimiter),
   };

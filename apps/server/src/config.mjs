@@ -45,6 +45,15 @@ export const dataDir = process.env.BANDI_DATA
 export const dbPath = process.env.BANDI_DB ?? path.join(dataDir, 'bandi.db');
 
 /**
+ * bandi 私有的 npm 全局 prefix（2026-12-09）：自带 npm 装出来的 CLI 落这儿。
+ *
+ * 为什么不装进用户自己的 npm 全局目录：终端用户机器上**根本没有 npm**，装到哪里
+ * 都不该由"用户碰巧有过什么"决定。放数据目录下有三个好处：升级/卸载不碰它、
+ * 不需要管理员权限、探测与更新能找到同一个位置（[runtimes.mjs](./runtimes.mjs) 会扫这里）。
+ */
+export const npmGlobalDir = path.join(dataDir, 'npm-global');
+
+/**
  * 监听地址。**永远对外**（2026-11-03 用户拍板：手机和远端机器都走同一套鉴权，
  * 让不让进由账号登录、本机钥匙和来源白名单管，不由监听地址管）。
  *

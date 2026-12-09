@@ -9,14 +9,26 @@
  *      且 **POSIX 路径大小写必须原样保留**（全小写会装到错的目录）；
  *   ③ 安装方式识别：原生安装器 vs npm 包，决定走 CLI 自己的 updater 还是 npm；
  *      认不出的不能硬给一条更新命令（猜错 = 装出第二份）；
- *   ④ 接线：路由与前端确实把这几条接上了。
+ *   ④ 接线：路由与前端确实把这几条接上了；
+ *   ⑤ 自带 npm：安装包把 npm 放在 node.exe 旁边，控制面必须认得出（用户机器上没 npm），
+ *      默认源走 npmmirror。
  *
  * 跑法：node apps/server/src/smoke-runtime-updates.mjs
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseSemver, npmPrefixFrom, installKind, status, isRunning, startInstall } from './runtime-updates.mjs';
+import {
+  parseSemver,
+  npmPrefixFrom,
+  npmCliBeside,
+  installKind,
+  status,
+  isRunning,
+  startInstall,
+} from './runtime-updates.mjs';
+import { npmGlobalDir } from './config.mjs';
 import { cmpVer } from './update.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -87,6 +99,25 @@ check(
 check(
   '前端接上「安装」（未安装的族有 data-rt-install 按钮，POST /api/runtimes/install）',
   machineSrc.includes('data-rt-install') && machineSrc.includes("'/api/runtimes/install'"),
+);
+
+console.log('\n⑤ 自带 npm（终端用户不可能自己装 npm）');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bandi-npm-'));
+try {
+  const cli = path.join(tmp, 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  fs.mkdirSync(path.dirname(cli), { recursive: true });
+  fs.writeFileSync(cli, '// stub');
+  check('node.exe 旁边的 npm-cli.js 认得出', npmCliBeside(tmp) === cli);
+  check('认不出时返回 null（不乱指一个）', npmCliBeside(path.join(tmp, 'nested', 'nowhere')) === null);
+} finally {
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+check('私有的 npm prefix 在数据目录下（npm-global）', path.basename(npmGlobalDir) === 'npm-global');
+const ruSrc = read('apps/server/src/runtime-updates.mjs');
+check('默认 registry 走 npmmirror（国内可达）', ruSrc.includes('registry.npmmirror.com'));
+check(
+  '安装时优先自带 npm 并钉私有 prefix',
+  ruSrc.includes('findBundledNpm()') && ruSrc.includes('npmGlobalDir'),
 );
 
 console.log(failed ? `\n✗ ${failed} 条没过\n` : '\n✓ 全部通过\n');

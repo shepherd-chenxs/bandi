@@ -13,7 +13,8 @@
  *   node apps/desktop/fetch-node.mjs 22.21.0    # 指定版本
  *
  * 下载源：先 npmmirror（国内快、实测可达），失败再回官方 nodejs.org。
- * 解压只取 `node.exe` 一个成员 —— 整包解开要 150 MB 且多半用不上。
+ * 解压只取 `node.exe` 与 `node_modules/npm` —— 整包解开要 150 MB，corepack / 头文件用不上。
+ * **npm 必须一起取**：运行时页的「安装」要用它，终端用户不可能自己装 npm（2026-12-09）。
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -30,9 +31,10 @@ const OUT_DIR = path.join(here, 'binaries');
 
 /** 目标平台。Windows x64 是首发（B6）；其它平台加一行就行 */
 const TARGETS = {
-  'win-x64': { slug: 'win-x64', ext: 'zip', member: 'node.exe', out: 'node.exe' },
-  'linux-x64': { slug: 'linux-x64', ext: 'tar.gz', member: 'bin/node', out: 'node' },
-  'darwin-arm64': { slug: 'darwin-arm64', ext: 'tar.gz', member: 'bin/node', out: 'node' },
+  // npm 目录跟 node.exe 的相对位置与官方包一致：Windows 在 node.exe 旁边，POSIX 在 lib/ 下
+  'win-x64': { slug: 'win-x64', ext: 'zip', member: 'node.exe', out: 'node.exe', npm: 'node_modules/npm' },
+  'linux-x64': { slug: 'linux-x64', ext: 'tar.gz', member: 'bin/node', out: 'node', npm: 'lib/node_modules/npm' },
+  'darwin-arm64': { slug: 'darwin-arm64', ext: 'tar.gz', member: 'bin/node', out: 'node', npm: 'lib/node_modules/npm' },
 };
 
 const key = process.env.BANDI_NODE_TARGET || (process.platform === 'win32' ? 'win-x64' : null);
@@ -120,7 +122,7 @@ try {
     console.log(`  ✓ sha256 与官方清单一致（${gotHash.slice(0, 16)}…）`);
   }
 
-  // 只解一个成员：整包解开是 150 MB，其中 npm / corepack / 头文件这里都用不到
+  // 只解 node.exe：整包解开是 150 MB，其中 corepack / 头文件这里用不到
   console.log(`只取 ${base}/${target.member}`);
   const x = spawnSync(
     'tar',
@@ -132,6 +134,27 @@ try {
     process.exit(1);
   }
   console.log(`✓ ${outFile}  ${(fs.statSync(outFile).size / 1024 / 1024).toFixed(1)} MB`);
+
+  /*
+   * **npm 必须自带**（2026-12-09）：运行时页的「安装」要跑 `npm install -g`，而终端用户
+   * 不可能自己装 npm。取整个 `node_modules/npm`（含它自带的依赖），位置与官方包一致 ——
+   * 控制面找 npm 的判据就是"node.exe 旁边的 node_modules/npm/bin/npm-cli.js"。
+   */
+  const npmDir = path.join(OUT_DIR, ...target.npm.split('/'));
+  const npmCli = path.join(npmDir, 'bin', 'npm-cli.js');
+  console.log(`只取 ${base}/${target.npm}`);
+  fs.rmSync(npmDir, { recursive: true, force: true }); // 换版本时别留上一份的残骸
+  const nx = spawnSync(
+    'tar',
+    ['-xf', local, '-C', OUT_DIR, '--strip-components=1', `${base}/${target.npm}`],
+    { stdio: 'inherit', windowsHide: true },
+  );
+  if (nx.status !== 0 || !fs.existsSync(npmCli)) {
+    console.error('没取到 npm —— 不能就这么打包：运行时页的「安装」要靠它，用户机器上不会有别的 npm。');
+    process.exit(1);
+  }
+  const npmVer = JSON.parse(fs.readFileSync(path.join(npmDir, 'package.json'), 'utf8')).version;
+  console.log(`✓ npm ${npmVer}  ${npmCli}`);
 
   // **Node 的 LICENSE 必须一起取**：安装包把 node.exe 分发给用户，就欠一份 Node 的许可声明
   // （那份文件里还写着它自己的一长串第三方：OpenSSL / V8 / npm / ICU…）。
