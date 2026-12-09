@@ -87,12 +87,14 @@ export async function renderBackupSection(mount) {
     <section class="fx dm-sec">
       <div class="fx-head">
         <label>数据管理</label>
+      </div>
+      <div class="dm-pathrow">
+        <div class="dm-pathline" title="${esc(local.dbPath ?? '')}">库文件<span class="machine-path">${esc(local.dbPath ?? '—')}</span></div>
         <div class="dm-actions">
-          <button class="btn-sm" id="backupImport">导入快照</button>
-          <button class="btn-sm primary" id="backupExport">导出快照</button>
+          <button class="btn-sm dm-btn" id="backupImport">导入</button>
+          <button class="btn-sm primary dm-btn" id="backupExport">导出</button>
         </div>
       </div>
-      <div class="dm-pathline" title="${esc(local.dbPath ?? '')}">库文件<span class="machine-path">${esc(local.dbPath ?? '—')}</span></div>
       <div class="dm-card">
         <div class="dm-stats">${tiles}</div>
         <div class="dm-snaps">

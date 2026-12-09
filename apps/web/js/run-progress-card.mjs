@@ -10,7 +10,7 @@
  * 这里只管把那份状态画成 DOM。
  *
  * 用法：
- *   const card = createProgressCard({ startedAt, onStop: () => ... });
+ *   const card = createProgressCard({ startedAt, lastEventAt });
  *   host.appendChild(card.el);
  *   card.applyEvent(evt);            // 每个原始事件（SSE onEvent）
  *   card.paint();                    // 每秒重画一次（用时/耗时/卡住判定都靠它）
@@ -21,6 +21,7 @@
  *   · **意图做标题** —— 模型开场那句"我先看仓库结构，再数代码量"是唯一用户看得懂、
  *     还预告了后面还有几步的信息，拿来当标题；"调用工具"这种机器词退居后备。
  *   · **停止钮常驻右上** —— 不等卡住 5 分钟才出现；打断是第一类操作。
+ *     （2026-12-09 撤掉这颗：发送键跑着时本来就变成「停止生成」，卡头再摆一颗是重复入口。）
  *   · **"最近动作"行并进步骤列表** —— 那行本来就是最后一步的复读，一步时整行重复。
  *   · **运行中的步骤只转圈不跳秒** —— 秒数每秒跳是注意力黑洞，完成时打点就够。
  *   · **收尾收起成一行** —— "✓ 意图 · N 步 · 用时 ▾"，点开看每步；任务卡页没有
@@ -49,11 +50,14 @@
  *   · 日志内容优先级：报错/卡住 > 思考片段 > 正在跑的工具 > 阶段。思考不再另开灰字块，
  *     就刷这一行（原来的思考直播块随之退场）；2026-11-08 晚「思考过程」开关也退场了 ——
  *     这一行显示什么不重要、在动就行，不再留"内容显不显示"的配置给用户配。
+ * 2026-12-09（过程明细）：曾把运行中步骤放开成最近 6 步滚动，实跑后用户看了说"不要了" ——
+ *   命令串看不懂、刷屏，动感也没真的更强。运行中保持只有这行日志 + 意图第二行，
+ *   明细只在收尾后点折叠头展开。别再把明细放回运行中。
  */
 import { esc } from './shell.mjs';
 import { applyRunEvent, clipEnds, createRunProgress, fmtAgo, fmtElapsed, fmtStepDur, linkText, progressView, waitText } from './run-progress.mjs';
 
-export function createProgressCard({ startedAt = Date.now(), lastEventAt = null, onStop = null } = {}) {
+export function createProgressCard({ startedAt = Date.now(), lastEventAt = null } = {}) {
   // startedAt 可能是服务端 run 行的 ISO 字符串（重新打开页面接上跑中的运行时走这条路）——
   // 不先解析的话 Number.isFinite 落空、回落到 Date.now()，每刷一次页面计时就清零
   // （2026-11-09 用户实报：任务卡讨论区的用时每次重开页面都重新算）。
@@ -70,8 +74,8 @@ export function createProgressCard({ startedAt = Date.now(), lastEventAt = null,
       <span class="rp-dot"></span>
       <span class="rp-log"><span class="rp-phase">准备中</span></span>
       <span class="rp-meta"></span><span class="rp-time">00:00</span>
-      <button type="button" class="rp-stop" title="停止生成" hidden>停止</button>
     </div>
+    <div class="rp-intent" hidden></div>
     <div class="rp-last" hidden></div>
     <div class="rp-steps"></div>`;
 
@@ -87,11 +91,11 @@ export function createProgressCard({ startedAt = Date.now(), lastEventAt = null,
       : s.status === 'waiting' ? `<span class="rp-dur">已等 ${fmtWait(s.durMs)}</span>`
       : `<span class="rp-dur">${fmtStepDur(s.durMs)}</span>`;
     const err = s.error ? `<span class="rp-err">${esc(s.error)}</span>` : '';
-    // 卡片里那行会被截断（长命令），title 留全量 —— 悬停能看全，不占版面
-    const act = `${s.verb}${s.target ? ` ${s.target}` : ''}`;
     // 按阶段分组时（2026-11-05 二期）不摆"第 N 步"—— 段头的"N 步"已经给了量级，
     // 全局序号在分段视图里反而是要人换算的负担
     const n = grouped ? '' : `<span class="rp-n">第 ${s.n} 步</span>`;
+    // 卡片里那行会被截断（长命令），title 留全量 —— 悬停能看全，不占版面
+    const act = `${s.verb}${s.target ? ` ${s.target}` : ''}`;
     return `<div class="rp-step ${esc(s.status)}">
       <span class="rp-ic">${ic}</span>
       ${n}
@@ -213,11 +217,16 @@ export function createProgressCard({ startedAt = Date.now(), lastEventAt = null,
       logText = waitText(v);
     else logText = v.phaseText;
     setLog(logText);
-    // 意图（开场白）从标题降级成悬停提示：单行里它比"正在做的那件事"更长也更旧
+    /*
+     * 折行检测（2026-12-09）：中间态不画气泡壳之后，日志要独占整行；
+     * 一旦真折行，右侧的步数/用时得贴到第一行顶部（见 .rp-head.rp-wrap），
+     * 否则垂直居中会让它们悬在多行文字的半空。每次重画量一次高度，成本就一次布局读取。
+     */
+    const phaseEl = el.querySelector('.rp-phase');
+    el.querySelector('.rp-head').classList.toggle('rp-wrap', !!phaseEl && phaseEl.offsetHeight > 24);
+    // 悬停仍给全量意图（第二行会截断）
     el.querySelector('.rp-phase').title = v.intent || logText;
     el.querySelector('.rp-time').textContent = fmtElapsed(v.elapsedMs);
-    // 停止钮常驻（收尾才隐掉）：打断是第一类操作，不等卡住 5 分钟才给
-    el.querySelector('.rp-stop').hidden = false;
     el.querySelector('.rp-meta').textContent = v.stepCount ? `${v.stepCount} 步` : '';
 
     const lastEl = el.querySelector('.rp-last');
@@ -244,6 +253,16 @@ export function createProgressCard({ startedAt = Date.now(), lastEventAt = null,
     lastEl.hidden = !lastText;
     lastEl.innerHTML = lastText;
     lastEl.classList.toggle('warn', v.stalled || !!v.link);
+
+    /*
+     * 意图常驻（2026-12-09）：开场那句"我先看仓库结构…"以前只挂在日志行的 title 悬停里，
+     * 触屏和不想悬停的人都看不到"这一轮要干嘛"。运行中用它做第二行；报错 / 重连那种
+     * "不能丢的第二行"出现时让它让位 —— 整块最多两行。收尾后意图回到折叠头，这里藏掉。
+     */
+    const intentEl = el.querySelector('.rp-intent');
+    const intentText = !lastText ? String(v.intent ?? '').trim() : '';
+    intentEl.textContent = intentText ? clipEnds(intentText, 120) : '';
+    intentEl.hidden = !intentText;
 
     // 明细运行中一律收起（2026-11-08 单行气泡）：胶囊只报"此刻在做什么"，
     // 想回看每步是收尾之后点胶囊的事 —— 也省掉每秒重画 8 行 DOM
@@ -278,7 +297,6 @@ export function createProgressCard({ startedAt = Date.now(), lastEventAt = null,
       `<span class="rp-fold-tail">${n ? `· ${phCount}${n} 步` : ''}<span class="rp-fold-arrow"></span></span></button>`;
     lastLogText = '';
     el.querySelector('.rp-time').textContent = fmtElapsed(v.elapsedMs);
-    el.querySelector('.rp-stop').hidden = true;
     el.querySelector('.rp-meta').textContent = '';
 
     /*
@@ -291,6 +309,8 @@ export function createProgressCard({ startedAt = Date.now(), lastEventAt = null,
     lastEl.innerHTML = errText ? `出错：${esc(errText)}` : '';
     lastEl.hidden = !errText;
     lastEl.classList.toggle('bad', !!errText);
+    // 意图已在折叠头里（label），运行中的第二行让位
+    el.querySelector('.rp-intent').hidden = true;
 
     const stepsEl = el.querySelector('.rp-steps');
     // 步骤按**收尾时刻**重画一遍再收起来 —— 上一帧可能还没等到最后一步的结果
@@ -299,13 +319,8 @@ export function createProgressCard({ startedAt = Date.now(), lastEventAt = null,
     stepsEl.hidden = true;
   };
 
-  // 两类点击：右上那颗常驻「停止」走 onStop；收尾那行折叠头管展开/收起明细
+  // 收尾那行折叠头管展开/收起明细（停止入口统一走发送键，卡头不再摆第二颗）
   el.addEventListener('click', (e) => {
-    if (e.target.closest('.rp-stop')) {
-      e.preventDefault();
-      onStop?.();
-      return;
-    }
     const fold = e.target.closest('[data-rp-fold]');
     if (!fold) return;
     const stepsEl = el.querySelector('.rp-steps');

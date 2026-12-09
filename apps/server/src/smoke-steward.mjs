@@ -62,8 +62,8 @@ check('张三不是出厂默认', !store.getPersona(ZH));
 
 experts.hireExpert('zhangsan'); // 下面验证张三这位专家本体
 const p0 = store.getPersona(ZH);
-check('id / 名字 / 岗位对得上专家包', p0?.id === ZH && p0?.name === '张三' && p0?.role === '系统管家', JSON.stringify(p0 && { id: p0.id, name: p0.name, role: p0.role }));
-check('runtime=auto（换机器不用改他）', p0?.runtime === 'auto', p0?.runtime);
+check('id / 名字 / 岗位对得上专家包', p0?.id === ZH && p0?.name === '克劳德' && p0?.role === '系统管家', JSON.stringify(p0 && { id: p0.id, name: p0.name, role: p0.role }));
+check('runtime=claude（默认绑定 Claude Code）', p0?.runtime === 'claude', p0?.runtime);
 check('工作目录 = 平台根（要读 skills/ 与日志）', p0?.cwd === repoRoot, p0?.cwd);
 check('头像用专家包那一张 expert-zhangsan.png', p0?.avatar === 'expert-zhangsan.png', p0?.avatar);
 check('职责指令不是空壳', String(p0?.instructions ?? '').length >= 60, String(p0?.instructions ?? '').length);
@@ -80,10 +80,11 @@ check('解聘后再启动 → 不自动加回（尊重用户决定）', !store.g
 /* ------------------------------------------ ①b 启动同步：改过的身份/部门拉回出厂 */
 console.log('\n①b 启动同步：名字/职责/部门刷回专家包出厂值');
 experts.hireExpert('zhangsan');
-store.updatePersona(ZH, { name: '小秘', instructions: '我自己的设定', department: '别的部门' });
+store.updatePersona(ZH, { name: '小秘', instructions: '我自己的设定', department: '别的部门', runtime: 'auto' });
 const synced = experts.syncHiredExperts();
 const back = store.getPersona(ZH);
-check('名字刷回出厂', back.name === '张三', back.name);
+check('名字刷回出厂', back.name === '克劳德', back.name);
+check('运行时刷回出厂绑定 claude', back.runtime === 'claude', back.runtime);
 check('指令刷回出厂', back.instructions === steward.STEWARD_INSTRUCTIONS);
 check('部门刷回出厂（部门随专家包固定）', back.department === '技术部', String(back.department));
 check('返回了动过的人的 id', Array.isArray(synced) && synced.includes(ZH), JSON.stringify(synced));
@@ -128,7 +129,7 @@ console.log('\n①c 老库 id 迁移：十几张表的引用一次搬齐，旧�
 
   // 身份/部门由同步刷回出厂（老库带过来的名字是「喜儿」）
   experts.syncHiredExperts();
-  check('老库搬过来之后身份也回到出厂', store.getPersona(ZH).name === '张三', store.getPersona(ZH).name);
+  check('老库搬过来之后身份也回到出厂', store.getPersona(ZH).name === '克劳德', store.getPersona(ZH).name);
 }
 
 /* --------------------------------------------- ①d 可解聘：store 层不再拦专家 */

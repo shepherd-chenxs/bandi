@@ -18,7 +18,6 @@ import { controlUrl } from './agent-auth.mjs';
 // 建卡通道的判据（2026-11-11）：只给**有建卡权限的岗位**（现在只有项目经理），
 // 不再解析 role 文本 —— 见 roles.mjs / 设计文档
 import { can, roleOf } from './roles.mjs';
-import { rolePackBlock } from './roles/pack.mjs';
 import { shouldRotate } from './session-budget.mjs';
 // 岗位判据（2026-11-22）：手册里能核对的那几条，每轮进合同、收尾由 criteria-audit 核
 import { criteriaFor } from './role-criteria.mjs';

@@ -58,12 +58,11 @@ function findRollout(threadId) {
 }
 
 /**
- * 这条 Codex 会话的**真实上下文**。
- * @returns {{contextTokens:number, contextWindow:number}|null}
- *   contextTokens = 最后一次调用的 input（当前上下文）
- *   contextWindow = 模型窗口
+ * 读这条会话转录尾部最后一条 token_count 的完整 info。
+ * token_count 是**实时落盘**的（每完成一次 API 调用就写一条），所以哪怕 run 被手动掐断、
+ * 没走到 turn.completed，最后一条也已经在了 —— 这正是 stopped 轮次能补回消耗的依据。
  */
-export function codexContextOf(threadId) {
+function readLastTokenInfo(threadId) {
   if (!threadId) return null;
   try {
     const file = findRollout(threadId);
@@ -84,12 +83,61 @@ export function codexContextOf(threadId) {
       }
       const info = j?.payload?.info;
       if (!info) continue;
-      const tokens = Number(info.last_token_usage?.input_tokens ?? 0) || 0;
-      if (!tokens) continue;
-      return { contextTokens: tokens, contextWindow: Number(info.model_context_window ?? 0) || 0 };
+      if (!(Number(info.last_token_usage?.input_tokens ?? 0) || 0)) continue;
+      return info;
     }
     return null;
   } catch {
     return null;
   }
+}
+
+/**
+ * 这条 Codex 会话的**真实上下文**。
+ * @returns {{contextTokens:number, contextWindow:number}|null}
+ *   contextTokens = 最后一次调用的 input（当前上下文）
+ *   contextWindow = 模型窗口
+ */
+export function codexContextOf(threadId) {
+  const info = readLastTokenInfo(threadId);
+  if (!info) return null;
+  return {
+    contextTokens: Number(info.last_token_usage?.input_tokens ?? 0) || 0,
+    contextWindow: Number(info.model_context_window ?? 0) || 0,
+  };
+}
+
+/**
+ * stopped / 挂死等**没走到 turn.completed** 的轮次，从转录里兜回这份消耗。
+ *
+ * 为什么能用：transcript 最后一条 token_count 的 `total_token_usage` 就是 Codex 在
+ * turn.completed 里回报的 usage —— 实测 11:13 那个 done 轮次 usage.inputTokens=12713333，
+ * 与 transcript 同一时刻的 total_in 完全一致。**口径是"截至本轮的会话累计"**（不是本轮
+ * 增量），正常轮次和这里的兜底值同口径，前端"真实新增 = 未缓存输入 + 输出"不用改。
+ *
+ * 话说回来这个累计口径会随会话增长而虚高（每步重发上下文、缓存重复读全算进去），但那是
+ * 全系统一致的既有口径，单独把 stopped 改成增量反而会和同一张表里的 done 轮次对不上。
+ * 要根治虚高得连正常轮次一起换成增量口径 —— 另立任务，不夹在这次"让 stopped 有数"里。
+ *
+ * 契约同 codexContextOf：读不到返回 null，绝不让收尾因为探测失败而报错。
+ * @returns {{inputTokens:number, outputTokens:number, cacheReadTokens:number,
+ *            reasoningTokens:number, totalTokens:number}|null}
+ */
+export function codexUsageOf(threadId) {
+  const info = readLastTokenInfo(threadId);
+  if (!info) return null;
+  const t = info.total_token_usage ?? {};
+  const num = (x) => Number(x ?? 0) || 0;
+  const inputTokens = num(t.input_tokens);
+  const outputTokens = num(t.output_tokens);
+  if (!inputTokens && !outputTokens) return null;
+  const cacheReadTokens = num(t.cached_input_tokens);
+  const reasoningTokens = num(t.reasoning_output_tokens);
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    reasoningTokens,
+    totalTokens: inputTokens + outputTokens,
+  };
 }

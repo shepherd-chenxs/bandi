@@ -200,41 +200,75 @@ export async function readModelList(runtimeId, { fresh = false } = {}) {
 
 
 
+/**
+ * 模型清单 → 下拉条目（桌面组合框 / 手机选择页 / 员工配置 / 任务卡共用这一份口径）。
+ *
+ * 词元驿站把 CodeArts 官方积分系数拼进了 display_name（`GLM-5.3 · x0.79 · codearts`），
+ * 而下面又按 id 前缀分了组（组标题已经写了 codearts / trae）。所以在这里把名字拆开：
+ *   · 系数 → 右侧 hint（`0.79x`，跟 WorkBuddy 模型菜单同款，右对齐一列）
+ *   · 厂商后缀（` · codearts`）→ 去掉，跟组标题重复
+ * 拆完再判撞名，且**按组内**判 —— 不同组的 `GLM-5.2` 靠组标题就能分开，不必补 id。
+ * 词元驿站那份 catalog 不动（Codex CLI 的 /model 菜单没分组，后缀在那里有用）。
+ */
 export function modelItems(models) {
   const list = models ?? [];
+  // 服务端可以自己指定分组（claude 的别名 id 是 `sonnet`，不该混进「其他」）
+  const groupOf = (m) => {
+    const id = String(m.id ?? '');
+    const at = id.indexOf('/');
+    return m.group != null ? String(m.group) : at > 0 ? id.slice(0, at) : '';
+  };
+  // 拆名字：x0.79 → 0.79x 放右边；厂商后缀跟组标题重复，去掉
+  const parse = (m) => {
+    let name = String(m.name ?? '').trim();
+    // 顺序要紧：词元驿站拼的是 `GLM-5.3 · x0.79 · codearts`，厂商在最后、系数在中间
+    const g = groupOf(m);
+    if (g && name) {
+      const suf = new RegExp('(?:\\s*·\\s*)?' + g.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*$', 'i');
+      name = name.replace(suf, '').trim();
+    }
+    let hint = '';
+    // 常规是 `· x0.79`；词元驿站对折后价还会拼 `· x0.00→免费 FREE`
+    // （formatCreditsRate 的 rate→discounted），数字后带箭头说明的也要拆出来。
+    // 只认数字开头，避免把模型名里的 `Hy3 · X` 误当系数。
+    const cost = /\s*·\s*x([\d.]+(?:→[^\s·]+(?:\s+[^\s·]+)?)?)\s*$/i.exec(name);
+    if (cost) {
+      const raw = cost[1].trim();
+      hint = /^[\d.]+$/.test(raw) ? raw.replace(/^0+(?=\d)/, '') + 'x' : raw;
+      name = name.slice(0, cost.index).trim();
+    }
+    return { m, name, hint };
+  };
+  const parsed = list.map(parse);
+
+  const keyOf = (p) => groupOf(p.m) + '\u0000' + p.name;
   const seen = new Map();
-  for (const m of list) {
-    const n = String(m.name ?? '').trim();
-    if (n) seen.set(n, (seen.get(n) ?? 0) + 1);
+  for (const p of parsed) {
+    if (p.name) seen.set(keyOf(p), (seen.get(keyOf(p)) ?? 0) + 1);
   }
-  const itemOf = (m) => {
-    const name = String(m.name ?? '').trim();
-    if (!name) return { id: m.id, label: m.id }; // 配置里没显示名，只能拿 id 顶
-    return { id: m.id, label: seen.get(name) > 1 ? `${name} · ${m.id}` : name };
+  const itemOf = (p) => {
+    const label = p.name || String(p.m.id); // 配置里没显示名，只能拿 id 顶
+    const item = { id: p.m.id, label: seen.get(keyOf(p)) > 1 ? `${label} · ${p.m.id}` : label };
+    if (p.hint) item.hint = p.hint;
+    return item;
   };
 
   /*
-   * 按 id 的前缀分组（`供应商/模型名` 里那一段）。实测这台机器上正好两组：
-   * workbuddy-ai (3) / opencode-zen-free (10)。
-   *
-   * 只有**一种**前缀时不加标题 —— 一个标题盖住全部条目，纯粹是噪音。
+   * 按 id 的前缀分组。只有**一种**前缀时不加标题 —— 一个标题盖住全部条目，纯粹是噪音。
    * 没有斜杠的 id 归到「其他」。
    */
   const groups = new Map();
-  for (const m of list) {
-    const id = String(m.id ?? '');
-    const at = id.indexOf('/');
-    // 服务端可以自己指定分组（claude 的别名就是这样：id 是 `sonnet`，不该混进「其他」）
-    const g = m.group != null ? String(m.group) : at > 0 ? id.slice(0, at) : '';
+  for (const p of parsed) {
+    const g = groupOf(p.m);
     if (!groups.has(g)) groups.set(g, []);
-    groups.get(g).push(m);
+    groups.get(g).push(p);
   }
-  if (groups.size < 2) return list.map(itemOf);
+  if (groups.size < 2) return parsed.map(itemOf);
 
   const out = [];
   for (const [g, arr] of groups) {
     out.push({ header: g || '其他' });
-    for (const m of arr) out.push(itemOf(m));
+    for (const p of arr) out.push(itemOf(p));
   }
   return out;
 }
@@ -275,10 +309,8 @@ export function convModelCombo({ mount, conversationId, runtime, value, personaM
     search: true,
     placeholder: '搜模型…（id 或显示名）',
     empty: '没有匹配的模型',
-    // 浮层右缘对齐**整个输入框**的右缘：这颗贴着窗口右边（右边只剩发送/停止按钮），
-    // 只对齐按钮自己的右缘，和输入框边线之间会空出一截；左对齐更是直接探出窗口被切掉
-    // （2026-10-17 用户实报"框被挡住了，右边应该跟框对齐"）。
-    alignRightTo: () => mount.closest('.input-wrap'),
+    // 浮层右缘对齐**这颗按钮自己的右缘**（2026-12-09 用户：下拉框和
+    // 「跟随员工默认：xxx」按钮右边对齐）。默认的 left:0 会往右探出窗口，见下方 .right。
     onOpen: () => { void load(); },
     onChange: async (id) => {
       try {
@@ -343,8 +375,7 @@ export function convModelCombo({ mount, conversationId, runtime, value, personaM
   // 不等点开：先把默认模型名读回来，按钮上才写得出来
   void load();
   combo.el.classList.add('up'); // 往上弹（在输入区底部，往下弹会被切掉）
-  // 这颗下拉在发送按钮旁边（贴着窗口右边）—— 浮层得**右边缘对齐**，
-  // 否则默认的 left:0 会让它在按钮右侧探出窗口
+  // 浮层右缘贴齐按钮右缘、往左展开（默认 left:0 会往右探出窗口）
   combo.el.classList.add('right');
   return combo;
 }

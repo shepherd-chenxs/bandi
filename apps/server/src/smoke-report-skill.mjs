@@ -34,8 +34,7 @@ const dispatchSrc = read('apps/server/src/dispatch.mjs');
 // 2026-11-19：契约正文搬去 dispatch/contract.mjs（dispatch.mjs 只做再导出，见 barrel 注释）
 const contractSrc = read('apps/server/src/dispatch/contract.mjs');
 const runsSrc = read('apps/server/src/runs.mjs');
-// 2026-11-22：岗位方法论从技能库搬去 roles/packs/（岗位手册，随岗位注入、用户不可见）
-const pmSkill = read('apps/server/src/roles/packs/pm.md');
+// 2026-12-09：岗位手册收敛为"只装平台判据"，pm 手册已删（方法论停用）
 
 console.log('① 技能文件：frontmatter + 正文要件');
 check('frontmatter 有 name: bandi-report', /^---[\s\S]*?\nname: bandi-report\n/.test(skill));
@@ -66,7 +65,7 @@ check('每轮契约由 dispatch 统一产出（platformContractBlock）', /platf
 // 汇报格式（结论 / 不空转 / Next 禁令）已交回运行时与 bandi-report 技能本身。
 check('契约仍是业务红线（交付标记 / @群主 / 说人话 / 禁杀 node）',
   /\[完成\]/.test(contractSrc) && /@ 群主/.test(contractSrc) && /说人话/.test(contractSrc) && /按进程名杀/.test(contractSrc));
-check('契约指向 bandi-report（全文入口，不重复长文）', /bandi-report/.test(contractSrc) && /bandi-report/.test(pmSkill));
+check('契约指向 bandi-report（全文入口，不重复长文）', /bandi-report/.test(contractSrc));
 // P5 压缩了运行钥匙提醒（操作说明只留怎么用钥匙；建卡/改卡口径在 PM 首轮 brief 与 PM 技能里）
 check('运行钥匙提醒只讲怎么用钥匙（不重复汇报/建卡口径）', /BANDI_RUN_TOKEN/.test(runsSrc) && /E2056/.test(runsSrc) && !/汇报（每轮都算/.test(runsSrc) && !/查台账：问进度/.test(runsSrc));
 

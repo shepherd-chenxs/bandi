@@ -2911,9 +2911,10 @@ body.mb-chat .chat-head .mb-chat-back {
 
   /* 进度胶囊跟手机气泡同一套语言：无描边、走气泡底色。
      桌面那圈 1px 线在无边框气泡式的手机上显得脏（这边所有气泡都不描边）。
-     宽度上限也跟着气泡的 82%，不然长命令的胶囊会比正文泡还宽。 */
+     宽度上限也跟着气泡的 82%，不然长命令的胶囊会比正文泡还宽。
+     2026-12-09 中间运行态不再画壳（桌面同口径），这里只剩收尾的那行折叠头。 */
   .rp { max-width: 82%; }
-  .rp-head {
+  .rp.done .rp-head {
     border-color: transparent;
     background: var(--mb-bubble-them, var(--panel));
     border-radius: 999px;
@@ -3731,6 +3732,14 @@ body.mb-chat .chat-head .mb-chat-back {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* 右侧系数（2026-12-09 模型系数：跟桌面下拉一样，名字在左、倍率靠右一列） */
+  #mbPicker .mb-picker-hint {
+    flex: 0 0 auto;
+    margin-left: auto;
+    font-size: 12.5px;
+    color: var(--mb-text-3, var(--dim));
+    font-family: ui-monospace, monospace;
   }
   /*
    * 选中行：主文字转主题蓝 + 右侧 SVG 勾（iOS 设置的选择页就是这个表达，

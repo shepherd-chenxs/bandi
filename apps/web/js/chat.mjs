@@ -1273,7 +1273,6 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
     startedAt: Number.isFinite(begun) ? begun : Date.now(),
     // 重开页面接上跑中的一轮：空闲时长按服务端记的最后活动算，别按"刚连上"算
     lastEventAt,
-    onStop: () => stopChatRun().catch(() => {}),
   });
   body.appendChild(card.el); // 胶囊就住在这颗泡里（泡此时是 .live-line，自己不画框）
   /*
@@ -2046,6 +2045,7 @@ function mbPaintPicker(host, items, value, emptyText = '') {
           <span class="mb-picker-label">${it.dot ? `<i class="mb-picker-dot" style="background:${esc(it.dot)}"></i>` : ''}${esc(it.label)}</span>
           ${it.sub ? `<span class="mb-picker-sub">${esc(it.sub)}</span>` : ''}
         </span>
+        ${it.hint ? `<span class="mb-picker-hint">${esc(it.hint)}</span>` : ''}
         ${on ? MB_CHECK_SVG : ''}
       </div>`;
   }
@@ -2511,6 +2511,92 @@ async function mountFeishuPanel(personaId) {
   paintFeishuPanel(personaId, cfg, seq);
 }
 
+/* 员工权限（2026-12-09 用户：从「设置 › 员工权限」搬进员工详情）：
+ * 岗位权限是 roles.mjs 内置常量，前端只读 —— 这页回答「这个员工能调哪些 API」。 */
+let permPanelSeq = 0;
+
+/** 第一次点到「员工权限」子页才调：拉岗位与权限清单（懒加载） */
+async function mountPermPanel(persona) {
+  const seq = ++permPanelSeq;
+  const host = $('dPermHost');
+  if (!host) return;
+  let roles = [];
+  let perms = {};
+  try {
+    const [roleRows, permMap] = await Promise.all([
+      api('/api/roles'),
+      api('/api/permissions'),
+    ]);
+    // /api/roles 自 2026-12-06 起返回裸数组，老服务返回 {roles, permissions} —— 两种形状都认
+    roles = Array.isArray(roleRows) ? roleRows : (roleRows?.roles ?? []);
+    perms = permMap ?? roleRows?.permissions ?? {};
+  } catch (e) {
+    if (seq === permPanelSeq) host.innerHTML = `<div class="empty">${esc(e?.message ?? String(e))}</div>`;
+    return;
+  }
+  if (seq !== permPanelSeq || !document.contains(host)) return;
+  host.innerHTML = permDetailHtml(persona, roles.find((r) => r.key === persona.roleKey), perms);
+}
+
+/** 能力清单 HTML：岗位权限标签 + 通用 / PM / 仓库三组 API */
+function permDetailHtml(persona, role, perms) {
+  const permKeys = role?.permissions ?? [];
+
+  // 通用能力（所有人）
+  const commonApis = [
+    { call: 'GET /api/state', note: '台账全量' },
+    { call: 'GET /api/projects', note: '项目 brief' },
+    { call: 'GET /api/tasks', note: '全部任务卡' },
+    { call: 'GET /api/runtimes', note: '运行时状态' },
+    { call: 'PATCH /api/projects/tasks/{id}', note: '改自己建的卡' },
+    { call: 'POST /api/projects/tasks/{id}/pr', note: '关联 / 刷新 / 建 PR' },
+    { call: 'POST /api/agent/gate', note: '跑全量闸门' },
+    { call: 'POST /api/agent/files', note: '发文件进聊天' },
+    { call: 'GET /api/personas/{id}/notes', note: '查经验簿' },
+    { call: 'GET /api/personas/{id}/facts', note: '查事实层' },
+  ];
+
+  // PM 额外
+  const pmApis = permKeys.includes('card.create')
+    ? [
+        { call: 'POST /api/agent/cards', note: '建卡' },
+        { call: 'POST /api/agent/cards/batch', note: '批量建卡' },
+      ]
+    : [];
+  // repo-keeper 额外
+  const repoApis = permKeys.includes('repo.deliver')
+    ? [{ call: 'POST /api/agent/deliver', note: '交付：提交→推送→开 PR' }]
+    : [];
+
+  const section = (title, items) => items.length ? `
+    <div class="mb-role-section">
+      <div class="mb-role-section-title">${title}</div>
+      ${items.map((a) => `
+        <div class="mb-role-api">
+          <code>${esc(a.call)}</code>
+          <span class="mb-role-api-note">${esc(a.note ?? '')}</span>
+        </div>
+      `).join('')}
+    </div>
+  ` : '';
+
+  return `
+    <div class="group">
+      <div class="mb-role-detail">
+        <div class="mb-role-head">
+          <div class="mb-role-head-role">岗位：${esc(role?.name ?? persona.roleKey ?? '—')}</div>
+          ${permKeys.length
+            ? `<div class="mb-role-head-perms">${permKeys.map((k) => `<span class="mb-role-perm-chip">${esc(perms[k] ?? k)}</span>`).join('')}</div>`
+            : '<div class="mb-role-head-perms mb-muted">岗位无额外权限</div>'}
+        </div>
+        ${section('通用能力（所有人）', commonApis)}
+        ${permKeys.includes('card.create') ? section('PM 专属', pmApis) : ''}
+        ${permKeys.includes('repo.deliver') ? section('仓库专属', repoApis) : ''}
+      </div>
+    </div>
+  `;
+}
+
 /** 面板结构（2026-10-29 重排）：
  *  ① 通道卡打头 —— 顶部一条状态横幅（色点 + 状态词 + 一句话说明 + 启停按钮），
  *     下面接表单（标签左列 / 输入居中 / 行尾动作），动作条右对齐收底；
@@ -2817,16 +2903,53 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
   // 身份/技能锁（2026-10-23）的判据仍在服务端 experts.lockKindOf（expert = p-expert-* 专家包
   // 雇来的；builtin = 出厂内置）。**前端这一页不再需要它**（2026-11-22）：身份三行整块删了，
   // 剩下的字段（部门 / 运行时 / 权限 / 模型 / 工作目录）都不进身份锁，谁都能改。
+  /*
+   * 运行记录的 token 口径（2026-12-09 修正）：
+   * 原先直接显示 usage.totalTokens = input + output，但 Codex 每个工具步都会把整段上下文
+   * 重发一遍，inputTokens 是全程累加、其中 90~98% 是 cacheReadTokens（命中缓存的重复读，
+   * 折扣计费）。所以那个数虚高 10~50 倍，看着吓人却不反映真实花费。
+   * 现在显示「真实新增」= (input - cacheRead) + output —— 真正新写进上下文的量；缓存
+   * 重复读降为副标题（占比），原始 total 放 title 里留痕可查。
+   * 停止/失败轮次拿不到 adapter 的 usage，只有 contextTokens（当时上下文规模），如实标
+   * 「未记录」+ 规模，不拿规模冒充消耗。
+   */
+  const tokNum = (n) => n >= 10000 ? (n / 10000).toFixed(1) + '万' : n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n);
+  const trueSpend = (u) => {
+    if (!u || !Number.isFinite(u.inputTokens)) return null;
+    const fresh = Math.max(0, u.inputTokens - (u.cacheReadTokens || 0));
+    return { real: fresh + (u.outputTokens || 0), fresh, out: u.outputTokens || 0,
+      cachePct: u.inputTokens ? Math.round((u.cacheReadTokens || 0) / u.inputTokens * 100) : 0 };
+  };
   const runRows = runs.length
-    ? runs.map((r) => `<tr>
+    ? runs.map((r) => {
+        const sp = trueSpend(r.usage);
+        const tokCell = sp
+          ? `<span class="rt-tok" title="原始 total ${tokNum(r.usage.totalTokens)}（输入 ${tokNum(r.usage.inputTokens)} + 输出 ${tokNum(r.usage.outputTokens)}）；其中缓存重复读 ${tokNum(r.usage.cacheReadTokens)}（${sp.cachePct}%）不算新增消耗">${tokNum(sp.real)}</span><span class="rt-cache">缓存 ${sp.cachePct}%</span>`
+          : r.usage?.contextTokens
+            ? `<span class="rt-tok dim" title="这轮被停止/失败，没拿到 token 明细；contextTokens 只表示当时上下文规模，不等于消耗">未记录</span><span class="rt-cache">规模 ${tokNum(r.usage.contextTokens)}</span>`
+            : '<span class="dim">—</span>';
+        return `<tr>
         <td>${dt(r.startedAt)}</td>
         <td class="st-${esc(r.status)}">${esc(r.status)}</td>
         <td>${r.exitCode ?? '—'}</td>
-        <td>${r.usage ? (r.usage.totalTokens ?? '—') : '—'}</td>
+        <td>${tokCell}</td>
         <td>${r.endedAt ? Math.round((new Date(r.endedAt) - new Date(r.startedAt)) / 1000) + 's' : '—'}</td>
         <td class="dim"><span class="run-err" title="${esc(r.error || '')}">${esc(r.error || '')}</span></td>
-      </tr>`).join('')
+      </tr>`;
+      }).join('')
     : '<tr><td colspan="6" class="dim" style="padding-top:8px">还没有运行记录</td></tr>';
+
+  /*
+   * 表头上方的汇总条（轮数 / 会话数 / 会话合计 / 平均量级 / 「token 看量级」提示）
+   * 2026-12-09 用户要求删除 —— 整段连同 tok-summary 的样式一起去掉，别再往回加。
+   * 每轮的「新增 token」列保留（那是这次改动的目的：看单轮消耗）。
+   *
+   * 留个口径备忘：usage.inputTokens 是**会话累计**（Codex 每步重发上下文、缓存重复读全算进去），
+   * 同一会话里越靠后的轮次数字越大 —— 所以逐轮相加必然虚高，将来若要做合计，必须按会话取
+   * 最新一轮再加，不能简单 sum。
+   */
+
+
 
   // 头上去掉「N 个技能」「最近运行」两个 pill，改成显示工作目录绑定的项目名
   // （2026-11-19 用户）：root 跟 persona.cwd 对上的那个项目；对不上就把自定义路径原样挂上。
@@ -2911,7 +3034,7 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
              表格直接铺在这里 —— 一页就不需要再点一层。 -->
         <div class="group">
           <table class="runs"><thead><tr>
-            <th>时间</th><th>状态</th><th>退出码</th><th>tokens</th><th>耗时</th><th>错误</th>
+            <th>时间</th><th>状态</th><th>退出码</th><th>新增 token<span class="th-hint" title="真实新增 = 未缓存输入 + 输出；缓存重复读见副标题">ⓘ</span></th><th>耗时</th><th>错误</th>
           </tr></thead><tbody>${runRows}</tbody></table>
         </div>
       </section>
@@ -2924,6 +3047,8 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
             <button type="button" class="on" data-ov="exec">执行配置</button>
             <!-- 2026-10-29 用户定稿：飞书从「设置」搬进来，员工级 —— 一个数字员工一个飞书自建应用 -->
             <button type="button" data-ov="feishu">飞书</button>
+            <!-- 2026-12-09 用户：员工权限从「设置」搬到员工详情，展示这个员工能调的 API -->
+            <button type="button" data-ov="perm">员工权限</button>
           </nav>
           <div class="ov-body">
 
@@ -2972,6 +3097,11 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
             <section class="ov-panel" data-ov-panel="feishu" hidden>
               <div id="dFeishuHost"><div class="empty">加载中…</div></div>
             </section>
+
+            <!-- 员工权限（2026-12-09）：同样的懒加载，第一次点到才拉 /api/roles + /api/permissions -->
+            <section class="ov-panel" data-ov-panel="perm" hidden>
+              <div id="dPermHost"><div class="empty">加载中…</div></div>
+            </section>
           </div>
         </div>
       </section>
@@ -2998,6 +3128,8 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
   // 「飞书」子页懒加载（2026-10-29 员工级）：面板内容先骨架，第一次点到才拉配置。
   // 只在 renderDetail 建的这份 DOM 上挂一次 —— 重建后 feishuLoaded 归零，新面板重新懒加载
   let feishuLoaded = false;
+  // 「员工权限」同样的懒加载（2026-12-09）：第一次点到才拉岗位权限与 API 清单
+  let permLoaded = false;
   ovBtns.forEach((b) => {
     b.onclick = () => {
       saveNow?.();
@@ -3005,6 +3137,10 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
       if (b.dataset.ov === 'feishu' && !feishuLoaded) {
         feishuLoaded = true;
         mountFeishuPanel(persona.id);
+      }
+      if (b.dataset.ov === 'perm' && !permLoaded) {
+        permLoaded = true;
+        mountPermPanel(persona);
       }
     };
   });
@@ -3205,13 +3341,15 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
   /*
    * 工作目录：从「手敲路径」改成「选项目」（2026-11-19 用户：项目一多，敲路径容易写错、
    * 写错地方还安静地不报错）。选项 = 项目库（S.projects，load() 时拉好），每项 id 存项目的
-   * root，选中谁 = 把这个人的 cwd 设成谁；「不指定」= 空，回落到运行时默认目录。
+   * root，选中谁 = 把这个人的 cwd 设成谁。
+   * 2026-12-09 用户：删掉「不指定（用默认目录）」—— 内置的「默认项目」根目录本来就是
+   * 默认工作区，再给一个空值选项是同一个意思说两遍。未选项目时按钮直接写「默认项目」。
    *   · 老数据 / 自定义路径对不上任何项目 root → 单独列一项留着（hint 写"自定义目录"），
    *     不擅自抹掉，跟模型下拉「（清单里没有）xxx」同口径；
    *   · 搜项目名或路径都命中（createCombo 按 id + label 过滤，path 正好是 id）。
    */
   const cwdCur = String(persona.cwd ?? '').trim();
-  const cwdItems = [{ id: '', label: '不指定（用默认目录）' }];
+  const cwdItems = [];
   for (const p of (S.projects ?? [])) {
     const root = String(p.root ?? '').trim();
     if (!root) continue;
@@ -3226,7 +3364,9 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
     value: cwdCur,
     search: true,
     placeholder: '选项目…',
+    blank: '默认项目',
     empty: '没有匹配的项目',
+    hintFirst: true,
     onChange: () => scheduleSave(300),
   });
 

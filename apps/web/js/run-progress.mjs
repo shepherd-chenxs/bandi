@@ -175,11 +175,14 @@ export function toolSummary(name, input, detail = null) {
     // MCP 排最后：它是"名字兜底"，前面那些字段有真东西时不该被工具名顶掉
     mcpLabel(raw, d, p),
   );
-  // 命令类目标走人话化（剥解释器全路径 / 双层转义归一）+ 保头保尾截断；
-  // 其余（文件路径、搜索词、URL）保持普通截断 —— 路径的头才是信息量所在
+  /*
+   * 目标不再限长（2026-12-09 用户：中间运行态原来被压成一行、命令从中间截断成
+   * 「…Encodi…」，看不出到底跑的是什么）。这里只归一（空白折叠、命令剥解释器全路径），
+   * 长度交给界面 —— 该换行就换行，完整命令才是用户要看的。
+   */
   const shown = first(p.command, d.command)
-    ? clipEnds(humanizeCommand(target))
-    : clip(target);
+    ? humanizeCommand(target)
+    : String(target ?? '').replace(/\s+/g, ' ').trim();
   return { verb, target: shown, name: raw };
 }
 

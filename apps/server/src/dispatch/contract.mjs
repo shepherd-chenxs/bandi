@@ -17,7 +17,6 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { replyStyle, REPLY_STYLES } from '../config.mjs';
 import * as skills from '../skills.mjs';
-import { rolePackBlock } from '../roles/pack.mjs';
 import { criteriaLines } from '../role-criteria.mjs';
 
 /**

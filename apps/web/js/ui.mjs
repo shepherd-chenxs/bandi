@@ -320,10 +320,6 @@ export function createCombo({
   // 展开下拉时的回调 —— 给"点开才去取清单"用。
   // 比如模型列表要读运行时的配置，不适合在打开页面时就拉。
   onOpen = null,
-  // 浮层**右缘**要对齐到哪个元素的右缘（元素或返回元素的函数）。
-  // 配合 `.right` 用：`.right` 只把浮层贴到按钮自己的右缘；贴着窗口右边的下拉
-  // （输入区那颗模型框，右边还隔着发送按钮）需要的是对齐到**整个输入框**的右缘。
-  alignRightTo = null,
   // 浮层改成**右对齐**：贴到按钮自己的右缘、往左边展开。
   // 给"按钮本身就在页面右边"的下拉用（流程实例页那枚状态下拉：原来左对齐展开会顶出视口，
   // 用户 2026-10-17 实报）。等价于手动给根节点加 `.right`，这里做成选项免得每处都记得加。
@@ -336,6 +332,9 @@ export function createCombo({
   // （2026-12-05 任务列表查询条：`#pluginView.kb-page` 是 overflow:hidden，absolute 浮层下半截会被裁）。
   // 默认 false = 行为跟以前逐字一样，其它调用点零影响。
   portal = false,
+  // 条目里的 hint 放到**左边**（2026-12-09 工作目录：路径在左、名称在右）。
+  // 默认 false = label 在左、hint 靠右，跟以前逐字一样。
+  hintFirst = false,
 }) {
   const root = document.createElement('div');
   root.className = 'combo';
@@ -374,6 +373,7 @@ export function createCombo({
   pop.append(list);
   root.append(btn, pop);
   if (right) root.classList.add('right');
+  if (hintFirst) root.classList.add('hint-first');
 
   mount.innerHTML = '';
   mount.append(root);
@@ -576,16 +576,6 @@ export function createCombo({
         'up',
         pr.bottom > window.innerHeight - 8 && rr.top > window.innerHeight - rr.bottom,
       );
-    }
-    // 右缘对齐到指定元素：在按钮自身右缘（.right）的基础上再往外挪 —— 挪多少每次
-    // 打开都现算（发送/停止按钮会换字，宽度不稳）。同时别探出视口。
-    if (alignRightTo) {
-      const ar = (typeof alignRightTo === 'function' ? alignRightTo() : alignRightTo)?.getBoundingClientRect();
-      const rr = root.getBoundingClientRect();
-      if (ar && rr) {
-        const shift = ar.right - rr.right;
-        pop.style.right = `${-Math.max(0, Math.min(shift, window.innerWidth - 14 - rr.right))}px`;
-      }
     }
     if (input) input.focus();
     // 放在最后：让回调能直接 setItems（setItems 看到面板已展开会自己重画）

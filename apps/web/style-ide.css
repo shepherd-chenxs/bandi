@@ -565,9 +565,17 @@ button.gr-pr-check:hover { background: var(--side); }
 .rp { display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
       min-width: 0; max-width: 90%; }
 .rp-head { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%;
-           box-sizing: border-box; min-height: 30px; padding: 0 4px 0 10px;
-           border: 1px solid var(--line); border-radius: 999px; background: var(--panel);
+           box-sizing: border-box; min-height: 30px; padding: 5px 0;
            font-size: 12.5px; color: var(--dim); }
+/* 2026-12-09 用户："中间态不显示气泡" —— 跑着的时候不要胶囊外壳，直接一行/多行日志
+   贴在对话里（内容长就把整块撑成一团大白球，外壳本身已经没有意义）。
+   只有收尾那行折叠头还保留胶囊：它是可点开明细的历史入口。 */
+.rp.done .rp-head { padding: 0 4px 0 10px; border: 1px solid var(--line);
+                    border-radius: 999px; background: var(--panel); }
+/* 日志真折行后，右侧的步数/用时/停止贴到第一行顶部（垂直居中会让它们悬在半空），
+   圆点也下移半行，跟第一行文字对齐（rp-wrap 由 run-progress-card.mjs 量高度后切换）。 */
+.rp-head.rp-wrap { align-items: flex-start; }
+.rp-head.rp-wrap .rp-dot { margin-top: 6px; }
 .rp-dot { position: relative; width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%;
           background: var(--accent); animation: rp-pulse 1.25s infinite ease-in-out; }
 /* 扩散圈（2026-11-08）：原先靠胶囊底部一条扫光线报"还在跑"，外壳去掉后那条线没地方待了。
@@ -577,10 +585,13 @@ button.gr-pr-check:hover { background: var(--side); }
                  animation: rp-ring 1.8s ease-out infinite; pointer-events: none; }
 @keyframes rp-ring { 0% { opacity: .6; transform: scale(.55); }
                      70%, 100% { opacity: 0; transform: scale(1.55); } }
-/* 日志槽：定高 + 隐藏溢出，上滑动画才有"从下面钻出来"的观感，而不是整行抖一下 */
+/* 日志槽：原来定高 20px + 隐藏溢出（单行设计的本体）。2026-12-09 用户要求不再限制成一行 ——
+   高度随内容走，长命令自然换行完整露出来；overflow 仍隐藏（换成多行后上滑动画要靠它裁切，
+   min-height 保住单行时的高度，胶囊不塌）。 */
 .rp-log { display: flex; align-items: center; flex: 1 1 auto; min-width: 0;
-          height: 20px; overflow: hidden; }
-.rp-phase { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+          min-height: 20px; overflow: hidden; }
+/* 长命令常常没有空格（PowerShell 一段段拼出来），anywhere 才断得开，否则整行顶着不换 */
+.rp-phase { min-width: 0; white-space: normal; overflow-wrap: anywhere;
             color: var(--text); font-weight: 500; }
 .rp-phase.rp-roll { animation: rp-roll .2s cubic-bezier(.22,.68,.36,1); }
 @keyframes rp-roll { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
@@ -601,6 +612,12 @@ button.gr-pr-check:hover { background: var(--side); }
 .rp-last { min-width: 0; max-width: 100%; font-size: 12px; line-height: 1.45; color: var(--dim); }
 .rp-last.warn { color: var(--warn); }
 .rp-last.bad { color: var(--bad); }
+/* 运行中常驻开场白（2026-12-09）：以前只在日志行的 title 悬停里，触屏看不到。
+   放到日志下面一行小字，左缘与日志文字对齐（圆点 7px + 间距 7px）；
+   报错/重连占第二行时它让位，收尾后回到折叠头，整块最多两行。 */
+.rp-intent { min-width: 0; max-width: 100%; padding-left: 14px;
+             font-size: 12px; line-height: 1.45; color: var(--dim);
+             white-space: normal; overflow-wrap: anywhere; }
 .rp-steps { display: flex; flex-direction: column; gap: 3px; margin-top: 1px; }
 .rp-more { font-size: 11.5px; color: var(--dim); }
 .rp-step { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 12px; color: var(--dim); min-width: 0; }
@@ -620,36 +637,26 @@ button.gr-pr-check:hover { background: var(--side); }
 .rp-step.waiting { color: var(--warn); }
 .rp-step.waiting .rp-ic { color: var(--warn); }
 .rp-step.running .rp-ic { color: var(--accent); animation: rp-pulse 1.25s infinite ease-in-out; }
-/* 三种异常态只改点色、文字色和胶囊描边（2026-11-08）：尺寸一律不动 ——
-   卡住时整块不跳、不撑高，正在读的那行不被顶走 */
+/* 三种异常态只改点色、文字色（2026-11-08）：尺寸一律不动 ——
+   卡住时整块不跳、不撑高，正在读的那行不被顶走。
+   2026-12-09 中间态去掉气泡外壳后，底色/描边这两档也随之退场（只剩颜色）。 */
 .rp.warn .rp-dot { background: var(--warn); animation: none; }
 .rp.warn .rp-dot::after { border-color: var(--warn); animation: none; opacity: 0; }
 .rp.warn .rp-phase { color: var(--warn); }
-.rp.warn .rp-head { border-color: color-mix(in srgb, var(--warn) 42%, var(--line));
-                    background: color-mix(in srgb, var(--warn) 7%, var(--panel)); }
 /* 连不上模型（2026-11-19）：跟"可能卡住了"分开上色 —— 一个是"你去修网络"、
    一个是"只能等"，混成同一种黄就没人会去动代理。用 bad 色，因为它真拦住了活。 */
 .rp.link .rp-dot { background: var(--bad); animation: none; }
 .rp.link .rp-dot::after { border-color: var(--bad); animation: none; opacity: 0; }
 .rp.link .rp-phase { color: var(--bad); }
-.rp.link .rp-head { border-color: color-mix(in srgb, var(--bad) 42%, var(--line));
-                    background: color-mix(in srgb, var(--bad) 6%, var(--panel)); }
 .rp.done .rp-dot { background: var(--ok); animation: none; }
 .rp.done .rp-head { border-color: color-mix(in srgb, var(--ok) 30%, var(--line)); }
 .rp.done .rp-dot::after, .rp.error .rp-dot::after { display: none; }
 .rp.error .rp-dot { background: var(--bad); animation: none; }
-.rp.error .rp-head { border-color: color-mix(in srgb, var(--bad) 42%, var(--line));
-                     background: color-mix(in srgb, var(--bad) 6%, var(--panel)); }
-/* 停止钮（2026-11-05 常驻；2026-11-08 收进这一行右端）：
-   跟日志同高的一颗小 chip，描边压到 line 的 78% —— 一行的尽头必须有"能停"的出口，
-   但它是打断动作、不是主操作，不该比日志更亮；悬停才转 warn 色。 */
-.rp-stop { flex: 0 0 auto; height: 20px; padding: 0 8px; border-radius: 5px;
-           border: 1px solid color-mix(in srgb, var(--line) 78%, transparent);
-           background: transparent; color: var(--dim);
-           font: inherit; font-size: 11.5px; line-height: 1; cursor: pointer;
-           transition: color .12s ease, background .12s ease, border-color .12s ease; }
-.rp-stop:hover { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent);
-                 background: color-mix(in srgb, var(--warn) 12%, transparent); }
+/* 底色只在**收尾**的折叠头上出现（中间态已经无壳） */
+.rp.error.done .rp-head { border-color: color-mix(in srgb, var(--bad) 42%, var(--line));
+                          background: color-mix(in srgb, var(--bad) 6%, var(--panel)); }
+/* 停止入口统一走发送键（跑着时它原地变「停止生成」），卡头不再摆第二颗
+   （2026-12-09：同一件事两个按钮，第一次用的人会犹豫点哪个）。 */
 /* 收尾折叠头（2026-11-08 移进日志槽）：点一下展开每步，尾巴（步数/箭头）不许拆行 */
 .rp-fold { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%;
            border: none; background: none; padding: 0; font: inherit; color: var(--text);
@@ -992,6 +999,11 @@ input, select, textarea { width: 100%; background: var(--input); color: var(--te
 .combo-hint { flex: 0 0 auto; max-width: 46%; overflow: hidden; text-overflow: ellipsis;
               white-space: nowrap; margin-left: 8px; font-size: 11px; color: var(--dim);
               font-family: ui-monospace, monospace; }
+/* 2026-12-09（工作目录）：hint 是路径时放左边、按正常字号与颜色显示；
+   右边的名称降成灰色小字（路径才是要选的东西，名称只是标注）。 */
+.combo.hint-first .combo-hint { order: -1; margin-left: 0; margin-right: 8px; max-width: 64%;
+                                color: var(--text); font-size: 13px; }
+.combo.hint-first .combo-item-label { text-align: right; color: var(--dim); font-size: 11px; }
 .combo-item:hover, .combo-item.hi { background: var(--hover); }
 /* 行的二级菜单开着时保持高亮（2026-10-30 用户："选中要加效果"）——鼠标移去菜单上 hover 就没了 */
 .combo-item.menu-open { background: var(--hover); }
@@ -1093,23 +1105,38 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
  *   · 状态按码上色（原来只写了 st-完成 / st-失败，而库里存的是 done / failed，颜色一直没生效）；
  *   · 超长错误收成两行（悬停看全文），不再一行错误把整张表撑得老高。
  */
-.runs { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.runs { width: 100%; border-collapse: collapse; font-size: 12.5px; table-layout: fixed; }
+/* 表头「跟着本列的值走」（2026-12-09 二改，用户："表头和内容还是对不齐"）。
+   上一版把表头统一居中，但值本身是靠左/靠右的，两边没有对齐基准 —— 居中反而错得更明显。
+   现在：时间/状态/错误靠左，三个数字列靠右，和 td 完全同一套对齐；
+   右留白也取 td 的 12px（上一版设 0，左对齐时会比内容偏右 12px）。 */
 .runs th { text-align: left; color: var(--dim); font-weight: 400; padding: 6px 12px 8px 0;
            border-bottom: 1px solid var(--line); }
+.runs th:nth-child(3), .runs th:nth-child(4), .runs th:nth-child(5) { text-align: right; }
 .runs td { padding: 9px 12px 9px 0; vertical-align: top;
            border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
 .runs tbody tr:hover td { background: color-mix(in srgb, var(--active) 60%, transparent); }
-/* 时间列给够宽度（2026-11-21 用户："这一列宽度增加"）：日期和时间原来被挤成两行，
-   现在固定一行显示，剩下的宽度让「错误」列去摊。 */
-.runs th:first-child, .runs td:first-child { width: 104px; white-space: nowrap; }
-/* 数字列右对齐：表头和值一致，否则看着是歪的 */
-.runs th:nth-child(3), .runs th:nth-child(4), .runs th:nth-child(5),
+/* 列宽（2026-12-09 调整）：按内容定宽，别让「状态 / 退出码 / 耗时」这类短内容
+   白占地方，剩余宽度全部留给「错误」列。fixed 布局下内容超长会被截断（错误列
+   靠 .run-err 的 line-clamp 收两行），不会再把整张表撑歪。 */
+.runs th:first-child, .runs td:first-child { width: 132px; white-space: nowrap; }
+.runs th:nth-child(2), .runs td:nth-child(2) { width: 72px; }
+.runs th:nth-child(3), .runs td:nth-child(3) { width: 64px; }
+.runs th:nth-child(4), .runs td:nth-child(4) { width: 108px; }
+.runs th:nth-child(5), .runs td:nth-child(5) { width: 68px; }
+/* 数字列右对齐（表头同样右对齐，见上） */
 .runs td:nth-child(3), .runs td:nth-child(4), .runs td:nth-child(5) {
   text-align: right; font-variant-numeric: tabular-nums;
 }
-.runs td:last-child { max-width: 560px; }
 .runs .run-err { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-                 overflow: hidden; line-height: 1.55; }
+                 overflow: hidden; line-height: 1.55; overflow-wrap: anywhere; }
+/* 真实新增 token（2026-12-09）：主值是未缓存输入+输出，副标题是缓存重复读占比。
+   两行紧凑排在同一格里，右对齐继承 nth-child(4)。 */
+.runs .rt-tok { display: block; font-variant-numeric: tabular-nums; }
+.runs .rt-cache { display: block; font-size: 11px; color: var(--dim);
+                  font-variant-numeric: tabular-nums; margin-top: 1px; }
+.runs th .th-hint { color: var(--dim); font-size: 11px; cursor: help; margin-left: 2px; }
+/* 表头上方的汇总条（.tok-summary）2026-12-09 已随用户要求删除，样式一并清掉。 */
 .runs .st-完成, .runs .st-done { color: var(--ok); }
 .runs .st-失败, .runs .st-failed { color: var(--bad); }
 .runs .st-跑中, .runs .st-running { color: var(--warn); }
