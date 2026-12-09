@@ -797,6 +797,20 @@ button.gr-pr-check:hover { background: var(--side); }
    默认是 left:0（从按钮往右长），浮层最宽 360px —— 按钮靠右时就会一路探出窗口
    （用户截图实报过想要这种对齐）。 */
 .combo.right .combo-pop { left: auto; right: 0; }
+/* 模型下拉固定一档宽度（2026-12-09 用户）：模型名和右侧系数长短不一，按内容撑宽度
+   会一会儿宽一会儿窄；固定宽一点，长名字也放得下。窄屏仍受 92vw 约束。
+   整体高度上限 370px（搜索框 + 列表一起算，2026-12-09 用户），列表在剩余空间里滚动。 */
+.combo.models-fixed .combo-pop { width: 350px; max-width: min(350px, 92vw);
+                                 display: flex; flex-direction: column; max-height: 370px; }
+.combo.models-fixed .combo-list { flex: 1 1 auto; min-height: 0; max-height: none; }
+/* 右侧系数（0.7x）固定右对齐、右边留一档空隙：选中行的 ✓ 改为绝对定位，
+   不再把这一行的系数往左挤（原来只有选中行短一截，看着参差不齐）——
+   2026-12-09 用户："系数对齐，右边留好间隙"。 */
+.combo.models-fixed .combo-item { position: relative; padding-right: 34px; }
+.combo.models-fixed .combo-check { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); }
+/* 搜索框铺满浮层宽度（默认 input 是替换元素，width:auto 只有固有宽度，右边空一截）——
+   2026-12-09 用户："搜索框宽度加宽"。左右各留 8px 外边距，故减 16px。 */
+.combo.models-fixed .combo-pop input { width: calc(100% - 16px); }
 
 
 /* 输入框里的 @ 选人列表：窄浮层，不撑满输入框 */

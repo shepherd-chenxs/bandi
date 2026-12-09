@@ -228,12 +228,14 @@ export function modelItems(models) {
       name = name.replace(suf, '').trim();
     }
     let hint = '';
-    // 常规是 `· x0.79`；词元驿站对折后价还会拼 `· x0.00→免费 FREE`
-    // （formatCreditsRate 的 rate→discounted），数字后带箭头说明的也要拆出来。
+    // 常规是 `· x0.79`；词元驿站对折后价还会拼 `· x0.79→x0.50`，
+    // 免费模型更会拼 `· x0.00→免费 FREE`（显示名里自带的，不是班底加的）。
+    // 箭头后的折价数字要留着；「免费 FREE」这段文案去掉，右侧只显示系数
+    // （2026-12-09 用户：「免费 FREE」去掉）。
     // 只认数字开头，避免把模型名里的 `Hy3 · X` 误当系数。
     const cost = /\s*·\s*x([\d.]+(?:→[^\s·]+(?:\s+[^\s·]+)?)?)\s*$/i.exec(name);
     if (cost) {
-      const raw = cost[1].trim();
+      const raw = cost[1].trim().replace(/→\s*免费(?:\s*FREE)?/i, '').trim();
       hint = /^[\d.]+$/.test(raw) ? raw.replace(/^0+(?=\d)/, '') + 'x' : raw;
       name = name.slice(0, cost.index).trim();
     }
@@ -377,6 +379,8 @@ export function convModelCombo({ mount, conversationId, runtime, value, personaM
   combo.el.classList.add('up'); // 往上弹（在输入区底部，往下弹会被切掉）
   // 浮层右缘贴齐按钮右缘、往左展开（默认 left:0 会往右探出窗口）
   combo.el.classList.add('right');
+  // 固定宽度（2026-12-09 用户：模型名长短不一，浮层一会儿宽一会儿窄，不好看）
+  combo.el.classList.add('models-fixed');
   return combo;
 }
 
