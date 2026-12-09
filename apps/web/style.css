@@ -771,30 +771,19 @@ main { min-height: 0; }
 #settingsView.shown { display: block; }
 #settingsView .detail-body { max-width: 980px; }
 
-/* ---------------------------------------------------------------- 员工权限（2026-12-06） */
-#settingsView .mb-role-wrap { display: flex; gap: 24px; height: calc(100vh - 120px); min-height: 480px; }
-#settingsView .mb-role-left { width: 260px; flex-shrink: 0; display: flex; flex-direction: column; gap: 12px; }
-#settingsView .mb-role-left > input[type="search"] { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); font-size: 13px; outline: none; }
-#settingsView .mb-role-left > input[type="search"]:focus { border-color: var(--accent); }
-#settingsView #mbRoleList { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
-#settingsView .mb-role-item { padding: 10px 12px; border-radius: 8px; cursor: pointer; border: 1px solid transparent; transition: background .15s; }
-#settingsView .mb-role-item:hover { background: var(--hover); }
-#settingsView .mb-role-item.active { background: var(--hover); border-color: var(--accent); }
-#settingsView .mb-role-name { font-size: 14px; font-weight: 600; color: var(--fg); }
-#settingsView .mb-role-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
-#settingsView .mb-role-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
-#settingsView .mb-role-badge { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: var(--hover); color: var(--muted); }
-#settingsView .mb-role-right { flex: 1; overflow-y: auto; background: var(--bg); border-radius: 10px; border: 1px solid var(--line); padding: 20px 24px; }
-#settingsView .mb-role-head { margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
-#settingsView .mb-role-head-name { font-size: 20px; font-weight: 600; }
-#settingsView .mb-role-head-role { font-size: 13px; color: var(--muted); margin-top: 4px; }
-#settingsView .mb-role-head-perms { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-#settingsView .mb-role-perm-chip { font-size: 12px; padding: 4px 10px; border-radius: 12px; background: var(--accent); color: #fff; }
-#settingsView .mb-role-section { margin-bottom: 18px; }
-#settingsView .mb-role-section-title { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; margin-bottom: 8px; }
-#settingsView .mb-role-api { display: flex; align-items: baseline; gap: 12px; padding: 6px 0; font-size: 13px; }
-#settingsView .mb-role-api code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: var(--side); padding: 2px 6px; border-radius: 4px; color: var(--fg); }
-#settingsView .mb-role-api-note { color: var(--muted); font-size: 12px; }
+/* 员工权限（2026-12-09 从「设置」搬到通讯录员工详情的「员工权限」子页）：
+   岗位权限标签 + 通用 / PM / 仓库三组 API 清单。 */
+#detailView .mb-role-detail { display: flex; flex-direction: column; }
+#detailView .mb-role-head { margin-bottom: 18px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+#detailView .mb-role-head-role { font-size: 13px; color: var(--muted); }
+#detailView .mb-role-head-perms { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+#detailView .mb-role-perm-chip { font-size: 12px; padding: 4px 10px; border-radius: 12px; background: var(--accent); color: #fff; }
+#detailView .mb-role-section { margin-bottom: 18px; }
+#detailView .mb-role-section-title { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; margin-bottom: 8px; }
+#detailView .mb-role-api { display: flex; align-items: baseline; gap: 12px; padding: 6px 0; font-size: 13px; }
+#detailView .mb-role-api code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: var(--side); padding: 2px 6px; border-radius: 4px; color: var(--fg); }
+#detailView .mb-role-api-note { color: var(--muted); font-size: 12px; }
+#detailView .mb-role-detail .mb-muted { color: var(--muted); }
 #settingsView .mb-muted { color: var(--muted); }
 #settingsView .mb-empty { color: var(--muted); font-size: 13px; padding: 40px 0; text-align: center; }
 /* 信箱（2026-11-11 主从改版）：左栏（二级列表）放通知清单，右区放选中那条的详情 ——

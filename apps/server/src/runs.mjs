@@ -11,7 +11,7 @@ import { stripTrailingDoneMark, claimOf } from './delivery-claim.mjs';
 // 失败分型 + 自动续跑（2026-11-21）：判据与提示语都在那个模块里，这里只做编排
 import { classifyFailure, retryBrief, MAX_AUTO_RETRY, AUTO_RETRY_DELAY_MS } from './run-retry.mjs';
 import { conversationStatusFor, EMPTY_REPLY_TEXT } from './store/status.mjs';
-import { codexContextOf } from './context-probe.mjs';
+import { codexContextOf, codexUsageOf } from './context-probe.mjs';
 import { acquirePowerLock, releasePowerLock } from './power-lock.mjs';
 import { agentGitEnv, gitAbilityBrief } from './agent-git.mjs';
 // 运行钥匙的能力清单（2026-11-19）：从 route-policy 生成，不再手写一份
@@ -303,16 +303,15 @@ function channelReason(message) {
  *
  * 以前一律是 `EMPTY_REPLY_TEXT`（"模型输出为空或运行被中断"）—— 那句话对"通道 502"
  * 这种情形等于没说：人不知道是自己网络的问题，也不知道该做什么。分档之后，
- * 通道类失败给的是**可执行的一句话**（查代理、修好回「继续」）。
+ * 通道类失败直接给一句「服务异常：连不上模型（原文）」。
+ *
+ * 2026-12-09 用户定的形状：只留"服务异常 + 没连上模型 + 上游原文"，
+ * 不再带查代理 / 回继续那段建议。
  */
 function emptyReplyText(run) {
   const last = String(run?.lastErrMsg ?? '');
   if (!isChannelError(last)) return EMPTY_REPLY_TEXT;
-  return (
-    `（这一轮没连上模型 —— ${channelReason(last)}。\n` +
-    '看一眼网络 / 代理（开着 Clash「系统代理」时最常见），好了回一句「继续」，' +
-    '我接着原来的会话往下做，之前做的不用重来）'
-  );
+  return `服务异常：连不上模型（${channelReason(last)}。）`;
 }
 
 /**
@@ -927,12 +926,23 @@ export function startRun({ thread, member, task, standing = null, watermark = 0,
      */
     const ctx = rt.family === 'codex' ? codexContextOf(res.sessionId) : null;
     /*
+     * 手动停止 / 挂死的轮次拿不到 turn.completed 的 usage（进程被掐，没走到那步），
+     * 于是界面上这些"恰恰烧得最多的"轮次反而显示"未记录"。从 Codex 会话转录里兜回
+     * 最后一份 token_count —— 跟 res.usage 是同一口径（total_token_usage 即 turn.completed
+     * 回报的那个数），所以两边数字可比、前端换算不用改。只在 res.usage 没 token 时才读，
+     * 正常轮次不重复探测。
+     */
+    const txUsage = rt.family === 'codex' && !Number.isFinite(res.usage?.inputTokens)
+      ? codexUsageOf(res.sessionId) : null;
+    /*
      * runtimeFamily 一起记：轮换判据要知道"这个 usage 是哪种运行时给的" ——
      * 多调用型（codex）的 inputTokens 是整轮求和，**不能**当窗口用；
      * 单轮型才可用 perTurnTokens 兜底（见 session-budget.mjs 的 shouldRotate）。
      * 老数据没这个字段 → 判据按"未知"保守处理。
      */
-    const usageBase = res.usage || ctx ? { ...(res.usage ?? {}), ...(ctx ?? {}), runtimeFamily: rt.family } : null;
+    const usageBase = res.usage || ctx || txUsage
+      ? { ...(txUsage ?? {}), ...(res.usage ?? {}), ...(ctx ?? {}), runtimeFamily: rt.family }
+      : null;
     /*
      * 收口要**留痕**：store.summarizeRun / project-tasks 的 endNoteOf 都要判"这轮是被
      * 挂死检测收的"（卡片上写"10 分钟没动静"，不是"没交回结论"）。

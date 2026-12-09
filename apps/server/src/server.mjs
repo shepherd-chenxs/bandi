@@ -35,7 +35,6 @@ import * as selfDelivery from './self-delivery.mjs';
 import { projectTasks, allTasks, personaTasks, createProjectTask, updateProjectTask, startProjectTask, onTaskRunFinished, recoverInterruptedCards, afterMerged, upsertRepoCard, ensureTaskCardForStep } from './project-tasks.mjs';
 import * as git from './git-repos.mjs';
 import * as schedules from './schedules.mjs';
-import * as steward from './steward.mjs';
 import * as experts from './experts.mjs';
 // 岗位与权限（2026-11-11）：岗位系统内置、权限挂在岗位上（见 roles.mjs / 设计文档）
 import * as roles from './roles.mjs';
@@ -707,8 +706,6 @@ prReview.ensurePrReviewTemplate();
 prCreate.ensurePrDeliveryTemplate();
 // 自主交付流程（2026-11-13）：保证内建模板存在并发布，全程无人工拍板节点
 selfDelivery.ensureSelfDeliveryTemplate();
-// 出厂就有一个人能说话：内置系统管家「张三」（2026-11-22 用户改名，前名崔老三；2026-10-23 前是秘书「喜儿」；幂等，已有则只补 builtin 标记；
-// 出厂就有一个人能说话：贺韬（项目经理，专家库里默认已添加，可解聘）。
 // **部署即装**（2026-10-22）：不管谁部署、用什么方式起（安装包 / 源码 start.cmd /
 // systemd / 开机自启），服务起来那一刻「bandi」全局命令就在。幂等 —— 装好了什么都不写。
 // 闸门与实现见 cli-install.mjs（BANDI_DATA 显式指定 = 测试/沙箱，默认不动真实用户目录）。
@@ -716,34 +713,20 @@ try {
   const cliNote = await ensureCliInstalled();
   if (cliNote) console.log(cliNote);
 } catch { /* 上面保证不抛，这里兜一层：装命令失败不能拦启动 */ }
-try {
-  const seeded = steward.ensureSteward();
-  if (seeded.created) console.log(`新建了内置员工「${seeded.persona.name}」`);
-} catch (err) {
-  // seed 失败不该拦住整个服务：她能做的事少，服务起不来才是大事
-  console.log(`内置员工创建失败（不影响启动）：${err?.message ?? err}`);
-}
 // 锁定同步（2026-10-23）：雇佣员工的技能挂载回专家包清单 + 名字/岗位/指令回出厂值
 // （存量重置 + 日常幂等检查）。路由层从此锁死（E2054 技能 / E2055 身份），
 // 这里负责"上线那一刻库里已有的改动"拉回出厂。
+// 2026-12-09：先前的 steward.ensureSteward / syncSteward 两段已删 —— 张三 2026-12-06
+// 并入专家库后由 experts.mjs 一条链管，这两个函数早已不存在，只会在启动日志里报错。
 try {
   const synced = experts.syncHiredExperts();
   if (synced.length) console.log(`雇佣员工已重置回专家包出厂（技能挂载 / 名字 / 职责 / 指令）：${synced.join('、')}`);
 } catch (err) {
   console.log(`雇佣员工同步失败（不影响启动）：${err?.message ?? err}`);
 }
-// 内置员工同理（2026-10-22 用户定：按专家团模式收编）——技能挂载与身份三件回出厂，
-// 路由层同步锁死（E2054 技能 / E2055 身份）。他比专家早一步 seed，这里紧跟着做增量重置。
-// 2026-10-23 名额换人（喜儿→崔老三）的存量迁移也走的这段：启动即把库里的旧身份刷成新出厂值。
-try {
-  const reset = steward.syncSteward();
-  if (reset?.length) console.log(`内置员工已重置回出厂（${reset.join(' / ')}）`);
-} catch (err) {
-  console.log(`内置员工同步失败（不影响启动）：${err?.message ?? err}`);
-}
 // 员工沙箱档统一到「完全权限」（2026-11-14 用户口径：所有数字员工权限设为完全权限，
 // "默认"这类无人审批跑不动命令的档不再出现 —— 下拉里也已滤掉，见 runtimes.makeRuntime）。
-// 幂等：已是对的员工不会写。放在 steward seed / 同步之后 —— 内置员工也要被覆盖到。
+// 幂等：已是对的员工不会写。放在专家同步之后 —— 内置员工也要被覆盖到。
 try {
   const moved = runtimes.migratePersonaSandboxesToFull({
     listPersonas: () => store.listPersonas(),

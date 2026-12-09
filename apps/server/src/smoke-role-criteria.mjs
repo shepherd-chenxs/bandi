@@ -41,14 +41,18 @@ const ev = {
   thinking: (text) => ({ type: 'thinking', text }),
 };
 
+/** 引擎用例用一段合成判据：dev 手册 2026-12-09 起不再带 must-run（解析形状与核对逻辑仍要钉住） */
+const MUST_RUN = parseCriteria('## 判据\n- 声称完成前必须跑过测试（任一）：`npm test`、`node tools/run-smokes.mjs`\n').criteria;
+
 console.log('① 解析：只吃 `## 判据` 段，只认带反引号的动作');
 {
-  const dev = read('apps/server/src/roles/packs/dev.md');
-  const parsed = parseCriteria(dev);
-  check('dev 手册解析出 1 条判据、零警告', parsed.criteria.length === 1 && !parsed.warnings.length, JSON.stringify(parsed.warnings));
-  check('kind/args 对得上（must-run + 5 个候选）', parsed.criteria[0]?.kind === 'must-run' && parsed.criteria[0].args.length === 5);
-  check('标签保留动词（契约里读得懂是哪种判据）', /必须跑过/.test(parsed.criteria[0]?.label ?? ''), parsed.criteria[0]?.label);
-  check('when=done（只在声称完成那轮核）', parsed.criteria[0]?.when === 'done');
+  // 2026-12-09 用户：去掉「声称完成前必须跑过测试」，研发岗手册随之删除 —— 本岗只剩平台红线
+  check('dev 岗只剩平台红线、没有 must-run 判据',
+    criteriaFor('dev').every((c) => c.kind !== 'must-run'),
+    criteriaFor('dev').map((c) => c.id).join(','));
+  check('kind/args 对得上（must-run + 2 个候选）', MUST_RUN[0]?.kind === 'must-run' && MUST_RUN[0].args.length === 2);
+  check('标签保留动词（契约里读得懂是哪种判据）', /必须跑过/.test(MUST_RUN[0]?.label ?? ''), MUST_RUN[0]?.label);
+  check('when=done（只在声称完成那轮核）', MUST_RUN[0]?.when === 'done');
 
   const prose = parseCriteria('# 标题\n\n- 必须跑过：`npm test`\n\n## 常见坑\n\n- 必须跑过：`npm test`\n');
   check('段外的条目不会被吃进来', prose.criteria.length === 0, JSON.stringify(prose.criteria));
@@ -61,35 +65,34 @@ console.log('① 解析：只吃 `## 判据` 段，只认带反引号的动作')
 
   const test = parseCriteria(read('apps/server/src/roles/packs/test.md'));
   check('test 手册也有判据（真跑不脑补那条）', test.criteria.length === 1 && test.criteria[0].args.includes('playwright'), test.criteria[0]?.args.join('/'));
-  const pm = parseCriteria(read('apps/server/src/roles/packs/pm.md'));
-  check('pm 手册没有判据段（宁少不滥，不为了凑数写判不了的条目）', pm.criteria.length === 0);
+  // 2026-12-09：没有判据的岗位不再有手册文件（pm / dev 等），criteriaFor 只回平台红线
+  check('pm 岗没有岗位判据（宁少不滥，不为了凑数写判不了的条目）',
+    criteriaFor('pm').every((c) => c.kind !== 'must-run' && c.kind !== 'must-read'), criteriaFor('pm').map((c) => c.id).join(','));
 }
 
 console.log('\n② 引擎：核的是动作，不是措辞');
 {
-  const dev = criteriaFor('dev');
-  const must = dev.find((c) => c.kind === 'must-run');
+  const must = MUST_RUN[0];
 
-  const ok = checkCriteria({ criteria: dev, actions: actionsOf([ev.bash('npm test')]), claimed: 'done' });
+  const ok = checkCriteria({ criteria: MUST_RUN, actions: actionsOf([ev.bash('npm test')]), claimed: 'done' });
   check('跑过 npm test → 全过', ok.failed.length === 0, JSON.stringify(ok.failed.map((f) => f.why)));
-  check('codex 形状的事件也认（command_execution）', checkCriteria({ criteria: dev, actions: actionsOf([ev.codex('node tools/run-smokes.mjs')]), claimed: 'done' }).failed.length === 0);
+  check('codex 形状的事件也认（command_execution）', checkCriteria({ criteria: MUST_RUN, actions: actionsOf([ev.codex('node tools/run-smokes.mjs')]), claimed: 'done' }).failed.length === 0);
 
-  const bad = checkCriteria({ criteria: dev, actions: actionsOf([ev.bash('git status'), ev.read('README.md')]), claimed: 'done' });
+  const bad = checkCriteria({ criteria: MUST_RUN, actions: actionsOf([ev.bash('git status'), ev.read('README.md')]), claimed: 'done' });
   check('声称完成但只跑了 git status → 未过', bad.failed.some((f) => f.id === must.id), JSON.stringify(bad.failed.map((f) => f.id)));
   check('未过里说清"跑过的命令里没有"（给雇主看得懂）', /跑过的命令里没有/.test(bad.failed[0]?.why ?? ''), bad.failed[0]?.why);
 
-  const thinkingOnly = checkCriteria({ criteria: dev, actions: actionsOf([ev.thinking('我打算跑 npm test')]), claimed: 'done' });
+  const thinkingOnly = checkCriteria({ criteria: MUST_RUN, actions: actionsOf([ev.thinking('我打算跑 npm test')]), claimed: 'done' });
   check('thinking 里"打算跑"不算动作（只认 tool 事件）', thinkingOnly.failed.length === 0 && /判不了/.test(thinkingOnly.skipped[0]?.why ?? ''), JSON.stringify(thinkingOnly.skipped));
 }
 
 console.log('\n③ 能判才判：不判的时候记"判不了"，不记失败');
 {
-  const dev = criteriaFor('dev');
-  const none = checkCriteria({ criteria: dev, actions: [], claimed: 'done' });
+  const none = checkCriteria({ criteria: MUST_RUN, actions: [], claimed: 'done' });
   check('一条命令事件都没有 → 不记失败', none.failed.length === 0, JSON.stringify(none.failed));
   check('而是记 skipped 并说明原因', /判不了/.test(none.skipped[0]?.why ?? ''), none.skipped[0]?.why);
 
-  const mid = checkCriteria({ criteria: dev, actions: actionsOf([ev.bash('git status')]), claimed: 'silent' });
+  const mid = checkCriteria({ criteria: MUST_RUN, actions: actionsOf([ev.bash('git status')]), claimed: 'silent' });
   check('没声称完成 → 「必须跑过」不核（还在干活）', mid.failed.length === 0);
   check('skipped 写明原因', /没声称完成/.test(mid.skipped[0]?.why ?? ''));
 }
@@ -110,13 +113,12 @@ console.log('\n④ 红线：任何时候都核，且只抓"按进程名"的写�
 
 console.log('\n⑤ 接线：判据进契约、收尾核对挂在台账核对之后');
 {
-  const dev = criteriaFor('dev');
-  const lines = criteriaLines(dev);
+  const lines = criteriaLines(MUST_RUN);
   check('契约行有"平台收尾会核"的硬口径', lines.some((l) => /平台收尾会核/.test(l)), lines[0]);
   check('每个动作都在反引号里（照抄就能跑）', lines.some((l) => /`npm test`/.test(l)));
   check('没有判据 → 契约不长一个字', criteriaLines([]).length === 0);
 
-  const contract = taskContractBlock({ criteria: dev });
+  const contract = taskContractBlock({ criteria: MUST_RUN });
   // 2026-12-06：岗位判据不再注入任务合同（运行时原生收尾），但判据引擎与收尾核对仍保留。
   check('taskContractBlock 不再接 criteria（交还运行时）', !/本岗判据/.test(contract));
   check('判据不再混进任务文本（连示例命令都不出现）', !/npm test/.test(contract));
@@ -128,6 +130,7 @@ console.log('\n⑤ 接线：判据进契约、收尾核对挂在台账核对之�
   check('收尾核对注册在台账核对之后', serverSrc.indexOf('criteriaAudit.reconcile') > serverSrc.indexOf('taskClaimAudit.reconcile'));
   check('体检脚本能量到判据（这才是"专业度"的可比数）', /判据核对/.test(metricsSrc) && /dedupeKey LIKE 'criteria:%'/.test(metricsSrc));
   check('平台级红线只有一条（扩张要单独推演误判）', BASE_CRITERIA.length === 1, String(BASE_CRITERIA.length));
+  const dev = criteriaFor('dev');
   check('判据 id 不重复（红线 + 手册去重）', new Set(dev.map((c) => c.id)).size === dev.length);
 }
 

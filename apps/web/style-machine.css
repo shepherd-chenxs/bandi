@@ -25,11 +25,14 @@
    深浅色主题自动跟随；区头的下间距由 `.fx` 提供。 */
 .dm-card { border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
            overflow: hidden; padding-bottom: 4px; }
-.dm-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; }
-/* 库文件路径一行：节头下面、卡片上面；超长省略，完整路径悬停有 title */
-.dm-pathline { display: flex; gap: 8px; align-items: baseline; min-width: 0;
-               margin: -2px 0 10px; font-size: 12px; color: var(--dim);
+.dm-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: none; min-width: 0; }
+/* 节头不再放按钮（2026-12-09）：撤销原来的 31px 最小行高，标题与路径行之间收紧 */
+.dm-sec .fx-head { min-height: 0; margin-bottom: 4px; }
+/* 库文件路径 + 导入导出按钮同一行（2026-12-09 用户要求）；路径超长省略，完整路径悬停有 title */
+.dm-pathrow { display: flex; align-items: center; gap: 12px; min-width: 0; margin: 0 0 8px; }
+.dm-pathline { flex: 1; display: flex; gap: 8px; align-items: baseline; min-width: 0; margin: 0; font-size: 12px; color: var(--dim);
                white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dm-btn { padding: 2px 10px; font-size: 12px; }
 /* 统计块：每格自带左/上 1px 边框，容器用负 margin 抵掉最外沿（卡 overflow:hidden 裁掉）
    —— 不用"缝隙露底色"的技巧：格子折行、末行缺格时也不会露出一条灰底 */
 .dm-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }

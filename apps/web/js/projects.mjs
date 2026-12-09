@@ -5306,9 +5306,9 @@ export async function paintTaskCardPage(taskId, opts = {}) {
     liveEl = document.getElementById(id); // 记住这块气泡：讨论区每次重画都要靠它挂回去
     scrollThreads();
     const body = document.querySelector('#' + id + ' .tc-cmt-text');
-    // 进度卡和对话页同一套；卡上的「停止生成」掐的是这一轮（abortRun 在上面，含界面立即停 + 服务端 abort）
+    // 进度卡和对话页同一套；打断统一走「执行」键（跑着时原地变「停止生成」，见 abortRun）
     // lastEventAt：打开时正好在跑的那条路（见下面 attach 的调用方），空闲时长按服务端记的算
-    const card = createProgressCard({ startedAt, lastEventAt, onStop: () => abortRun() });
+    const card = createProgressCard({ startedAt, lastEventAt });
     body?.appendChild(card.el);
     /*
      * 直播回话状态机跟聊天页**共用一份**（run-live.mjs，2026-11-09 英文运行实报收口）：
@@ -6281,10 +6281,10 @@ export function projectDialog() {
   dlg.innerHTML = `
     <form method="dialog">
       <b>新建项目</b>
-      <label>名字</label><input id="npName" placeholder="例如：班底" />
-      <label>项目目录（AI 就在这儿干活）</label>
+      <label>名字</label><input id="npName" />
+      <label>项目目录</label>
       <div class="input-icon">
-        <input id="npRoot" placeholder="例如：E:\\02CodeSpace\\bandi" />
+        <input id="npRoot" />
         <button type="button" class="input-icon-btn" id="npPick" title="选一个本机目录（AI 会在这里干活）" aria-label="选择目录">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5A1.5 1.5 0 0 1 5.5 6h4l2 2h7A1.5 1.5 0 0 1 20 9.5v8A1.5 1.5 0 0 1 18.5 19h-13A1.5 1.5 0 0 1 4 17.5z"/></svg>
         </button>
@@ -6334,10 +6334,10 @@ export function editProjectDialog(p) {
   dlg.innerHTML = `
     <form method="dialog">
       <b>编辑项目</b>
-      <label>名字</label><input id="epName" placeholder="例如：班底" value="${esc(p.name ?? '')}" />
+      <label>名字</label><input id="epName" value="${esc(p.name ?? '')}" />
       <label>项目目录</label>
       <div class="input-icon">
-        <input id="epRoot" placeholder="例如：E:\\02CodeSpace\\bandi" value="${esc(p.root ?? '')}" />
+        <input id="epRoot" value="${esc(p.root ?? '')}" />
         <button type="button" class="input-icon-btn" id="epPick" title="选一个本机目录（AI 会在这里干活）" aria-label="选择目录">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5A1.5 1.5 0 0 1 5.5 6h4l2 2h7A1.5 1.5 0 0 1 20 9.5v8A1.5 1.5 0 0 1 18.5 19h-13A1.5 1.5 0 0 1 4 17.5z"/></svg>
         </button>

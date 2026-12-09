@@ -1,5 +1,5 @@
 /**
- * 专家库 —— 出厂写死的岗位专家目录（系统管家张三 + 秘书 + 技术轨八位 + 内容轨六位，
+ * 专家库 —— 出厂写死的岗位专家目录（系统管家克劳德——2026-12-09 前叫张三 + 秘书 + 技术轨八位 + 内容轨六位，
  * 含宝螺对接人田螺姑娘），用户「添加好友」后变成通讯录里的数字员工。
  *
  * ## 为什么要有这个目录（2026-10-22，2026-10-23 扩编，2026-12-06 收编系统管家）
@@ -9,7 +9,7 @@
  * 技术轨八个岗位（项目经理 / 产品 / 架构师 / UI 设计 / 研发 / 测试 / 运维 / QA）+
  * 内容轨六位（仓库管家 / 内容主编 / 文案策划 / 数据运营 / 短视频编导 / 宝螺对接人）。
  *
- * **2026-12-06 起系统管家「张三」也是这里的一位**（key `zhangsan`，见数组第一项）：
+ * **2026-12-06 起系统管家「克劳德」（原名张三）也是这里的一位**（key `zhangsan`，见数组第一项）：
  * 他原来是启动时 `steward.ensureSteward` seed 出来的内置员工，被 ensure/sync 与专家库
  * 两套规矩叠着管。现在收编进专家库 —— 唯一的定义在这份目录，唯一的新建入口是
  * `hireExpert`，唯一的启动同步是 `syncHiredExperts`。`steward.mjs` 只剩首轮简报。
@@ -27,9 +27,7 @@ import { repoRoot } from './config.mjs';
 import * as store from './store.mjs';
 import * as skills from './skills.mjs';
 // 岗位 key 的合法清单（2026-11-11）：每个专家包都必须对上一个内置岗位
-import { isRoleKey, roleOf, roleSkills } from './roles.mjs';
-// 岗位本命手册（2026-11-22）：从技能库搬到 roles/packs/，随岗位注入、用户不可见
-import { rolePackBody, rolePackMeta } from './roles/pack.mjs';
+import { isRoleKey, roleSkills } from './roles.mjs';
 
 /**
  * 出厂目录（就这十五位，不做成配置 —— 岗位指令是跟代码一起审的，进配置反而没人管）。
@@ -81,17 +79,22 @@ import { rolePackBody, rolePackMeta } from './roles/pack.mjs';
  * 这层注释是改动的存档：身份锁口径不变，改的只是出厂文本的措辞。
  */
 export const EXPERTS = [
-  // 张三：系统管家（2026-12-07 起不再是默认添加 —— 默认位交给贺韬，与其余专家一致）
+  // 系统管家（2026-12-07 起不再是默认添加 —— 默认位交给贺韬，与其余专家一致）
+  // 2026-12-09 用户改名：显示名「张三」→「克劳德」，并默认绑定 Claude Code；
+  // key / id 保持不变（历史迁移 p-xier → p-cuilaosan → p-expert-zhangsan 与默认位判据都认它）。
   {
     key: 'zhangsan',
     id: 'p-expert-zhangsan',
-    name: '张三',
+    name: '克劳德',
     role: '系统管家',
     roleKey: 'steward',
     department: '技术部',
     intro: '看服务/数据库/日志定位机器问题，帮新用户跑通第一条流程。',
     cwd: repoRoot,
-    instructions: '你是「张三」，这台机器上的系统管家。擅长：看服务/数据库/日志定位机器问题、帮雇主建改数字员工、把第一条流程和对话跑通。说话先结论再依据；机器现状每次现查，不凭记忆。',
+    // 2026-12-09：默认绑定 Claude Code（id = 'claude'，见 runtimes.mjs 的 FAMILIES/SEEDED）。
+    // 只有声明了 runtime 的专家才按它落库，其余仍是 auto。
+    runtime: 'claude',
+    instructions: '你是「克劳德」，这台机器上的系统管家。擅长：看服务/数据库/日志定位机器问题、帮雇主建改数字员工、把第一条流程和对话跑通。说话先结论再依据；机器现状每次现查，不凭记忆。',
   },
   {
     key: 'hetao',
@@ -431,19 +434,16 @@ const STRENGTHS = {
 }
 
 /*
- * 加载期自检（2026-11-11 岗位固定；2026-11-22 岗位手册）：每个专家包都必须对上一个**合法**的
- * 内置岗位 key，且那个岗位要有**岗位手册**（`roles/packs/<playbook>.md`，首批注入按它做）。
- * 漏写 / 写错 key 的后果是"这个人雇回来没有任何权限/方法论"，要等到真去建卡才暴露 ——
+ * 加载期自检（2026-11-11 岗位固定）：每个专家包都必须对上一个**合法**的内置岗位 key。
+ * 漏写 / 写错 key 的后果是"这个人雇回来没有任何权限"，要等到真去建卡才暴露 ——
  * 那太晚；启动就炸，改的人当场知道。判据与 roles.mjs 同一份。
+ * 2026-12-09：岗位手册只剩「平台判据」载体（test / ops / assistant / steward 四份），
+ * 不再要求每个岗位都有手册文件。
  */
 {
   const bad = EXPERTS.filter((x) => !isRoleKey(x.roleKey));
   if (bad.length) {
     throw new Error(`experts.mjs：这些专家包没有合法的岗位 key（见 roles.mjs）—— ${bad.map((x) => x.key).join('、')}`);
-  }
-  const noPack = EXPERTS.filter((x) => !rolePackBody(roleOf(x.roleKey)?.playbook));
-  if (noPack.length) {
-    throw new Error(`experts.mjs：这些专家包对应的岗位没有岗位手册（见 roles/packs/）—— ${noPack.map((x) => x.key).join('、')}`);
   }
 }
 
@@ -495,8 +495,6 @@ export function listExperts() {
       // **2026-11-22 起前端不再直接展示它**（用户："不要暴露技术相关细节"），
       // 字段留着是因为它是"这人到底怎么干活"的唯一原文，排障/追问时还要。
       instructions: x.instructions ?? '',
-      // 岗位本命手册（2026-11-22）：随岗位固定、不进技能库；详情卡拿它做只读展示
-      playbook: rolePackMeta(roleOf(x.roleKey)?.playbook),
       skills: roleSkills(x.roleKey).map((n) => {
         const s = skills.getSkill(n);
         return { name: n, description: s?.description ?? '' };
@@ -547,8 +545,9 @@ export function hireExpert(key) {
     // 把贺韬调去「项目一组」是正常操作，不该被启动同步刷回出厂。
     department: x.department ?? null,
     instructions: x.instructions,
-    // auto / 全权限 / 平台根 —— 与系统管家同一个口径：换机器、换 CLI 都不用回来改
-    runtime: 'auto',
+    // auto / 全权限 / 平台根 —— 没声明 runtime 的专家随机器挑（换 CLI 不用回来改）；
+    // 声明了的（如系统管家 → claude）按包里的固定绑定落库。
+    runtime: x.runtime ?? 'auto',
     sandbox: 'danger-full-access',
     cwd: repoRoot,
     // 与专家库卡片同一张图（见 expertAvatarFile）：雇佣前后头像不该换，也不该存两份
@@ -686,7 +685,19 @@ export function syncExpertIdentity(id) {
   // 岗位 key 也随专家包固定（2026-11-11）：权限判定读它，不读 role 文本
   if ((p.roleKey ?? null) !== (x.roleKey ?? null)) changed.push('roleKey');
   if (p.instructions !== x.instructions) changed.push('instructions');
-  if (changed.length) store.updatePersona(id, { name: x.name, role: x.role, roleKey: x.roleKey, instructions: x.instructions });
+  // 2026-12-09：包里声明了 runtime 的（系统管家 → claude），运行时也刷回出厂绑定；
+  // 没声明的专家不动它 —— 运行时是用户的选择，不该被启动同步覆盖。
+  const wantRuntime = x.runtime ?? null;
+  if (wantRuntime && p.runtime !== wantRuntime) changed.push('runtime');
+  if (changed.length) {
+    store.updatePersona(id, {
+      name: x.name,
+      role: x.role,
+      roleKey: x.roleKey,
+      instructions: x.instructions,
+      ...(wantRuntime ? { runtime: wantRuntime } : {}),
+    });
+  }
   return changed;
 }
 

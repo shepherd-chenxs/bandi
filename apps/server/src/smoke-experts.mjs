@@ -89,11 +89,11 @@ try {
     const missingAvatars = list0.filter((x) => !fs.existsSync(path.join(repoRoot, 'apps', 'web', 'avatars', `expert-${x.key}.png`))).map((x) => x.key);
     check('每位专家的 expert-<key>.png 头像都在 avatars/ 里', missingAvatars.length === 0, missingAvatars.join(','));
     /*
-     * 岗位手册（2026-11-22）：方法论从技能库搬到 roles/packs/，每个专家都必须有手册（界面详情卡要展示）。
-     * 通用技能标签仍要带 description；**允许为空**（UI / 系统管家只有手册，不挂通用技能）。
+     * 2026-12-09：岗位手册只剩「平台判据」载体，专家目录不再要求 playbook 元数据；
+     * 通用技能标签仍要带 description；**允许为空**（UI / 系统管家不挂通用技能）。
      */
-    check('每人都有岗位手册（name + description），技能标签带 description（可为空）',
-      list0.every((x) => !!x.playbook?.name && !!x.playbook?.description && Array.isArray(x.skills) && x.skills.every((s) => s.name && s.description)));
+    check('技能标签带 description（可为空）',
+      list0.every((x) => Array.isArray(x.skills) && x.skills.every((s) => s.name && s.description)));
     const seed = (await req('/api/state')).b.personas;
     check('出厂员工只有贺韬一个（专家目录 ≠ 员工）', seed.length === 1 && seed[0].id === 'p-expert-hetao', seed.map((p) => p.id).join(','));
 

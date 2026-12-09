@@ -133,8 +133,7 @@ console.log('\n⑤ 聊天页接线（静态断言，防"归约器写了没人用
 {
   const chatSrc = fs.readFileSync(new URL('../../web/js/chat.mjs', import.meta.url), 'utf8');
   // 2026-10-29：画卡片这一层从 chat.mjs 拆成共用组件 run-progress-card.mjs（任务卡讨论区用同一套）。
-  // 「停止生成 / 等结果」的落点跟着搬进组件 —— 断言改成两头都钉：组件里有这颗钮/这档状态，
-  // chat.mjs 确实把组件接上了并传了 onStop，少一头都算红。
+  // 「等结果」这档状态留在组件里；停止入口 2026-12-09 收敛到发送键，组件不再自带停止钮。
   const cardSrc = fs.readFileSync(new URL('../../web/js/run-progress-card.mjs', import.meta.url), 'utf8');
   const liveSrc = fs.readFileSync(new URL('../../web/js/run-live.mjs', import.meta.url), 'utf8');
   const projSrc = fs.readFileSync(new URL('../../web/js/projects.mjs', import.meta.url), 'utf8');
@@ -155,22 +154,28 @@ console.log('\n⑤ 聊天页接线（静态断言，防"归约器写了没人用
    */
   check('重进会话时把 run.lastEventAt 也带过去', /attachStream\(last\.id, last\.personaName, last\.startedAt, last\.lastEventAt\)/.test(chatSrc));
   check('listRuns 查了 run_events 的最后一条时刻', /AS lastEventAt/.test(storeRunsSrc));
-  check('进度卡把 lastEventAt 传给状态机', /createProgressCard\(\{[^}]*lastEventAt/s.test(chatSrc) || /lastEventAt,[\s\S]{0,40}onStop/.test(chatSrc));
+  check('进度卡把 lastEventAt 传给状态机', /createProgressCard\(\{[^}]*lastEventAt/s.test(chatSrc));
   // 日志行的中间一档：「最后动作在 N 前」/「还没有动作」——长任务里人靠它判断在算还是卡了
   check('日志行报了"最后动作在多久前"', /最后动作在 \$\{fmtAgo\(v\.idleMs\)\}/.test(cardSrc) && /还没有动作/.test(cardSrc));
   check('不再用三个点占位', !/class="typing"><i><\/i><i><\/i><i><\/i>/.test(chatSrc));
-  // 2026-11-05 评鉴：停止钮从"卡住才出现"改成**常驻卡头**（收尾才隐掉），打断是第一类操作
-  check('停止钮常驻卡头（收尾才隐掉）', /class="rp-stop" title="停止生成" hidden/.test(cardSrc) && /createProgressCard\(\{[\s\S]*?onStop/.test(chatSrc));
+  // 2026-12-09：停止入口收敛到发送键（跑着时它原地变「停止生成」），卡头不再摆第二颗
+  check(
+    '停止入口只在发送键（卡头不重复停止钮）',
+    !/rp-stop/.test(cardSrc) && /停止生成/.test(chatSrc) && /停止生成/.test(projSrc),
+  );
   check('卡住的步骤有「等结果」状态（不再假装进行中）', /waiting/.test(cardSrc) && /已等/.test(cardSrc));
   /*
    * 2026-11-08 改成**单行气泡**（用户："重要的不是显示的是什么，是在动"）：
    * 标题不再是"意图"那句人话（太长、也太旧），而是**此刻正在做的那件事**——
-   * 意图降级成悬停提示；步骤明细运行中也不再摊开（收尾点这一行才展开回看）。
+   * 2026-12-09 起意图不再只做悬停提示（触屏看不到）：运行中常驻成日志下面一行小字，
+   * 报错/重连占第二行时让位，收尾后回到折叠头；步骤明细运行中也不再摊开。
    * 二版钉过"日志只认真在跑/刚落地 20 秒内的工具"：否则模型转去写回话了，这行还挂着旧工具名。
    */
-  check('日志行写当前动作，意图只做 title',
+  check('日志行写当前动作，意图常驻第二行（收尾藏）',
     /const live = v\.currentStep \|\| \(v\.phase === 'tool' && fresh \? v\.lastStep : null\)/.test(cardSrc) &&
-    /\.rp-phase'\)\.title = v\.intent/.test(cardSrc));
+    /\.rp-phase'\)\.title = v\.intent/.test(cardSrc) &&
+    /class="rp-intent" hidden/.test(cardSrc) &&
+    /\.rp-intent'\)\.hidden = true/.test(cardSrc));
   /*
    * 2026-11-08 三版 + 2026-11-09 收口（用户："单行气泡刷日志…真正的回复出来后代替这个
    * 单行日志气泡"；英文运行实拍："单气泡刷进行时的设计不管用了"）：

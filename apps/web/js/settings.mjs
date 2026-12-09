@@ -4,7 +4,7 @@
  *   但「检查更新」按钮的接线仍留在这里，由 mb-machine-wire 事件触发 ——
  *   connectors.mjs 已被本文件 import，反过来 import 会成环。 */
 import { esc, setRoute, setTheme, toast } from './shell.mjs';
-import { api, dt, failHtml, initial, post, showFail, wireDialogHead } from './ui.mjs';
+import { api, dt, failHtml, initial, personaAvatar, post, showFail, wireDialogHead } from './ui.mjs';
 import { headRow, renderConnectors, renderExtensions, renderMachinePage, renderPlugins, renderRuntimePage } from './connectors.mjs';
 import { openRemotePage, setPluginRerender } from './experts.mjs';
 import { askText, confirmDo } from './machine.mjs';
@@ -884,15 +884,6 @@ function openPasswordDialog() {
  */
 export const SETTINGS_GROUPS = [
   {
-    /* 「员工」（2026-12-06 P0 新增）：数字员工的权限与能力。 */
-    title: '员工',
-    icon: '<circle cx="6" cy="4" r="2"/><path d="M2 10c.7-2.2 2.3-3.5 4-3.5s3.3 1.3 4 3.5"/><path d="M6 8v3M4 11h4"/>',
-    items: [
-      ['roles', '员工权限', '岗位 · 能力 · 运行钥匙 API', null,
-       '员工 权限 岗位 能力 API 运行钥匙 接口'],
-    ],
-  },
-  {
     /* 「本机」（2026-12-02 P1：五组压两组）：这两条改的东西都**只影响这台机器**
        —— 外观存在这个浏览器里，运行时/数据管理动的是这台机上的班底。 */
     title: '本机',
@@ -1015,166 +1006,6 @@ registerUp('settings', () => {
   document.dispatchEvent(new CustomEvent('mb-nav', { detail: { nav: 'me' } }));
 });
 
-/* ---------------------------------------------------------------- 员工权限 */
-
-/**
- * 「员工权限」页（2026-12-06）：左列员工，右侧能力清单 + API 路径查询。
- *
- * 为什么不做"权限编辑器"：岗位权限是 roles.mjs 内置常量（PERMISSIONS + ROLES），
- * 改了要发版，前端没有写接口。这页就是只读矩阵 —— 一眼看见"嘉辉能干什么、贺韬能干什么"，
- * 够了。用户要改权限改岗位还是去专家库 / 员工详情。
- */
-export async function renderRolesPage() {
-  const host = $('settingsView');
-  if (!host) return;
-  host.innerHTML = '';
-
-  host.innerHTML = `
-    <div class="mb-role-wrap">
-      <div class="mb-role-left">
-        <input type="search" id="mbRoleSearch" placeholder="搜员工 / 岗位 / 能力" />
-        <div id="mbRoleList"></div>
-      </div>
-      <div class="mb-role-right" id="mbRoleDetail">
-        <div class="mb-empty">左边点一个员工，看他的能力清单和 API 权限</div>
-      </div>
-    </div>
-  `;
-
-  const listEl = $('mbRoleList');
-  const detailEl = $('mbRoleDetail');
-  const searchEl = $('mbRoleSearch');
-
-  // 拉数据
-  let personas = [];
-  let roles = [];
-  let perms = {};
-  let apis = [];
-  try {
-    /*
-     * 花名册走 /api/state（2026-12-06）：平台**没有** GET /api/personas 列表口 ——
-     * 只有 /api/personas/:id 详情与 POST 建人，正源是 state.personas
-     * （route-policy 的 state.read 注释也写着"PM 先读 /api/state，别找 /api/personas"）。
-     * 岗位 / 权限另有细口；/api/roles 自 2026-12-06 起返回裸数组，
-     * 老服务返回 {roles, permissions} —— 两种形状都认（前端可能先于服务端刷新）。
-     */
-    const [state, roleRows, permMap, runtimeApis] = await Promise.all([
-      api('/api/state'),
-      api('/api/roles'),
-      api('/api/permissions'),
-      api('/api/routes/runtime'),
-    ]);
-    personas = state.personas ?? [];
-    roles = Array.isArray(roleRows) ? roleRows : (roleRows?.roles ?? []);
-    perms = permMap ?? roleRows?.permissions ?? {};
-    apis = runtimeApis ?? [];
-  } catch (err) {
-    listEl.innerHTML = `<div class="mb-empty">加载失败：${err?.message ?? '接口挂了'}</div>`;
-    return;
-  }
-
-  // 岗位 map
-  const roleMap = Object.fromEntries(roles.map((r) => [r.key, r]));
-
-  function renderList(filter = '') {
-    const kw = filter.trim().toLowerCase();
-    const filtered = personas.filter((p) => {
-      if (!kw) return true;
-      const hay = `${p.name} ${p.roleKey} ${(roleMap[p.roleKey]?.name ?? '')} ${(roleMap[p.roleKey]?.permissions ?? []).join(' ')}`.toLowerCase();
-      return hay.includes(kw);
-    });
-    listEl.innerHTML = filtered.map((p) => {
-      const role = roleMap[p.roleKey];
-      // 2026-12-07 用户：左列只留姓名 + 岗位，能力标签不再铺在列表里（右侧详情已经列全）。
-      return `
-        <div class="mb-role-item" data-id="${p.id}">
-          <div class="mb-role-name">${esc(p.name)}</div>
-          <div class="mb-role-sub">${esc(role?.name ?? p.roleKey ?? '')}</div>
-        </div>
-      `;
-    }).join('') || '<div class="mb-empty">没匹配的员工</div>';
-
-    // 点选
-    listEl.querySelectorAll('.mb-role-item').forEach((el) => {
-      el.addEventListener('click', () => {
-        listEl.querySelectorAll('.mb-role-item.active').forEach((x) => x.classList.remove('active'));
-        el.classList.add('active');
-        renderDetail(el.dataset.id);
-      });
-    });
-  }
-
-  function renderDetail(id) {
-    const p = personas.find((x) => x.id === id);
-    if (!p) { detailEl.innerHTML = '<div class="mb-empty">员工不存在</div>'; return; }
-    const role = roleMap[p.roleKey];
-    const permKeys = role?.permissions ?? [];
-
-    // 按权限分组的 API
-    const permApis = permKeys.map((k) => ({ key: k, label: perms[k] ?? k, apis: [] }));
-
-    // 通用能力（所有人）
-    const commonApis = [
-      { call: 'GET /api/state', note: '台账全量' },
-      { call: 'GET /api/projects', note: '项目 brief' },
-      { call: 'GET /api/tasks', note: '全部任务卡' },
-      { call: 'GET /api/runtimes', note: '运行时状态' },
-      { call: 'PATCH /api/projects/tasks/{id}', note: '改自己建的卡' },
-      { call: 'POST /api/projects/tasks/{id}/pr', note: '关联 / 刷新 / 建 PR' },
-      { call: 'POST /api/agent/gate', note: '跑全量闸门' },
-      { call: 'POST /api/agent/files', note: '发文件进聊天' },
-      { call: 'GET /api/personas/{id}/notes', note: '查经验簿' },
-      { call: 'GET /api/personas/{id}/facts', note: '查事实层' },
-    ];
-
-    // PM 额外
-    let pmApis = [];
-    if (permKeys.includes('card.create')) {
-      pmApis = [
-        { call: 'POST /api/agent/cards', note: '建卡' },
-        { call: 'POST /api/agent/cards/batch', note: '批量建卡' },
-      ];
-    }
-    // repo-keeper 额外
-    let repoApis = [];
-    if (permKeys.includes('repo.deliver')) {
-      repoApis = [
-        { call: 'POST /api/agent/deliver', note: '交付：提交→推送→开 PR' },
-      ];
-    }
-
-    const section = (title, items) => items.length ? `
-      <div class="mb-role-section">
-        <div class="mb-role-section-title">${title}</div>
-        ${items.map((a) => `
-          <div class="mb-role-api">
-            <code>${esc(a.call)}</code>
-            <span class="mb-role-api-note">${esc(a.note ?? '')}</span>
-          </div>
-        `).join('')}
-      </div>
-    ` : '';
-
-    detailEl.innerHTML = `
-      <div class="mb-role-head">
-        <div class="mb-role-head-name">${esc(p.name)}</div>
-        <div class="mb-role-head-role">${esc(role?.name ?? '')}</div>
-        ${permKeys.length
-          ? `<div class="mb-role-head-perms">${permKeys.map((k) => `<span class="mb-role-perm-chip">${esc(perms[k] ?? k)}</span>`).join('')}</div>`
-          : '<div class="mb-role-head-perms mb-muted">岗位无额外权限</div>'}
-      </div>
-      ${section('通用能力（所有人）', commonApis)}
-      ${permKeys.includes('card.create') ? section('PM 专属', pmApis) : ''}
-      ${permKeys.includes('repo.deliver') ? section('仓库专属', repoApis) : ''}
-    `;
-  }
-
-  // 搜索
-  searchEl?.addEventListener('input', (e) => renderList(e.target.value));
-
-  renderList();
-}
-
 export function openSettings(section) {
   /* 旧路由兼容（2026-12-03 反转）：以前「这台机器」的 key 是 'runtimes'（它当年就是
      运行时页），运行时拆出去之后 'runtimes' 归**运行时页**，这台机器改用 'machine'。
@@ -1233,7 +1064,6 @@ export function openSettings(section) {
   if (S.settingsSection === 'connectors') return renderConnectors();
   if (S.settingsSection === 'skills') return renderSkillCards();
   if (S.settingsSection === 'security') return renderSecurity();
-  if (S.settingsSection === 'roles') return renderRolesPage();
   if (S.settingsSection !== 'prefs') return;
 
   /*
