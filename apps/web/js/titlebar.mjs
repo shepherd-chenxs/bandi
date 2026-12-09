@@ -21,7 +21,17 @@ import { confirmDo } from './machine.mjs';
  * 升级这条链的两个入口（这里 + 「设置 › 关于」的版本行）共用 js/update.mjs 的状态
  * 与进度轮询 —— 别在这里再写一份 poll/apply（2026-12-02 抽出去的，原因见那个文件头）。
  */
-import { busy as updating, check, labelOf, onInfo, startUpgrade, snapshot } from './update.mjs';
+import {
+  activeState,
+  busy as updating,
+  check,
+  labelOf,
+  onInfo,
+  onProgress,
+  progressSnapshot,
+  startUpgrade,
+  snapshot,
+} from './update.mjs';
 
 export function initTitlebar() {
   const min = document.getElementById('tbMin');
@@ -128,7 +138,22 @@ function initUpdateBadge() {
 
   const setText = (s) => { txt.textContent = s; };
 
-  function render(next) {
+  /**
+   * 两个入口共用的那一份状态：正在更新就显示进度（不管是谁点的），否则按检查结果画。
+   * 2026-12-09 之前这里只看检查结果 —— 从「设置 › 这台机器」那颗开始下载后，
+   * 这颗按钮还亮着"有新版本"，点下去又因为 `updating()` 静默返回，像坏了。
+   */
+  function paint() {
+    const job = progressSnapshot();
+    if (activeState(job)) {
+      wrap.hidden = false;
+      btn.disabled = true;
+      setText(labelOf(job) || '正在更新…');
+      btn.setAttribute('aria-label', '正在更新班底');
+      btn.dataset.tip = '正在更新，装完会自动重启';
+      return;
+    }
+    const next = snapshot();
     if (!next?.hasUpdate) {
       wrap.hidden = true;
       return;
@@ -140,12 +165,17 @@ function initUpdateBadge() {
     btn.dataset.tip = `当前 v${next.current ?? '?'} → 新版本 v${next.latest}，点击更新`;
   }
 
-  /* 关于页查到的结果也走这里（两个入口同一份状态）—— 它亮不起来就说明状态不同源 */
-  onInfo(render);
+  /* 关于页查到的结果、另一颗按钮发起的进度，都走同一份状态 */
+  onInfo(paint);
+  onProgress(paint);
 
   async function apply() {
+    if (updating()) {
+      toast('正在更新中，等这次装完', 'ok');
+      return;
+    }
     const info = snapshot();
-    if (!info?.hasUpdate || updating()) return;
+    if (!info?.hasUpdate) return;
     const cur = info.current ? `v${info.current}` : '当前版本';
     const ok = await confirmDo(
       `发现新版本 v${info.latest}（你现在是 ${cur}）。\n\n`
@@ -171,7 +201,7 @@ function initUpdateBadge() {
       toast(e?.message ?? '升级没能开始', 'error');
     }
     btn.disabled = false;
-    render(snapshot());
+    paint();
   }
 
   btn.addEventListener('click', apply);

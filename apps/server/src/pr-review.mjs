@@ -59,11 +59,12 @@ export const PR_REVIEW_TEMPLATE = {
   start: 'n1',
   nodes: [
     {
-      id: 'n1', name: '审阅', x: 220, y: 60,
+      id: 'n1', name: '审阅', x: 220, y: 60, roleKey: 'repo-keeper',
       detail: REVIEW_DETAIL,
       approve: 'n2', reject: 'end', // 材料都不成立 → 直接收尾
-      // 不点名经办人：**这个节点派给谁是仓库说了算**（git_repos.keeperPersonaId），
-      // 每个仓库绑的管理员可以不一样 —— 模板写死就把多仓库绑死了。到站由 startPrReview 指派。
+      // 预置**仓库管家岗**（2026-12-09）：从工作台手动起一条时按岗位找到人（没有就用目录里的张坤，
+      // 到站才落地）。巡检那条路仍然**仓库说了算**——每个仓库绑的管理员可以不一样，
+      // startPrReview 会用 keeperPersonaId 覆盖这一步，模板只是兜底。
     },
     {
       id: 'n2', name: '合并', x: 480, y: 60,
@@ -89,12 +90,20 @@ export function ensurePrReviewTemplate() {
   if (!cur.builtIn) return; // 用户改过/接管了，别动
   let touched = false;
   if (cur.name !== PR_REVIEW_TEMPLATE.name) touched = true; // 老库里的旧名 → 出厂名
+  const ref = PR_REVIEW_TEMPLATE.nodes.find((n) => n.id === 'n1');
   const nodes = JSON.parse(cur.nodes || '[]').map((n) => {
-    if (n.id === 'n1' && n.detail !== REVIEW_DETAIL) {
+    if (n.id !== 'n1') return n;
+    const next = { ...n };
+    if (n.detail !== REVIEW_DETAIL) {
+      next.detail = REVIEW_DETAIL;
       touched = true;
-      return { ...n, detail: REVIEW_DETAIL };
     }
-    return n;
+    // 出厂预置岗位（2026-12-09）：老模板补上 roleKey；用户点名过/点过未分配的不覆盖
+    if (n.roleKey === undefined && !n.personaId) {
+      next.roleKey = ref.roleKey;
+      touched = true;
+    }
+    return next;
   });
   if (touched) store.upsertWorkflowTemplate({ id: cur.id, name: PR_REVIEW_TEMPLATE.name, nodes, builtIn: true });
 }

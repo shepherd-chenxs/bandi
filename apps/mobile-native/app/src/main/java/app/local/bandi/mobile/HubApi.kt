@@ -75,7 +75,8 @@ object HubApi {
     fun phoneLogin(hub: String, phone: String, password: String): Pair<String, JSONObject> {
         val base = normalizeHub(hub)
         val body = try {
-            JSONObject().put("username", phone).put("password", password)
+            // 产品域（2026-12-09）：手机壳用的是班底账号，不能和词元驿站同号账号串
+            JSONObject().put("username", phone).put("password", password).put("product", "bandi")
         } catch (_: Exception) { JSONObject() }
         val (status, text) = try {
             request("$base/v1/auth/phone-login", "POST", null, body)

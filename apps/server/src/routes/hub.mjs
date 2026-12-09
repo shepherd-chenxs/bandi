@@ -222,7 +222,7 @@ async function handleLocalLogin(req, res, { dataDir, port }) {
 
   const username = String(form.username ?? '').trim();
   const password = String(form.password ?? '');
-  // mode 不再有区别（2026-11-07 登录即注册）：中枢按"手机号存不存在"自己决定登录还是创建
+  // 账号开通制（2026-12-09）：账号由管理员在将军令页面开通，登录只认已有凭据，客户端不再注册
 
   const fail = (message, status = 401) => {
     // 重渲染的登录页带一枚**新** csrf 值（Set-Cookie 与隐藏域成对）：人要能站在原地重试

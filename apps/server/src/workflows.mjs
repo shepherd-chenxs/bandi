@@ -18,6 +18,9 @@ import * as runs from './runs.mjs';
 import * as cliModels from './cli-models.mjs';
 import * as runtimes from './runtimes.mjs';
 import { dispatchToThread } from './dispatch.mjs';
+// 专家库（2026-12-09）：流程节点可以**点名整个专家库**，不只通讯录里已添加的人。
+// 预置的专家平时不进通讯录（像外包），流程真走到那一步、或人主动指派时才落地成员工。
+import { expertOfRole, getExpertByPersonaId, hireExpert } from './experts.mjs';
 // 交付声明（2026-11-09 P4/P5）：标记的判据统一在 delivery-claim.mjs（首行/末行都认）；
 // 这里保留 blockedMark 同名导出（老调用方/冒烟兼容），引擎自己的受阻判定改用 claimOf。
 import { blockedMark, blockedReasonOf, claimOf, stripClaimMarks } from './delivery-claim.mjs';
@@ -73,7 +76,9 @@ const LEGACY_TEMPLATE_ID = 'bandi-flow';
  * x/y 是给画布用的坐标（拖过就存下来）；没有坐标时界面自己排一个。
  *
  * ⚠️ **节点不声明技能**：技能是"这个人会干什么"，绑在数字员工身上；
- * 流程负责把不同的人组合起来，所以每一步**只差点名**（`personaId`）。
+ * 流程负责把不同的人组合起来，所以每一步**只点岗位**（`roleKey`，出厂按岗位预置：
+ * 谈需求/定计划→项目经理，写代码→研发，测试→测试，部署→运维）。
+ * 点到的人在通讯录里就派他；还没添加的，到站才按专家库落地成员工（2026-12-09）。
  * 没点名 = 故意留空：到站即「已阻塞」，等人指派（见 assigneeFor）。
  *
  * ⚠️ id 原来是 `bandi-flow`，跟**技能名撞了**（技能也叫 `bandi-flow`，是能力包）：
@@ -87,27 +92,27 @@ export const BUILT_IN_TEMPLATE = {
   start: 'n1',
   nodes: [
     {
-      id: 'n1', name: '谈需求', x: 220, y: 60,
+      id: 'n1', name: '谈需求', x: 220, y: 60, roleKey: 'pm',
       detail: '把这次要做的东西谈清楚：目标、边界、验收标准、不做什么。产出按 skills/bandi-doc-templates/references/spec.md 的骨架写进需求文档（快照型，放 10-需求/10-版本/），每条验收场景要能执行、能复现。',
       approve: 'n2', reject: END, // 需求本身不成立 → 直接结束，不用往后走
     },
     {
-      id: 'n2', name: '定计划', x: 480, y: 60,
+      id: 'n2', name: '定计划', x: 480, y: 60, roleKey: 'pm',
       detail: '把需求拆成任务卡，给出排期和版本号。方案按 skills/bandi-doc-templates/references/plan.md 写进排期文档；任务拆成看板上的卡（卡描述的格式按 skills/bandi-doc-templates/references/task.md），每张卡标覆盖的场景编号 —— 不写卡文件。',
       approve: 'n3', reject: 'n1', // 计划谈不拢 → 回去把需求重谈清楚
     },
     {
-      id: 'n3', name: '写代码', x: 740, y: 60,
+      id: 'n3', name: '写代码', x: 740, y: 60, roleKey: 'dev',
       detail: '按任务卡实现，自测通过后报告改了哪些文件、怎么验的。',
       approve: 'n4', reject: 'n2', // 做不出来说明计划有问题 → 回去重排
     },
     {
-      id: 'n4', name: '测试', x: 740, y: 210,
+      id: 'n4', name: '测试', x: 740, y: 210, roleKey: 'test',
       detail: '按卡的验收标准逐条验证，给出通过/不通过，以及证据（跑了什么、看到什么）。最后对照 spec 做一遍收敛检查：逐条场景与实现比对，结论写「已收敛」或差异清单，差异必须回填到卡或 spec。',
       approve: 'n5', reject: 'n3', // 测试不过 → 退回开发重修（最典型的那条回路）
     },
     {
-      id: 'n5', name: '部署', x: 480, y: 210,
+      id: 'n5', name: '部署', x: 480, y: 210, roleKey: 'ops',
       detail: '把本版本发布出去，记录发布结果和回滚方式。部署永远要人下令。',
       approve: END, reject: 'n4', // 发布失败 → 回去重测
       // ⚠️ **部署永远要人下令**（契约「四」写的硬规矩，这里必须落成开关）：
@@ -164,6 +169,12 @@ export function ensureBuiltInTemplate() {
     const ref = byId.get(n.id);
     if (cur.builtIn && ref?.detail && ref.detail !== next.detail) {
       next.detail = ref.detail;
+      touched = true;
+    }
+    // ④ 出厂预置岗位（2026-12-09）：老模板没写 roleKey 的补上，节点一打开就有"谁来办"。
+    //    只补从没配过的（undefined）；用户点过「未分配」存的是空 personaId，不替他决定。
+    if (cur.builtIn && ref?.roleKey && n.roleKey === undefined && !n.personaId) {
+      next.roleKey = ref.roleKey;
       touched = true;
     }
     return next;
@@ -234,16 +245,41 @@ function firstLine(text, max = 24) {
  *
  * 2026-11-13 自主交付：`roleKey` 是「点岗位」，不是按技能找人——岗位是系统内置对象，
  * 找一个该岗位的员工办；这个岗位没人配，照样留空阻塞。
+ *
+ * 2026-12-09 面向整个专家库：点名的是**专家库里的固定 id**、而这个人还没被添加进通讯录时，
+ * 也认（返回那个 id）——流程预置的是"外包专家"，不要求雇主先雇。
+ * ⚠️ 这里**只解析、不建人**：viewRun 之类纯读路径也会调用它，不能在读接口里写库。
+ * 真正落地成员工在 `materializeAssignee`（到站派活那一次）。
  */
 export function assigneeFor(node) {
-  if (node?.personaId && store.getPersona(node.personaId)) return node.personaId;
-  // 按岗位自动指派（2026-11-13 自主交付）：节点声明 roleKey，找一个该岗位的员工办。
-  // 忙了按现有逻辑退回待办，30 秒节拍重试；不指派任何人 = 故意留空，标「已阻塞」等人。
+  if (node?.personaId) {
+    if (store.getPersona(node.personaId)) return node.personaId;
+    // 专家库里认得这个 id：还没进通讯录，但这一步确实点了他
+    if (getExpertByPersonaId(node.personaId)) return node.personaId;
+  }
+  // 按岗位自动指派：先找通讯录里该岗位的人；没人就用目录里该岗位的出厂专家（到站才落地）
   if (node?.roleKey) {
     const person = store.listPersonas().find((p) => p.roleKey === node.roleKey);
     if (person) return person.id;
+    const x = expertOfRole(node.roleKey);
+    if (x) return x.id;
   }
   return null;
+}
+
+/**
+ * 到站把经办人**落地成员工**：`assigneeFor` 认出的如果是专家库里还没添加的人
+ * （内置流程预置的外包专家 / 人在下拉里选了整库某一位），派活前才建这个员工。
+ * 用户解聘过也不拦 —— 节点明确点了这个人，等于这一单就是找他做。
+ * 认不出（自建员工已删、id 不存在）**原样返回** —— 让派活那一步照旧报"经办人已经不在了"
+ * 并记成失败；不要把它改写成"没点名"的阻塞（那是另一种语义）。
+ */
+function materializeAssignee(id) {
+  if (!id) return null;
+  if (store.getPersona(id)) return id;
+  const x = getExpertByPersonaId(id);
+  if (!x) return id;
+  return hireExpert(x.key).persona.id;
 }
 
 /* ------------------------------------------------------------------ 发布 */
@@ -351,6 +387,7 @@ export function startWorkflow({ templateId, title, intent, projectId = null, aut
  */
 function noAssigneeWhy(node, nodeName) {
   if (node?.personaId) return `「${nodeName}」点名的数字员工已经不在了`;
+  if (node?.roleKey) return `「${nodeName}」这个岗位上还没有人（专家库里也没有该岗位的人）`;
   // **不提技能**：技能是"这个人会干什么"，不是"这一步该谁办"。
   // 有的节点压根没有对应技能，提它只会让人以为"必须有那个技能的人才行"。
   return `「${nodeName}」没点名经办人`;
@@ -363,8 +400,9 @@ function createTask(runId, node, visit) {
     nodeName: node.name,
     visit,
     detail: node.detail ?? '',
-    // 谁办：**只认点名**（见 assigneeFor）。没点名就留空，
+    // 谁办：**只认点名/点岗位**（见 assigneeFor）。没点名就留空，
     // 紧接着那条 if 会把它标成「已阻塞」——那是**故意留空**，不是缺人。
+    // 点到的是专家库里的外包专家时，这里只记 id，真派活前才落地成员工（见 startCurrentStep）。
     assigneePersonaId: assigneeFor(node),
     status: 'todo',
   });
@@ -484,6 +522,17 @@ export function startCurrentStep(runId) {
     Promise.resolve().then(() => runActionWithRetry(1));
     return viewRun(store.getWorkflowRun(runId));
   }
+  /*
+   * **到站派活这一刻才把"外包专家"落地成员工**（2026-12-09）：节点预置的、或人在下拉里
+   * 点名的，可能是专家库里还没添加的人。createTask 只记 id，这里真派活前才建 ——
+   * 巡检那条路会先用**仓库绑的管理员**覆盖指派（startPrReview），没被用到的人不会白进通讯录。
+   */
+  const landedId = materializeAssignee(task.assigneePersonaId);
+  if (landedId !== task.assigneePersonaId) {
+    store.updateWorkflowTask(task.id, { assigneePersonaId: landedId });
+    task.assigneePersonaId = landedId;
+  }
+
   if (!task.assigneePersonaId) {
     // **没点名 = 已阻塞**（不是"失败"，也不是单独一个"待指派"状态）：
     //   · 失败是"跑了但挂了"，跟这个完全不同（那个能重跑）
@@ -622,7 +671,10 @@ export function assignCurrentStep(runId, personaId) {
   if (run.status !== 'doing') throw new Error(`流程已经「${store.workflowLabel(run.status)}」了`);
   const task = currentTask(run);
   if (!task) throw new Error('找不到当前任务');
-  const p = store.getPersona(personaId);
+  // 面向整个专家库（2026-12-09）：在实例页改派时可以选还没添加进通讯录的专家 ——
+  // 指派这一刻才把他落地成员工（与节点到站同一条规矩）。
+  const landed = materializeAssignee(personaId);
+  const p = landed ? store.getPersona(landed) : null;
   if (!p) throw new Error('这个人不在了');
   store.updateWorkflowTask(task.id, {
     assigneePersonaId: p.id,
@@ -1199,9 +1251,14 @@ export function viewRun(run, { withTasks = false, cache = null } = {}) {
             reject: n.reject ?? null,
             // 实例页要在节点上标出"这一步干完会停下来等人"——所以把开关带出来
             manual: n.manual === true,
-            assigneeName: assigneeFor(n)
-              ? (cget(cache, `persona:${assigneeFor(n)}`, () => store.getPersona(assigneeFor(n)))?.name ?? null)
-              : null,
+            // 还没走到的节点也显示"预置的是谁"：员工还没落地时回落专家库里的名字
+            assigneeName: (() => {
+              const id = assigneeFor(n);
+              if (!id) return null;
+              return cget(cache, `persona:${id}`, () => store.getPersona(id))?.name
+                ?? getExpertByPersonaId(id)?.name
+                ?? null;
+            })(),
           })),
         }
       : {}),

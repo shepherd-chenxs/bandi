@@ -18,9 +18,10 @@
  *   · 审阅提示词 → `pr-review.REVIEW_DETAIL`（只有一份）；
  *   · 合并 → `pr-review` 注册的 `pr-merge` 动作节点（判定表、四闸、SHA 锁、人拍板语义全不动）。
  *
- * 模板里「开发完成」「审阅」两个节点**不点名经办人**（与内建交付流程同一个规矩：技能是
- * "这个人会干什么"，不是"这一步该谁办"）。「审阅」由本模块按**仓库绑的管理员**自动指派；
- * 「开发完成」等人指派 —— 那一步的产出是人/研发自己交的，平台不替用户决定谁来做。
+ * 模板里「开发完成」预置研发岗（2026-12-09，与内建交付流程同一规矩：岗位有人就派他，
+ * 没有就用专家库里的出厂专家、到站才落地）；「审阅」**仍不预置** —— 它派给谁是
+ * **仓库绑的管理员**说了算（`git_repos.keeperPersonaId`），没绑就阻塞提醒去绑，
+ * 不能拿一个默认人把"这个仓库没设管理员"盖过去。
  */
 import * as store from './store.mjs';
 import * as git from './git-repos.mjs';
@@ -59,7 +60,7 @@ export const PR_DELIVERY_TEMPLATE = {
   start: 'n1',
   nodes: [
     {
-      id: 'n1', name: '开发完成', x: 60, y: 60,
+      id: 'n1', name: '开发完成', x: 60, y: 60, roleKey: 'dev',
       detail: DEV_DETAIL,
       approve: 'n2', reject: 'end',
     },
@@ -125,6 +126,11 @@ export function ensurePrDeliveryTemplate() {
     if (!Number.isFinite(n.x) || !Number.isFinite(n.y)) {
       next.x = ref.x;
       next.y = ref.y;
+      touched = true;
+    }
+    // 出厂预置岗位（2026-12-09）：老模板补上 roleKey；用户点名过/点过未分配的不覆盖
+    if (n.roleKey === undefined && !n.personaId && ref.roleKey) {
+      next.roleKey = ref.roleKey;
       touched = true;
     }
     return next;

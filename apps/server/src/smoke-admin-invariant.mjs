@@ -43,8 +43,8 @@ const check = (label, ok, detail = '') => {
   if (!ok) failed += 1;
 };
 
-/* 假中枢：一个中枢账号「甲」，登录时本机会绑出第一个（内置）用户 */
-const stub = await startHubStub({ deviceId: 'dev_self', accounts: { 甲: { password: '甲-pass-123', name: '老板' } } });
+/* 假中枢：两个中枢账号「甲」「乙」—— 账号开通制（2026-12-09）下，登录的号必须已开通 */
+const stub = await startHubStub({ deviceId: 'dev_self', accounts: { 甲: { password: '甲-pass-123', name: '老板' }, 乙: { password: '乙-pass-456' } } });
 /* 把本机的中枢配置指到假中枢（照 smoke-hub.mjs [4c] 的写法） */
 fs.writeFileSync(
   path.join(dataDir, 'hub.json'),

@@ -42,7 +42,7 @@ export function signTicket(privateKey, { sub = 'acc_me', dev = 'dev_self', login
  * @param {{
  *   keyPair?: { publicKey: string, privateKey: import('node:crypto').KeyObject },
  *   deviceId?: string, deviceToken?: string,
- *   accounts?: Record<string, { password: string, id?: string, name?: string }>,
+ *   accounts?: Record<string, { password: string, id?: string, name?: string }>, // 2026-12-09 起只认这里预设的账号；没预设的号 401，桩不替客户端注册
  *   relay?: any,
  * }} opts
  * @returns {Promise<{ url: string, publicKey: string, requests: { path: string, body: any }[], close: () => Promise<void> }>}
@@ -73,13 +73,12 @@ export function startHubStub({ keyPair = generateKeyPair(), deviceId = 'dev_self
       if (req.method === 'POST' && req.url === '/v1/auth/device-login') {
         const username = String(body?.username ?? '');
         const password = String(body?.password ?? '');
-        // 登录即注册（2026-11-07）：存在就验密码，不存在就当场建 —— 与真中枢同语义
-        const known = accounts[username];
-        if (known && known.password !== password) {
+        // 账号开通制（2026-12-09）：与真中枢同语义 —— 只认已开通的账号（startHubStub 的 accounts），
+        // 未开通过与密码错同一句拒掉，桩里也不替客户端注册
+        const acct = accounts[username];
+        if (!acct || acct.password !== password) {
           return reply(401, { error: { code: 'H1004', message: '手机号或密码不对' } });
         }
-        if (!known) accounts[username] = { password, id: `acc_${username}`, name: username };
-        const acct = accounts[username];
         const id = acct.id ?? `acc_${username}`;
         return reply(200, {
           // 票带 login（与真中枢 2026-11-07 起同语义）：机器端 /hub/enter 据此给影子账号起人话名
@@ -137,10 +136,10 @@ export function startHubStub({ keyPair = generateKeyPair(), deviceId = 'dev_self
 /**
  * 用中枢账号在本机登录页登录一次，拿回会话。
  * @param {string} base 本机服务根地址
- * @param {{ username: string, password: string, mode?: 'login'|'register', origin?: string, cookie?: string }} input
+ * @param {{ username: string, password: string, origin?: string, cookie?: string }} input
  * @returns {Promise<{ status: number, location: string|null, sid: string, html: string }>}
  */
-export async function hubLogin(base, { username, password, mode = 'login', origin, cookie } = {}) {
+export async function hubLogin(base, { username, password, origin, cookie } = {}) {
   const headers = {
     'content-type': 'application/x-www-form-urlencoded',
     ...(origin ? { origin } : {}),
@@ -149,7 +148,7 @@ export async function hubLogin(base, { username, password, mode = 'login', origi
   const r = await fetch(`${base}/hub/login`, {
     method: 'POST',
     headers,
-    body: new URLSearchParams({ username, password, ...(mode === 'register' ? { mode: 'register' } : {}) }).toString(),
+    body: new URLSearchParams({ username, password }).toString(),
     redirect: 'manual',
   });
   const setCookie = r.headers.get('set-cookie') ?? '';

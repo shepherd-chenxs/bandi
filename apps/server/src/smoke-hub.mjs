@@ -160,15 +160,15 @@ try {
   /*
    * [4] 登录页（2026-11-07 定稿）：**手机号 + 密码，一个框一个按钮**，提交给本机 /hub/login。
    *
-   * 页面自己长在本机，表单转给中枢，人不跳域；登录即注册（中枢按手机号存不存在
-   * 自己决定登录还是创建），所以页面上没有第二个"创建账号"按钮。这里验页面的形状：
-   * 手机号输入框、单个提交按钮、没有本机账号磁贴。
+   * 页面自己长在本机，表单转给中枢，人不跳域；账号由管理员在将军令页面开通
+   * （2026-12-09 起用户端不再自助注册），所以页面上没有第二个"创建账号"按钮。
+   * 这里验页面的形状：手机号输入框、单个提交按钮、没有本机账号磁贴。
    */
   console.log('\n[4] 登录页');
   const loginHtml = await (await get('/', { accept: 'text/html' })).text();
   check('登录页就是中枢账号表单', loginHtml.includes('action="/hub/login"') && loginHtml.includes('name="password"'));
   check('手机号输入框（tel 键盘 + 11 位上限）', loginHtml.includes('name="username"') && loginHtml.includes('inputmode="tel"') && loginHtml.includes('maxlength="11"'));
-  check('只有一个提交按钮（登录即注册，没有单独的注册按钮）', !loginHtml.includes('value="register"'));
+  check('只有一个提交按钮（账号由管理员开通，没有注册按钮）', !loginHtml.includes('value="register"'));
   check('没有本机账号磁贴', !loginHtml.includes('class="tile"'));
   const loginGet = await get('/hub/login');
   check('GET /hub/login 只是回首页（老书签兼容）', loginGet.status === 302 && (loginGet.headers.get('location') ?? '') === '/', `HTTP ${loginGet.status}`);
