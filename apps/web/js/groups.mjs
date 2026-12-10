@@ -7,7 +7,7 @@ import { confirmDo } from './machine.mjs';
 import { openConversationSafe, resetChatPane, toastConvErr, wipeScopeOf } from './listmenu.mjs';
 import { renderList, showView } from './contacts.mjs';
 import { setListTitle } from './flowpages.mjs';
-import { closeDrawer, dissolveGroup, kickMember, refreshGroup, renameGroup } from './experts.mjs';
+import { closeDrawer, kickMember, refreshGroup } from './experts.mjs';
 import { $, S } from './core.mjs';
 import { openAssistantDialog } from './misc.mjs';
 
@@ -72,7 +72,7 @@ export function wireMemberGrid(thread, repaint = paintDrawer, root = null) {
   // 这份 HTML 抽屉/详情页各一份，id 全文档重复 —— 一律在 root 里找（见 wireGroupSettings 注释）
   const scope = root ?? document;
   const add = scope.querySelector('#drawerAdd');
-  if (add) add.onclick = () => openMemberDialog(thread);
+  if (add) add.onclick = () => openMemberDialog(thread).catch((e) => toast(e.message, 'error'));
   const rm = scope.querySelector('#drawerRemove');
   if (rm) rm.onclick = () => { S.removeMode = !S.removeMode; repaint(); };
   (root ?? document).querySelectorAll('[data-kick]').forEach((el) => {
@@ -176,11 +176,10 @@ export function openGroupDrawer(thread) {
  * 群设置的正文（成员宫格 + 信息行）。
  * **抽屉和群详情页共用这一份** —— 写两份迟早走样：改了抽屉忘了页面，两边行为就不一致了。
  *
- * `opts.noDissolve`：群详情页**不画**底部「解散群聊」区（2026-10-20 用户要求：
- * 那边改用页头「⋯」里的解散入口，破坏性动作别平铺在页面上）。抽屉照旧保留 ——
- * 聊天头部齿轮开出来的抽屉没有「⋯」，这儿是它唯一的解散入口。
+ * 2026-12-10 起**不再提供「解散群聊」**（用户拍板）：项目即群，删项目时由服务端
+ * 先解散群，群本身没有独立的生死。抽屉和详情页都不再画这一区。
  */
-export function groupSettingsHTML(thread, opts = {}) {
+export function groupSettingsHTML(thread) {
   const assistant = thread.members.find((m) => m.personaId === thread.assistantPersonaId);
   /*
    * 群助手能不能承接团队协作卡（2026-11-11 Phase 2）：**只提示、不拦**（用户拍板选 A）——
@@ -189,7 +188,6 @@ export function groupSettingsHTML(thread, opts = {}) {
    */
   const assistantPersona = assistant ? (S.personas ?? []).find((p) => p.id === assistant.personaId) : null;
   const assistantCanTeam = personaCan(assistantPersona, 'team.coordinate');
-  const proj = groupProjectOf(thread);
   // 群主显示名（2026-11-10 用户实报「没改成昵称」）：S.me 是 /api/state 的 {id, name}，
   // name 是**账号名**（手机号）；全端显示名走 userLabel（昵称优先，见 shell.mjs），
   // 去 S.users 名册里找回自己的昵称，找不到（LOCAL_USER 占位）再退账号名。
@@ -214,27 +212,16 @@ export function groupSettingsHTML(thread, opts = {}) {
     </div>
 
     <div class="dcard">
-      <div class="info-row clickable" id="rowRename">
-        <span>群名称</span><b>${esc(thread.title)}</b><span class="chev">›</span>
-      </div>
-      ${/* 关联项目紧挨群名称（2026-11-11）：两者回答的是同一件事 —— "这是什么群"。
-             值用主文本色、未关联用更弱一档的灰；不做开关、不做图标，一行一件地改。 */ ''}
-      <div class="info-row clickable" id="rowProject">
-        <span>关联项目</span><b class="${proj ? '' : 'none'}">${esc(proj ? proj.name : '未关联')}</b><span class="chev">›</span>
-      </div>
+      <!-- 「群名称」行 2026-12-10 撤掉（用户：「这个也去掉，因为不需要改群名」「群和项目是同一个」）：
+           群名跟随项目名，改名走项目那边，群设置里不再提供改群名入口。 -->
+      <!-- 「关联项目」行 2026-12-10 撤掉（用户：「现在群和项目默认绑定，不用更换」）：
+           新建项目时群与项目一次性绑定，群设置里不再提供换绑入口。 -->
       <div class="info-row clickable" id="rowAssistant">
         <span>群助手</span><b>${esc(assistant?.name ?? '还没选')}</b><span class="chev">›</span>
       </div>
       ${assistant && !assistantCanTeam ? '<div class="hint-line warn-line">这个群助手不能承接团队协作卡 —— 派给这个群的团队卡会被拒；换一个有「承接团队卡」权限的人（目前是项目经理岗）。</div>' : ''}
       <div class="info-row"><span>群主</span><b>${esc(meLabel)}（创建人）</b></div>
-    </div>
-
-    ${opts.noDissolve ? '' : `
-    <div class="dcard">
-      <div class="info-row clickable danger" id="rowDissolve">
-        <span>解散群聊</span><b>聊天记录会保留</b><span class="chev">›</span>
-      </div>
-    </div>`}`;
+    </div>`;
 }
 
 
@@ -250,14 +237,8 @@ export function groupSettingsHTML(thread, opts = {}) {
  */
 export function wireGroupSettings(thread, repaint, root) {
   const q = (sel) => root.querySelector(sel);
-  const rn = q('#rowRename');
-  if (rn) rn.onclick = () => renameGroup(thread);
   const ra = q('#rowAssistant');
   if (ra) ra.onclick = () => (isPhoneGroup() ? openAssistantPickerPhone(thread) : openAssistantDialog(thread));
-  const rp = q('#rowProject');
-  if (rp) rp.onclick = () => (isPhoneGroup() ? openProjectPickerPhone(thread) : openProjectLinkDialog(thread));
-  const rd = q('#rowDissolve');
-  if (rd) rd.onclick = () => dissolveGroup(thread);
   wireMemberGrid(thread, repaint, root);
 
   // 搜索只重画宫格 —— 整块重画会把光标从搜索框里踢出去。
@@ -454,8 +435,6 @@ async function openAssistantPickerPhone(thread) {
 
 
 
-let drawerMoreOutside = null; // 抽屉「⋯」点外面收起的监听（paintDrawer 每次重画先摘再挂）
-
 export function paintDrawer() {
   // 「聊天记录」和「群设置」共用这一个抽屉容器 —— 分流只在这一行。
   // 群那套（membersExpanded / memberQuery / removeMode）一个字都没动，
@@ -470,40 +449,12 @@ export function paintDrawer() {
       <button class="mini" id="drawerClose" title="关闭">×</button>
     </div>
     <div class="drawer-body">
-      <div class="dcard group-card">
-        <div class="avatar grp big">${esc(initial(thread.title))}</div>
-        <!-- 「群助手：X · N 人」去掉（2026-11-15 用户实报）：助手和人数在下面的
-             「群成员 N」「群助手」行里都有，三个地方说同一件事，纯重复。 -->
-        <div class="who">
-          <h3>${esc(thread.title)}</h3>
-        </div>
-        <!-- 「⋯」收解散入口（2026-11-15）：与群详情页的 hero-more 同一个模式 ——
-             破坏性动作收进菜单，点开才露；底部那行解散区随之隐藏（noDissolve）。 -->
-        <div class="hero-more">
-          <button type="button" class="hero-more-btn" id="drawerGMore" title="更多操作">⋯</button>
-          <div class="hero-more-menu" id="drawerGMoreMenu" hidden>
-            <button class="danger" id="drawerGDissolve">解散群聊</button>
-          </div>
-        </div>
-      </div>
-      ${groupSettingsHTML(thread, { noDissolve: true })}
+      <!-- 顶部那张「群头像 + 群名」卡 2026-12-10 撤掉（用户：「顶部这个去掉」）：
+           抽屉标题已经写明「群设置」，群名在项目那边，纯重复。 -->
+      ${groupSettingsHTML(thread)}
     </div>`;
 
   $('drawerClose').onclick = closeDrawer;
-  // 「⋯」菜单：点按钮开合；点菜单/按钮之外收起。抽屉每次重画都会重新接线 ——
-  // document 级的"点外面收起"监听先摘再挂，别一层层堆积。
-  const closeMore = () => { const m = $('drawerGMoreMenu'); if (m) m.hidden = true; };
-  $('drawerGMore').addEventListener('click', (e) => {
-    e.stopPropagation();
-    const m = $('drawerGMoreMenu');
-    if (m) m.hidden = !m.hidden;
-  });
-  if (drawerMoreOutside) document.removeEventListener('click', drawerMoreOutside);
-  drawerMoreOutside = (e) => {
-    if (!e.target.closest?.('.hero-more')) closeMore();
-  };
-  document.addEventListener('click', drawerMoreOutside);
-  $('drawerGDissolve').onclick = () => { closeMore(); dissolveGroup(thread); };
   wireGroupSettings(thread, paintDrawer, $('drawer'));
 }
 
@@ -816,36 +767,16 @@ export function paintGroupDetail(group) {
         <div>
           <h2>${esc(group.title)}</h2>
         </div>
-        <!-- 「⋯」收解散入口（2026-10-20 用户要求）：破坏性动作别跟「发消息」平起平坐，
-             也别平铺在页面底部 —— 收进菜单，点开才露。样式/交互沿用员工详情那套 hero-more -->
+        <!-- 「解散群聊」2026-12-10 撤掉（用户：「这个解散按钮去掉」）：项目即群，
+             生杀跟着项目走，群详情不再提供独立的解散入口。 -->
         <div class="hero-actions">
           <button class="primary" id="gMsg">发消息</button>
-          <div class="hero-more">
-            <button type="button" class="hero-more-btn" id="gMore" title="更多操作">⋯</button>
-            <div class="hero-more-menu" id="gMoreMenu" hidden>
-              <button class="danger" id="gDissolve">解散群聊</button>
-            </div>
-          </div>
         </div>
       </div>
-      ${groupSettingsHTML(group, { noDissolve: true })}
+      ${groupSettingsHTML(group)}
     </div>`;
 
   $('gMsg').onclick = () => toGroupMessages(group);
-
-  /* 「⋯」开合 + 点外面收。菜单本身在 .hero-more 里，外点收起的判据靠它 */
-  const closeMore = () => { const m = $('gMoreMenu'); if (m) m.hidden = true; };
-  $('gMore').addEventListener('click', (e) => {
-    e.stopPropagation();
-    const m = $('gMoreMenu');
-    if (m) m.hidden = !m.hidden;
-  });
-  const gMoreOutside = (e) => {
-    if (!e.target.closest?.('.hero-more')) closeMore();
-  };
-  document.addEventListener('click', gMoreOutside);
-  (window.__pageCleanups ??= []).push(() => document.removeEventListener('click', gMoreOutside));
-  $('gDissolve').onclick = () => { closeMore(); dissolveGroup(group); };
 
   wireGroupSettings(group, () => paintGroupDetail(group), $('groupView'));
 }
@@ -968,25 +899,66 @@ export const memberPicked = new Set();
 
 export let memberCandidates = [];
 
+/* 当前选中的部门（'' = 全部）：只在弹窗开着时有意义，openMemberDialog 每次归零 */
+let memberDept = '';
 
 
-/** 候选列表：一律不预选；勾选状态记在 memberPicked 里，搜索重画也不会丢 */
+
+/* 部门栏（2026-12-10 用户：「这个改成两栏，左侧部门，右侧专家」）：
+   出厂部门按这个顺序排，其它（用户改出来的 / 未分配）排在后面按名字来。 */
+const MEMBER_DEPT_ORDER = ['技术部', '项目部', '内容部'];
+const memberDeptName = (p) => p.department || '未分配';
+const memberDeptRank = (d) => {
+  const i = MEMBER_DEPT_ORDER.indexOf(d);
+  return i < 0 ? MEMBER_DEPT_ORDER.length : i;
+};
+
+/** 候选列表：一律不预选；勾选状态记在 memberPicked 里，搜索/切部门重画都不会丢 */
 export function renderMemberCandidates() {
   const q = ($('mSearch').value || '').trim().toLowerCase();
+
+  // 左栏：部门 + 人数（人数按候选人总数算，不随搜索词变化，免得数字乱跳）
+  const depts = new Map();
+  for (const p of memberCandidates) {
+    const d = memberDeptName(p);
+    depts.set(d, (depts.get(d) ?? 0) + 1);
+  }
+  if (memberDept && !depts.has(memberDept)) memberDept = ''; // 这个部门刚被拉空
+  const names = [...depts.keys()].sort(
+    (a, b) => memberDeptRank(a) - memberDeptRank(b) || a.localeCompare(b, 'zh'),
+  );
+  const deptBtn = (id, label, n) =>
+    `<button type="button" class="m-dept${memberDept === id ? ' on' : ''}" data-mdept="${esc(id)}">${esc(label)}<em>${n}</em></button>`;
+  $('mDepts').innerHTML = [
+    deptBtn('', '全部', memberCandidates.length),
+    ...names.map((d) => deptBtn(d, d, depts.get(d))),
+  ].join('');
+
+  // 右栏：先按部门过滤，再按「姓名 / 岗位」搜。
   // 姓名 + 岗位都能搜（2026-11-19 用户：「这个搜索要支持按岗位搜索」）——
   // 跟项目成员弹窗（projects.mjs 的 candidates）同一个拼法
-  const rows = memberCandidates.filter((p) => !q || `${p.name}${roleNameOf(p)}`.toLowerCase().includes(q));
+  const rows = memberCandidates.filter(
+    (p) =>
+      (!memberDept || memberDeptName(p) === memberDept) &&
+      (!q || `${p.name}${roleNameOf(p)}`.toLowerCase().includes(q)),
+  );
   $('mList').innerHTML = rows.length
     ? rows
         .map(
           (p) => `<label class="member">
             <input type="checkbox" value="${p.id}" ${memberPicked.has(p.id) ? 'checked' : ''} />
-            <span>${esc(p.name)}</span><em>${esc(roleNameOf(p) || '—')}</em>
+            <span>${esc(p.name)}</span><em>${esc(`${roleNameOf(p) || '—'}${p.pendingHire ? ' · 未添加' : ''}`)}</em>
           </label>`,
         )
         .join('')
     // 有人没搜到 vs 一个候选都不剩（刚把最后一批拉进来）：两种「空」说清楚
     : `<div class="dim" style="padding:10px 2px">${memberCandidates.length ? '没找到' : '都拉进来了'}</div>`;
+  $('mDepts').querySelectorAll('[data-mdept]').forEach((el) => {
+    el.onclick = () => {
+      memberDept = el.dataset.mdept || '';
+      renderMemberCandidates();
+    };
+  });
   $('mList').querySelectorAll('input').forEach((el) => {
     el.onchange = () => { if (el.checked) memberPicked.add(el.value); else memberPicked.delete(el.value); };
   });
@@ -1006,11 +978,34 @@ export function consumeMemberCandidates(ids) {
 
 
 
-export function openMemberDialog(thread) {
+/**
+ * 群成员候选：**整个专家库**（2026-12-10 用户拍板 —— 通讯录没了，添加好友那套也不再有）。
+ *
+ *   · `S.personas`：已经落过地的数字员工（名字可能被改过，优先用这份）；
+ *   · `S.experts`：目录里还没落地的专家 —— 勾选并「拉进来」时才创建成员工（见 app.mjs 的 mOk）。
+ *
+ * 目录没拉过就先补拉一次；拉不到只列已落地的，不至于整个弹窗打不开。
+ */
+export async function openMemberDialog(thread) {
   const inGroup = new Set(thread.members.map((m) => m.personaId));
-  memberCandidates = S.personas.filter((p) => !inGroup.has(p.id));
-  if (!memberCandidates.length) return toast('所有数字员工都已经在群里了');
+  if (!Array.isArray(S.experts)) {
+    const { loadExperts } = await import('./experts.mjs');
+    await loadExperts();
+  }
+  const personas = S.personas ?? [];
+  const hiredIds = new Set(personas.map((p) => p.id));
+  memberCandidates = [
+    ...personas.filter((p) => !inGroup.has(p.id)),
+    ...(Array.isArray(S.experts) ? S.experts : [])
+      .filter((x) => !x.hired && !hiredIds.has(x.id) && !inGroup.has(x.id))
+      .map((x) => ({
+        id: x.id, name: x.name, role: x.role, roleKey: x.roleKey,
+        department: x.department ?? '', expertKey: x.key, pendingHire: true,
+      })),
+  ];
+  if (!memberCandidates.length) return toast('专家库里的人都已经在群里了');
   memberPicked.clear();
+  memberDept = ''; // 每次打开回到「全部」
   $('mSearch').value = '';
   renderMemberCandidates();
   $('memberDlg').dataset.thread = gidOf(thread);

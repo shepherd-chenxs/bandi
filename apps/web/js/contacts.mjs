@@ -1126,7 +1126,6 @@ function renderCvSearchPage(body, { groups, people }) {
 export const ICON_CHAT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5c0 3.3-3.6 6-8 6-1.2 0-2.3-.2-3.3-.6L4 19l1.2-3.4C4.4 14.6 4 13.1 4 11.5c0-3.3 3.6-6 8-6s8 2.7 8 6z"/></svg>';
 
 
-export const ICON_PERSON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="8" r="3.2"/><path d="M4 19.5c0-3.4 2.7-5.6 6-5.6"/><path d="M17.5 13.5v7M14 17h7"/></svg>';
 
 
 export const ICON_NOTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h9l5 5v10H5z"/><path d="M14 4.5v5h5"/><path d="M8.5 13h7M8.5 16h4"/></svg>';
@@ -1303,15 +1302,11 @@ export function openAddMenu(items, anchor = null, opts = {}) {
 
 
 
-/** 通讯录的「＋」：发起群聊 / 添加员工。
- *  「添加数字员工」入口 2026-11-11 撤掉（用户拍板：不保留新建员工，岗位固定、只能从专家库雇佣；
- *  自建私有专家的入口以后单独做）。
- *  「添加员工」2026-11-30 用户拍板回归：**不建人，只是路标** —— 跳去专家库挑人雇佣。
- *  走 `mb-nav` 事件而不是 import setNav：contacts → state 会成环（mobile.mjs 里那句注释），
- *  桌面端同样监听这个事件（mobile.mjs 的 setNav 转发不分屏宽）。 */
+/** 通讯录的「＋」（历史入口，通讯录一级栏已收掉）：只剩发起群聊。
+ *  「添加好友」2026-12-10 撤掉：群成员直接面向整个专家库、在群设置里选，
+ *  不再需要先"添加好友"把专家落进通讯录。 */
 export const contactAddItems = () => [
   { label: '发起群聊', hint: '拉几个人组个项目群，@ 谁谁接话', icon: ICON_CHAT, run: openGroupDialog },
-  { label: '添加好友', hint: '去专家库挑一位添加', icon: ICON_PERSON, run: () => document.dispatchEvent(new CustomEvent('mb-nav', { detail: { nav: 'experts' } })) },
 ];
 
 

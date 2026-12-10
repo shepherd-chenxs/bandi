@@ -157,7 +157,8 @@ console.log('\n⑤ 聊天页接线（静态断言，防"归约器写了没人用
   check('进度卡把 lastEventAt 传给状态机', /createProgressCard\(\{[^}]*lastEventAt/s.test(chatSrc));
   // 日志行的中间一档：「最后动作在 N 前」/「还没有动作」——长任务里人靠它判断在算还是卡了
   check('日志行报了"最后动作在多久前"', /最后动作在 \$\{fmtAgo\(v\.idleMs\)\}/.test(cardSrc) && /还没有动作/.test(cardSrc));
-  check('不再用三个点占位', !/class="typing"><i><\/i><i><\/i><i><\/i>/.test(chatSrc));
+  // 进度卡不再用三个点占位（2026-12-10：三点只留给回话底部那条「正在工作」指示）
+  check('进度卡不再用三个点占位', !/class="typing"><i><\/i><i><\/i><i><\/i>/.test(cardSrc) && /class="typing"/.test(chatSrc));
   // 2026-12-09：停止入口收敛到发送键（跑着时它原地变「停止生成」），卡头不再摆第二颗
   check(
     '停止入口只在发送键（卡头不重复停止钮）',

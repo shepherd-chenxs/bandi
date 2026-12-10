@@ -1004,7 +1004,7 @@ export function runHTML(v) {
           <span class="rf-v">${
             v.projectName
               ? esc(v.projectName)
-              : '<span class="dim">没选项目 —— 每一步在各自经办人的工作目录里跑</span>'
+              : '<span class="dim">没选项目 —— 每一步统一在「默认项目」目录里跑</span>'
           }</span>
         </div>
         <div class="rf-row">

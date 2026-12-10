@@ -386,12 +386,123 @@ export function convModelCombo({ mount, conversationId, runtime, value, personaM
 
 
 
+/**
+ * **群聊的统一模型**（2026-12-10 用户："在这里加上模型管理"）。
+ *
+ * 群成员各有一套默认模型；在这里选一个 = 这个群派活**统一按它跑**（写 conversations.model，
+ * 服务端 startMemberRun 用它盖过每个成员绑的模型）；选回第一项 = 各随成员默认。
+ *
+ * 清单 = 群里各运行时模型清单的**并集**（成员大多同一族）。不同族的模型名不一定通用，
+ * 所以按钮 title 把"统一"这件事说清楚 —— 选了一个某族没有的模型，那族的成员会跑不起来。
+ * 运行时是 auto 的不问清单（它只会 404，见 chat.mjs 的同一口径）。
+ */
+export function groupModelCombo({ mount, conversationId, runtimes = [], value, onDone }) {
+  mount.innerHTML = '';
+  const FOLLOW = '各随成员默认';
+  const ids = [...new Set(runtimes.filter((id) => id && id !== 'auto'))];
+  let items = [{ id: '', label: FOLLOW }];
+  let loaded = false;
+  let why = '';
+
+  /** id → 人看的名字（清单里有就用显示名，没有就拿 id 顶） */
+  const labelOfId = (id) => {
+    const hit = items.find((it) => it.id === id && it.id);
+    return hit && hit.label !== id ? hit.label : id;
+  };
+
+  const combo = createCombo({
+    mount,
+    items,
+    value: value ?? '',
+    search: true,
+    placeholder: '搜模型…（id 或显示名）',
+    empty: '没有匹配的模型',
+    buttonText: (id) => (id ? `本群统一：${labelOfId(id)}` : FOLLOW),
+    onOpen: () => { void load(); },
+    onChange: async (id) => {
+      try {
+        await api('/api/conversations/' + encodeURIComponent(conversationId), {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: id || null }),
+        });
+        paint(id);
+        onDone?.();
+      } catch (err) {
+        toast(err.message, 'error');
+        onDone?.();
+      }
+    },
+  });
+
+  const paint = (id) => {
+    combo.el.classList.toggle('elevated', !!id); // 有覆盖时高亮：跟权限那颗一个信号
+    combo.el.title = id
+      ? `这个群统一用「${labelOfId(id)}」跑 —— 点这里可以换，或选回「${FOLLOW}」收回`
+      : `${FOLLOW}${why ? `。${why}` : ''}`;
+  };
+
+  /** 读群里各运行时的清单，按 id 合并（同一个模型只出现一次）。失败只少几条选项，不清空。 */
+  const load = async () => {
+    if (loaded || !ids.length) return;
+    loaded = true;
+    try {
+      const lists = await Promise.all(ids.map((id) => readModelList(id).catch(() => ({ models: [] }))));
+      const seen = new Set();
+      const merged = [];
+      for (const d of lists) {
+        for (const m of d?.models ?? []) {
+          if (!m?.id || seen.has(m.id)) continue;
+          seen.add(m.id);
+          merged.push(m);
+        }
+      }
+      const cur = combo.value();
+      const next = [{ id: '', label: FOLLOW }];
+      // 当前值不在清单里也要留着 —— 清单读不到，不能把人家选着的模型弄丢
+      if (cur && !merged.some((m) => m.id === cur)) next.push({ id: cur, label: `（清单里没有）${cur}` });
+      next.push(...modelItems(merged));
+      items = next;
+      why = merged.length ? '' : '成员的运行时都没报出模型清单';
+      combo.setItems(items);
+    } catch (err) {
+      loaded = false; // 失败就当没读过，下次展开再试
+      why = `取不到清单（${err.message}）`;
+    }
+    paint(combo.value());
+  };
+
+  paint(combo.value());
+  // 不等点开：先把清单读回来，按钮上才写得出现在统一用哪个模型
+  void load();
+  combo.el.classList.add('up'); // 往上弹（在输入区底部，往下弹会被切掉）
+  combo.el.classList.add('right'); // 浮层右缘贴齐按钮右缘、往左展开
+  combo.el.classList.add('models-fixed'); // 固定宽度（同 1:1 那颗）
+  return combo;
+}
+
+
+
 export function renderComposerModel(d) {
   const mount = $('dModelMount');
   if (!mount) return;
   mount.innerHTML = '';
-  // 群里每个人的模型可能不同，放一个"这个会话的模型"没意义 —— 跟权限那颗同一个判断
-  if (d.conversation.kind === 'group') return;
+  /*
+   * 群聊（2026-12-10 用户："在这里加上模型管理"）：给一颗**本群统一模型**下拉。
+   * 以前群里刻意不放（"每个人模型可能不同，放个假的没意义"）—— 现在它写会话级
+   * conversations.model，服务端 startMemberRun 用它盖过每个成员绑的模型，是真的。
+   * 清单取群里各成员运行时的并集；选回第一项 = 收回覆盖，各随成员默认。
+   */
+  if (d.conversation.kind === 'group') {
+    groupModelCombo({
+      mount,
+      conversationId: d.conversation.id,
+      runtimes: (d.conversation.members ?? []).map((m) => m.runtime).filter(Boolean),
+      value: d.conversation.model,
+      onDone: () => openConversation(d.conversation.id),
+    });
+    return;
+  }
   convModelCombo({
     mount,
     conversationId: d.conversation.id,

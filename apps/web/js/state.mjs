@@ -172,6 +172,19 @@ export function syncContactsPoll() {
 
 
 export function setNav(nav, opts = {}) {
+  /*
+   * 2026-12-10：消息一级栏已经下线。历史位置记录、旧深链、以及内部还留着的
+   * setNav('messages') 一律当项目页处理 —— 否则 rail 上没有按钮，却会画出一个
+   * 「消息」列表（用户实报：重启后还是出现）。
+   */
+  if (nav === 'messages') nav = 'projects';
+  /*
+   * 通讯录一级入口同样下线（2026-12-10）。还有两条路会把它画回来，必须一起收口：
+   *   · 老位置记录 `persona`（员工详情）恢复时会先 setNav('contacts')；
+   *   · 解聘/删除员工收尾时内部还留着 setNav('contacts')。
+   * 这些一律当项目页处理 —— rail 上没有按钮，却画出一页「通讯录」是用户实报的问题。
+   */
+  if (nav === 'contacts') nav = 'projects';
   const prevNav = S.nav;
   S.nav = nav;
   // 一级栏只是兜底：具体页面的入口函数会在摆好后调 setRoute 覆盖成更具体的那个
@@ -227,7 +240,7 @@ export function setNav(nav, opts = {}) {
   );
   $('listAction').textContent = '＋';
   $('listAction').title =
-    nav === 'contacts' ? '发起群聊 / 添加数字员工' : '新建项目群';
+    nav === 'contacts' ? '发起群聊' : '新建项目群';
   // 消息页没有"新建"：发起群聊的入口在通讯录（那里能一次选"群聊 or 员工"）
   $('listAction').classList.toggle(
     'hidden',

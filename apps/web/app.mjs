@@ -37,7 +37,7 @@ import { kbRepaint, kbRepaintRows, projectDialog } from './js/projects.mjs';
 import { doStartFlow, flowStart, openFlowStart, syncFlowTitle } from './js/flowpages.mjs';
 import { importPicked, openSkill, refreshSkillCard, renderSkAssignList, renderGitRepos, scanImport, skAssignPicked, skAssignSkill } from './js/skills.mjs';
 import { addAtts, closeMentionPop, insertMention, linkPersonaId, linkPicked, mentionPop, openConversation, openDetail, renderLinkList, searchRefreshDetail, send, setBusy, setComposer, stopChatRun, updateMentionPop } from './js/chat.mjs';
-import { consumeMemberCandidates, deleteSessionFromLog, memberPicked, renderMemberCandidates } from './js/groups.mjs';
+import { consumeMemberCandidates, deleteSessionFromLog, memberCandidates, memberPicked, renderMemberCandidates } from './js/groups.mjs';
 import { applyFormDefaults, closeDrawer, pluginMust, refreshGroup, rerenderPanel, runFormFollow } from './js/experts.mjs';
 import { startEvents } from './js/events.mjs';
 import { $, S } from './js/core.mjs';
@@ -372,9 +372,18 @@ $('mSearch').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preve
 $('mOk').onclick = async (e) => {
   e.preventDefault();
   const threadId = $('memberDlg').dataset.thread;
-  const personaIds = [...memberPicked];
-  if (!personaIds.length) return;
+  const picked = memberCandidates.filter((p) => memberPicked.has(p.id));
+  if (!picked.length) return;
+  const personaIds = picked.map((p) => p.id);
   try {
+    /*
+     * 2026-12-10：候选扩到整个专家库后，「拉进来」对**还没落地**的专家是两步：
+     * 先按目录 key 创建成员工（固定 id 与目录一致，见服务端 experts.mjs），再走群加人。
+     * 两步都是"把他拉进群"这一个动作的一部分 —— 失败就原地报错，用户重试即可。
+     */
+    for (const p of picked) {
+      if (p.pendingHire) await post(`/api/experts/${encodeURIComponent(p.expertKey)}/hire`);
+    }
     await post(`/api/groups/${encodeURIComponent(threadId)}/members`, { personaIds });
     /*
      * 拉完成**不关弹窗**（2026-11-19 用户：「点击拉进来，窗口不要消失，要能继续拉人。
@@ -382,6 +391,8 @@ $('mOk').onclick = async (e) => {
      * 可以接着拉下一批；关闭走右上角 × 或「取消」。
      */
     consumeMemberCandidates(personaIds);
+    // 刚落地的专家：目录里的 hired 标记已经过期，置空让下次打开专家库时重拉
+    if (picked.some((p) => p.pendingHire)) S.experts = null;
     toast(`已拉进 ${personaIds.length} 人`);
     await refreshGroup(threadId);
   } catch (err) { toast(err.message, 'error'); }

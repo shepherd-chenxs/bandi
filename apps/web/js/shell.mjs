@@ -139,8 +139,9 @@ export function readPlace() {
  * 再调入口函数；不 skipOpen 的话 setNav 会先把默认页画一遍，两边抢着渲染。
  */
 export const ROUTES = {
-  messages: () => setNav('messages'),
-  contacts: () => setNav('contacts'),
+  // 消息 / 通讯录已下线（2026-12-10）：老位置和老深链统一迁到项目页
+  messages: () => setNav('projects'),
+  contacts: () => setNav('projects'),
   // 信箱（2026-11-11）：一级栏，左栏列表 + 右区详情；`id` 是刷新前选中的那条通知
   inbox: ({ id } = {}) => {
     setNav('inbox', { skipOpen: true });
@@ -164,16 +165,20 @@ export const ROUTES = {
     return openSkill(name);
   },
   conversation: ({ id }) => {
-    setNav('messages', { skipOpen: true });
-    return openConversation(id);
+    // 会话归到项目页（老位置/深链不再落到已下线的消息页）
+    if (!id) return setNav('projects');
+    return openRoute({ view: 'projConv', id });
   },
   persona: ({ id }) => {
-    setNav('contacts', { skipOpen: true });
+    // 员工详情恢复：通讯录一级入口已下线，落在项目页上开详情（2026-12-10 用户实报
+    // 「刷新一下，发现通讯录出来了」——这里原来 setNav('contacts') 把它画了回来）。
+    setNav('projects', { skipOpen: true });
     return openDetail(id);
   },
   group: ({ id }) => {
-    setNav('contacts', { skipOpen: true });
-    return openGroupDetail(id);
+    // 群详情同样归到项目页（通讯录已下线）
+    if (!id) return setNav('projects');
+    return openRoute({ view: 'projGroup', id });
   },
   // 专家库：一级栏整页（分区卡片墙）
   experts: () => {

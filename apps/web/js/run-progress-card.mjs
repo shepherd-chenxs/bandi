@@ -258,6 +258,7 @@ export function createProgressCard({ startedAt = Date.now(), lastEventAt = null 
      * 意图常驻（2026-12-09）：开场那句"我先看仓库结构…"以前只挂在日志行的 title 悬停里，
      * 触屏和不想悬停的人都看不到"这一轮要干嘛"。运行中用它做第二行；报错 / 重连那种
      * "不能丢的第二行"出现时让它让位 —— 整块最多两行。收尾后意图回到折叠头，这里藏掉。
+     * （2026-12-10 一度按"一轮一条状态行"收敛掉，同日用户要求改回来 —— 保留第二行。）
      */
     const intentEl = el.querySelector('.rp-intent');
     const intentText = !lastText ? String(v.intent ?? '').trim() : '';

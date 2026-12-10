@@ -1,7 +1,7 @@
 /* projects.mjs —— 项目。
  * 2026-10-22 由 app.js（15537 行单文件）拆出，原生 ESM、无打包器；逻辑逐字搬运。 */
-import { esc, personLabel, personaCan, savePlace, setRoute, toast, userLabel } from './shell.mjs';
-import { ICON_FOLDER, ICON_WB_BOARD, ICON_WB_CLOCK, ICON_WB_FLOW, api, createCombo, createDatePick, dtMin, handleCopyPaths, openCtxMenu, post, personaByName, renderMarkdown, smAvatar, wireDialogHead } from './ui.mjs';
+import { esc, personLabel, personaCan, roleNameOf, savePlace, setRoute, toast, userLabel } from './shell.mjs';
+import { ICON_FOLDER, ICON_WB_BOARD, ICON_WB_CLOCK, ICON_WB_FLOW, api, createCombo, createDatePick, dtMin, handleCopyPaths, openCtxMenu, personaAvatar, post, personaByName, renderMarkdown, smAvatar, wireDialogHead } from './ui.mjs';
 import { setNav } from './state.mjs';
 import { breadcrumb, headRow } from './connectors.mjs';
 import { confirmDo, askText } from './machine.mjs';
@@ -99,7 +99,7 @@ export function workbenchProjectSection({ withTasks = true, withProjects = true 
  * 内置项目不能删 —— 调用方负责别给它画入口。
  */
 async function deleteProject(p) {
-  if (!(await confirmDo(`删掉项目「${p.name}」？\n\n绑在它上面的会话会自动解绑（回到员工默认工作目录），会话本身不删。`))) return;
+  if (!(await confirmDo(`删掉项目「${p.name}」？\n\n绑在它上面的会话会自动解绑（回到「默认项目」），会话本身不删。`))) return;
   try {
     await api('/api/projects/' + encodeURIComponent(p.id), { method: 'DELETE' });
     S.projSel = null;
@@ -186,6 +186,25 @@ function pjConvProject(c) {
  * （见 store/messages.mjs 的 addMessage）—— 所以这里只管把「和 」前缀剥掉：
  * 没聊过就显示对面那个人的名字，聊过就显示他自己说的那句话，跟主流 agent 工具一个观感。
  */
+/**
+ * 项目树里**一个群只留一行**（2026-12-10 用户实报「点击发起会话，出现多个群记录」，
+ * 第一次只收空壳后又报「又出现两条了」：聊过的段 + 新空段仍会并排显示）。
+ *
+ * 产品口径已经变成「群和项目默认绑定」，项目树里一件东西就该只有一行。这里保留该群
+ * **最新一段会话**（聊过/没聊过都行），更早的段不删数据 —— 群设置里的「聊天记录」
+ * 抽屉仍然按段全列，随时能回去。
+ */
+function pjCollapseGroupSessions(list) {
+  const seen = new Set();
+  return list.filter((c) => {
+    if (c.kind !== 'group') return true;
+    const gid = gidOf(c);
+    if (seen.has(gid)) return false;
+    seen.add(gid);
+    return true;
+  });
+}
+
 function pjConvTitle(c) {
   const t = String(c?.title ?? '').trim().replace(/^和\s+/, '');
   if (t) return t;
@@ -205,8 +224,15 @@ function pjSessHtml(c) {
       ? '<i class="pj-sess-tag" title="群聊">群</i>'
       : '';
   const title = pjConvTitle(c);
+  /*
+   * 会话行前面的圆形头像（2026-12-10 用户：「这两个前面也加上头像圆形的」）：
+   *   群会话用群名首字（`grp` 配色），1:1 用员工自己的头像；员工被删了退回首字。
+   */
+  const group = c.kind === 'group' ? (S.groups ?? []).find((g) => g.id === gidOf(c)) : null;
+  const persona = c.personaId ? (S.personas ?? []).find((p) => p.id === c.personaId) : null;
+  const ava = personaAvatar(c.kind === 'group' ? null : persona, c.kind === 'group' ? 'grp' : '', title);
   return `<div class="pj-sess${on ? ' active' : ''}" data-conv="${esc(c.id)}" title="${esc(title)}">
-    <span class="pj-sess-t">${esc(title)}</span>${tag}
+    <span class="pj-sess-ava">${ava}</span><span class="pj-sess-t">${esc(title)}</span>${tag}
   </div>`;
 }
 
@@ -308,8 +334,11 @@ export function renderProjectList() {
       loose.push(c);
     }
   }
-  for (const arr of byProj.values()) arr.sort(pjNewer);
+  for (const [pid, arr] of byProj) { arr.sort(pjNewer); byProj.set(pid, pjCollapseGroupSessions(arr)); }
   loose.sort(pjNewer);
+  const looseKept = pjCollapseGroupSessions(loose);
+  loose.length = 0;
+  loose.push(...looseKept);
 
   /*
    * 搜索口径：**项目名 / 目录**命中 → 整组照常列（要的是"去那个项目"）；
@@ -366,8 +395,11 @@ function renderProjectListPhone(raw) {
       loose.push(c);
     }
   }
-  for (const arr of byProj.values()) arr.sort(pjNewer);
+  for (const [pid, arr] of byProj) { arr.sort(pjNewer); byProj.set(pid, pjCollapseGroupSessions(arr)); }
   loose.sort(pjNewer);
+  const looseKept = pjCollapseGroupSessions(loose);
+  loose.length = 0;
+  loose.push(...looseKept);
 
   // 搜索口径跟桌面一致：项目名 / 目录命中 → 整组；只有会话命中 → 只列命中的那几段
   const hitProj = (p) => !q || `${p.name ?? ''} ${p.root ?? ''}`.toLowerCase().includes(q);
@@ -565,15 +597,18 @@ export async function openProjConversation(id, { keepList = false } = {}) {
 function pjNewConvDialog(p) {
   const dlg = document.createElement('dialog');
   dlg.id = 'pjNewConvDlg';
+  // 2026-12-10 用户口径：名字前加圆形头像、名字后加岗位、部门右对齐
   const rows = (S.personas ?? []).map((x) => `
     <button type="button" class="pj-pick-row" data-pick="${esc(x.id)}">
+      <i class="pj-pick-ava">${personaAvatar(x)}</i>
       <b>${esc(x.name)}</b>
-      <span>${esc(x.title || x.department || '')}</span>
+      ${roleNameOf(x) ? `<em class="pj-pick-role">${esc(roleNameOf(x))}</em>` : ''}
+      <i class="pj-pick-dept">${esc(x.department ?? '')}</i>
     </button>`).join('');
   dlg.innerHTML = `
     <form method="dialog">
-      <b>在「${esc(p.name)}」里开一段会话</b>
-      <div class="pj-pick-hint">会话记在这个项目下，员工在 <code>${esc(p.root ?? '')}</code> 里干活。</div>
+      <b>私聊</b>
+      <div class="pj-pick-hint">选人单聊</div>
       <div class="pj-pick-list">${rows || '<div class="empty" style="padding:18px 6px">还没有数字员工 —— 先去工作台 › 专家库添加一位</div>'}</div>
       <div class="dlg-actions"><button type="button" value="cancel">取消</button></div>
     </form>`;

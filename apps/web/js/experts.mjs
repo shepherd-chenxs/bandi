@@ -21,7 +21,8 @@ import { registerUp } from './navstack.mjs';
 registerUp('remote', () => setNav('plugins'));
 registerUp('plugin', () => setNav('plugins'));
 /* 专家库（2026-12-10）：通讯录一级入口收掉后，改从**工作台宫格**的「专家库」磁贴进。
-   所以"上一层"是工作台，桌面面包屑第一段、手机返回键都由这一行兜住。 */
+   所以"上一层"是工作台，桌面面包屑第一段、手机返回键都由这一行兜住。
+   同日起「添加好友」动作撤掉：群成员直接从整个专家库挑，拉进群时才落地成员工。 */
 registerUp('experts', () => setNav('plugins'));
 import { applySource, calcVars } from './plugin-data.mjs';
 
@@ -112,10 +113,11 @@ export function expertCard(x) {
     </div>
     <div class="expert-intro">${esc(x.intro || '')}</div>
     ${hired
-      // 已添加（2026-10-23 三改；2026-12-06 文案：雇佣→添加好友）：胶囊本身可点 = 移除入口
-      ? '<button type="button" class="pill expert-hired expert-fire" data-expert-fire="' + esc(x.key) + '" title="已添加 —— 点击移除">已添加</button>'
-      // 未添加：右上角同一位置的「添加好友」胶囊（2026-10-21 用户要求：跟已添加胶囊一样大）
-      : '<button type="button" class="pill expert-hired expert-hire" data-expert-hire="' + esc(x.key) + '">添加好友</button>'}
+      // 已添加：胶囊本身可点 = 移出入口（2026-10-23）
+      ? '<button type="button" class="pill expert-hired expert-fire" data-expert-fire="' + esc(x.key) + '" title="已添加 —— 点击移出">已添加</button>'
+      // 未添加只是状态（2026-12-10 用户拍板：通讯录没了，「添加好友」这套动作去掉；
+      // 群成员直接从整个专家库里挑，拉进群时才落地成员工）
+      : '<span class="pill expert-hired expert-pending" title="未添加 —— 在群成员里从专家库选他">未添加</span>'}
   </div>`;
 }
 
@@ -129,10 +131,10 @@ export function expertCard(x) {
  * `verification-before-completion` 配一段英文，雇主读完不知道这人会干什么。
  * 现在就是一页「这个人」：
  *   头像 + 花名 + 岗位 + 一句话简介 + **擅长**（三四条中文短语，服务端的 strengths）
- *   下面是雇佣/解聘。
+ *   已添加的下面只有「移出班底」；未添加的只说明"在群成员里选"（2026-12-10 起不再有添加好友）。
  * 技能挂载、岗位手册、指令原文一个字没删（都还在服务端、还在生效），只是不再摆到脸上 ——
  * 要看它们去 `data/` 或代码里看，界面上没有"这人的提示词"这种入口。
- * 雇佣/解聘按钮与卡片右上角那枚胶囊**等价**（同一个 hireExpert / fireExpert），
+ * 移出按钮与卡片右上角那枚胶囊**等价**（同一个 fireExpert），
  * 动作完不关弹窗：afterExpertAction 刷新的是墙和 S.experts，这里按新数据原地重画。
  */
 function paintExpertDetail(x) {
@@ -148,9 +150,10 @@ function paintExpertDetail(x) {
       <div class="exd-who">
         <div class="exd-name-row">
           <span class="exd-name">${esc(name)}</span>
-          <span class="exd-role">${esc(x.role || '')}${x.department ? ' · ' + esc(x.department) : ''} · ${hired ? '<span class="exd-on">已添加</span>' : '待添加'}</span>
+          <span class="exd-role">${esc(x.role || '')}${x.department ? ' · ' + esc(x.department) : ''} · ${hired ? '<span class="exd-on">已添加</span>' : '未添加'}</span>
         </div>
         ${x.intro ? `<div class="exd-intro">${esc(x.intro)}</div>` : ''}
+        ${hired ? '' : '<div class="dim" style="font-size:12px;margin-top:8px">在群成员里从专家库选他，拉进群时自动创建成数字员工。</div>'}
       </div>
     </div>
     ${str.length
@@ -159,9 +162,10 @@ function paintExpertDetail(x) {
           .join('')}</div></div>`
       : ''}
     <div class="dlg-actions">
-      <button type="button" class="${hired ? 'danger' : 'primary'}" id="exdAct">${hired ? '移除好友' : '添加好友'}</button>
+      ${hired ? '<button type="button" class="danger" id="exdAct">移出班底</button>' : ''}
       <button type="button" value="cancel">关闭</button>
     </div>`;
+  if (!hired) return;
   $('exdAct').onclick = async (e) => {
     e.preventDefault();
     const btn = e.currentTarget;
@@ -169,11 +173,7 @@ function paintExpertDetail(x) {
     try {
       // fireExpert 的返回值：确认框点了取消是 false，成功是 undefined（不是 true！）
       // 所以只能按「 === false」认取消，写成 !ok 会把成功也当成取消、弹窗不重画（实测踩过）
-      if (hired) {
-        if ((await fireExpert(x.key)) === false) { btn.disabled = false; return; }
-      } else {
-        await hireExpert(x.key);
-      }
+      if ((await fireExpert(x.key)) === false) { btn.disabled = false; return; }
       const fresh = (S.experts ?? []).find((it) => it.key === x.key);
       if (fresh) paintExpertDetail(fresh); // S.experts 已被 afterExpertAction 重拉，按新状态原地重画
     } catch (err) {
@@ -257,10 +257,7 @@ export function paintExperts() {
       .join('');
 
     $('expertGrid').innerHTML = sections || `<div class="empty" style="padding:36px 12px">没有匹配「${esc(expertQ.trim())}」的专家 —— 试试花名（张坤）、岗位（运维）或技能名。</div>`;
-    $('expertGrid').querySelectorAll('[data-expert-hire]').forEach((el) => {
-      el.onclick = () => hireExpert(el.dataset.expertHire).catch((e) => toast(e.message, 'error'));
-    });
-    // 已雇佣胶囊可点 = 解聘（2026-10-23）：走 fireExpert 的确认弹窗，解聘完原地退回「雇佣」
+    // 已雇佣胶囊可点 = 移出（2026-10-23）：走 fireExpert 的确认弹窗，移出完原地退回「未添加」
     $('expertGrid').querySelectorAll('[data-expert-fire]').forEach((el) => {
       el.onclick = () => fireExpert(el.dataset.expertFire).catch((e) => toast(e.message, 'error'));
     });
@@ -283,26 +280,19 @@ export function paintExperts() {
 
 
 
-/** 添加一位好友：成功后目录 + 人员两边重拉，本页重画（卡片原地变「已添加」，墙上的位置不动） */
-export async function hireExpert(key) {
-  const x = (S.experts ?? []).find((e) => e.key === key);
-  await post(`/api/experts/${encodeURIComponent(key)}/hire`);
-  toast(`已添加 ${x?.name ?? key}`);
-  await afterExpertAction();
-}
-
-
-
 /**
- * 移除一位好友：破坏性动作，先走全站统一的确认弹窗（confirmDo）。
+ * 移出一位数字员工：破坏性动作，先走全站统一的确认弹窗（confirmDo）。
  * 入口在员工详情的「⋯」菜单 + 专家库卡片右上角胶囊。
+ *
+ * 2026-12-10 起「添加好友」动作已经撤掉（群成员直接从整个专家库挑），
+ * 这里只保留**移出**，用来清理不再需要的员工。
  */
 export async function fireExpert(key, { stayContacts = false, name = null } = {}) {
   const x = (S.experts ?? []).find((e) => e.key === key);
   const nm = x?.hiredPersona?.name || x?.name || name || key;
   const ok = await confirmDo(
-    `移除「${nm}」？\n他会从通讯录移除，聊天记录保留；再添加会接上旧会话。`,
-    { title: '移除好友', ok: '移除' },
+    `移出「${nm}」？\n他会从班底移除，聊天记录保留；重新拉进群会接上旧会话。`,
+    { title: '移出数字员工', ok: '移出' },
   );
   if (!ok) return false;
   await post(`/api/experts/${encodeURIComponent(key)}/fire`);
