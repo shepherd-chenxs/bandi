@@ -910,8 +910,12 @@ export async function openGroupDetail(groupId, { fromProject = false } = {}) {
    * 顺序要紧：setNav 会把 S.route 清掉，所以必须在 setRoute 之前。
    */
   setNav(fromProject ? 'projects' : 'contacts', { skipOpen: true });
-  if (fromProject) S.projectList = true;
-  setRoute(fromProject ? 'projGroup' : 'group', { id: groupId });
+  if (fromProject) {
+    S.projectList = true;
+    setRoute('projGroup', { id: groupId });
+  } else {
+    setRoute('group', { id: groupId });
+  }
   let d;
   try {
     d = await api('/api/groups/' + encodeURIComponent(groupId));
