@@ -79,8 +79,8 @@ export function createProgressCard({ startedAt = Date.now(), lastEventAt = null 
     <div class="rp-last" hidden></div>
     <div class="rp-steps"></div>`;
 
-  /** 一张工具卡片：第几步、干了什么、多久/成败 */
-  const stepHtml = (s, grouped = false) => {
+  /** 一张工具卡片：干了什么、多久/成败（2026-12-10 「第 N 步」随步数设计一起下线） */
+  const stepHtml = (s) => {
     const ic = s.status === 'done' ? '✓' : s.status === 'error' ? '✗' : s.status === 'running' ? '◌' : s.status === 'waiting' ? '◌' : '·';
     // waiting = 整条运行已经卡住了：不再写"进行中 1237s"，改成"已等 N 分钟"（配合头顶的"可能卡住了"）
     const fmtWait = (ms) => (ms >= 60000 ? `${Math.floor(ms / 60000)} 分钟` : `${Math.max(1, Math.round(ms / 1000))} 秒`);
@@ -91,14 +91,10 @@ export function createProgressCard({ startedAt = Date.now(), lastEventAt = null 
       : s.status === 'waiting' ? `<span class="rp-dur">已等 ${fmtWait(s.durMs)}</span>`
       : `<span class="rp-dur">${fmtStepDur(s.durMs)}</span>`;
     const err = s.error ? `<span class="rp-err">${esc(s.error)}</span>` : '';
-    // 按阶段分组时（2026-11-05 二期）不摆"第 N 步"—— 段头的"N 步"已经给了量级，
-    // 全局序号在分段视图里反而是要人换算的负担
-    const n = grouped ? '' : `<span class="rp-n">第 ${s.n} 步</span>`;
     // 卡片里那行会被截断（长命令），title 留全量 —— 悬停能看全，不占版面
     const act = `${s.verb}${s.target ? ` ${s.target}` : ''}`;
     return `<div class="rp-step ${esc(s.status)}">
       <span class="rp-ic">${ic}</span>
-      ${n}
       <span class="rp-act" title="${esc(act)}">${esc(s.verb)}${s.target ? ` <code>${esc(s.target)}</code>` : ''}</span>
       ${dur}${err}
     </div>`;
@@ -106,22 +102,23 @@ export function createProgressCard({ startedAt = Date.now(), lastEventAt = null 
 
   /**
    * 步骤列表的 HTML（进行中和收尾展开共用同一份画法）。
-   * 分得出来阶段（模型在工具之间说过话）就按段画：段头一句人话 + "N 步"，
+   * 分得出来阶段（模型在工具之间说过话）就按段画：段头一句人话，
    * 13 条命令流水账变成"读手册 → 查官方库 → 搜社区"能念的顺序；分不出来平铺老路。
+   * 2026-12-10：段头/折叠提示里的"N 步"计数一并下线（不是进度、没有分母）。
    */
   const stepsHtml = (v) => {
     if (v.phases && v.phases.length >= 2) {
       return v.phases
         .map((g) => {
           const t = g.title || '调用工具';
-          const rows = v.steps.slice(g.i, g.i + g.n).map((s) => stepHtml(s, true)).join('');
-          return `<div class="rp-ph"><span class="rp-ph-t" title="${esc(g.raw || t)}">${esc(t)}</span><span class="rp-ph-n">${g.n} 步</span></div>${rows}`;
+          const rows = v.steps.slice(g.i, g.i + g.n).map((s) => stepHtml(s)).join('');
+          return `<div class="rp-ph"><span class="rp-ph-t" title="${esc(g.raw || t)}">${esc(t)}</span></div>${rows}`;
         })
         .join('');
     }
     const shown = v.steps.slice(-8);
     return (
-      (v.steps.length > 8 ? `<div class="rp-more">…前 ${v.steps.length - 8} 步已折叠</div>` : '') +
+      (v.steps.length > 8 ? `<div class="rp-more">…前面的步骤已折叠</div>` : '') +
       shown.map((s) => stepHtml(s)).join('')
     );
   };
@@ -169,6 +166,12 @@ export function createProgressCard({ startedAt = Date.now(), lastEventAt = null 
     el.classList.toggle('link', !!v.link);
     el.classList.toggle('done', false);
     el.classList.toggle('error', !!v.error);
+    /*
+     * 开跑头一秒还没有任何事件：只留底部的「三点 + 正在工作」，不先支一个空的「准备中」
+     * 卡片（2026-12-10 用户刷新页面实拍：上下两行都像在说"没动静"）。
+     * 一旦有了状态 / 动作 / 意图，或者 20 秒没回话该报警了，卡片再出现。
+     */
+    el.hidden = v.phase === 'running' && !v.stepCount && !String(v.intent ?? '').trim() && !v.info && v.idleMs < 20000;
 
     /*
      * 只有"真的在跑"的工具有资格占这一行（2026-11-08 二版）：
@@ -219,15 +222,19 @@ export function createProgressCard({ startedAt = Date.now(), lastEventAt = null 
     setLog(logText);
     /*
      * 折行检测（2026-12-09）：中间态不画气泡壳之后，日志要独占整行；
-     * 一旦真折行，右侧的步数/用时得贴到第一行顶部（见 .rp-head.rp-wrap），
-     * 否则垂直居中会让它们悬在多行文字的半空。每次重画量一次高度，成本就一次布局读取。
+     * 一旦真折行，圆点得跟**第一行**对齐（见 .rp-head.rp-wrap），
+     * 否则垂直居中会让它悬在多行文字的半空。每次重画量一次高度，成本就一次布局读取。
+     * （2026-12-10 右端的步数/用时已撤走，这条只剩圆点对齐的作用。）
      */
     const phaseEl = el.querySelector('.rp-phase');
     el.querySelector('.rp-head').classList.toggle('rp-wrap', !!phaseEl && phaseEl.offsetHeight > 24);
     // 悬停仍给全量意图（第二行会截断）
     el.querySelector('.rp-phase').title = v.intent || logText;
-    el.querySelector('.rp-time').textContent = fmtElapsed(v.elapsedMs);
-    el.querySelector('.rp-meta').textContent = v.stepCount ? `${v.stepCount} 步` : '';
+    // 走出右端的两个数字（2026-12-10 用户：跟主流一致）—— 用时统一由消息底部的
+    // 「三点 + 正在工作」报；步数不是进度（工具调用没有分母），运行中不再露，
+    // 只在收尾折叠头 / 展开明细里出现。中间态这一行只剩"此刻在做什么"。
+    el.querySelector('.rp-time').hidden = true;
+    el.querySelector('.rp-meta').textContent = '';
 
     const lastEl = el.querySelector('.rp-last');
     /*
@@ -258,6 +265,7 @@ export function createProgressCard({ startedAt = Date.now(), lastEventAt = null 
      * 意图常驻（2026-12-09）：开场那句"我先看仓库结构…"以前只挂在日志行的 title 悬停里，
      * 触屏和不想悬停的人都看不到"这一轮要干嘛"。运行中用它做第二行；报错 / 重连那种
      * "不能丢的第二行"出现时让它让位 —— 整块最多两行。收尾后意图回到折叠头，这里藏掉。
+     * （2026-12-10 一度按"一轮一条状态行"收敛掉，同日用户要求改回来 —— 保留第二行。）
      */
     const intentEl = el.querySelector('.rp-intent');
     const intentText = !lastText ? String(v.intent ?? '').trim() : '';
@@ -271,10 +279,13 @@ export function createProgressCard({ startedAt = Date.now(), lastEventAt = null 
   };
 
   /**
-   * 收尾 = 胶囊原地定格成「✓ 意图 · N 步 ⌄」，用时留在右侧，点展开每步。
+   * 收尾 = 胶囊原地定格成「✓ 意图 ⌄」，用时留在右侧，点展开看每步。
+   * 2026-12-10：步数（折叠头的「· N 步」、明细里的「第 N 步」、段头计数）整体下线 ——
+   * 它不是进度，用户要看的是原生的事件流（做了什么 / 用时）。
    * 这一步只活在收尾到重画之间的那一瞬（聊天记录里**不再**持久化过程行，2026-11-08 v183）。
    */
   const paintFinished = (v) => {
+    el.hidden = false; // 一开始被藏起来的空卡片，收尾要露出来（失败/停止的定格）
     el.classList.remove('warn');
     el.classList.remove('link');
     el.classList.add('done');
@@ -286,16 +297,16 @@ export function createProgressCard({ startedAt = Date.now(), lastEventAt = null 
     const label = bad
       ? (v.error.startsWith('模型没连上') ? '没连上模型' : '出错了')
       : (v.intent && n ? clipEnds(v.intent, 30) : v.status || '已结束');
-    const phCount = v.phases && v.phases.length >= 2 ? `${v.phases.length} 阶段 · ` : '';
     /*
      * 折叠头直接占日志槽（2026-11-08）：胶囊里没有第二行的位置。
-     * 箭头留在尾巴里不拆行（跟卡片时代同一条纪律：标签可以省，步数/箭头必须完整）。
+     * 2026-12-10 用户："步数这个设计直接下线" —— 尾巴只留箭头，不再写「· N 步」。
      */
     el.querySelector('.rp-log').innerHTML =
       `<button type="button" class="rp-fold" data-rp-fold><span class="rp-ic-t">${ico}</span>` +
       `<span class="rp-fold-t">${esc(label)}</span>` +
-      `<span class="rp-fold-tail">${n ? `· ${phCount}${n} 步` : ''}<span class="rp-fold-arrow"></span></span></button>`;
+      `<span class="rp-fold-tail"><span class="rp-fold-arrow"></span></span></button>`;
     lastLogText = '';
+    el.querySelector('.rp-time').hidden = false;
     el.querySelector('.rp-time').textContent = fmtElapsed(v.elapsedMs);
     el.querySelector('.rp-meta').textContent = '';
 

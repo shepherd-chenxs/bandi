@@ -15,7 +15,7 @@ import { registerLayer } from './navstack.mjs';
 import { sandboxItems } from './misc.mjs';
 // 运行进度：纯逻辑在 run-progress.mjs（冒烟在 Node 里测）；画卡片这一层在 run-progress-card.mjs
 // （对话页 / 任务卡讨论区共用同一份，2026-10-29 用户："对话里的那一套搬过来用"）
-import { fmtElapsed } from './run-progress.mjs';
+import { fmtElapsed, toolSummary } from './run-progress.mjs';
 import { createProgressCard } from './run-progress-card.mjs';
 import { createLiveAnswer } from './run-live.mjs';
 
@@ -551,6 +551,37 @@ export function isMineHuman(m) {
   return m.senderUserName != null && m.senderUserName === (S.me?.name ?? '我');
 }
 
+/* ---------- 过程摘要（2026-12-10） ----------
+   用户要 TRAE 那种效果：一轮结束后回复下面**保留一条摘要**
+   （「✓ 已读取 4 个文件，搜索 2 次 · 02:13 ›」），点开才展开每一步 ——
+   一眼能看出"已经回复完了、这轮干了什么"。
+   计数由服务端落库时写进 `meta.activity`（口径与进度卡一致），历史消息不囤事件；
+   展开时才按 runId 拉 `/api/runs/:id/evidence`（只回摘要索引）。 */
+function activityText(act) {
+  const c = act?.counts ?? {};
+  const parts = [];
+  if (c.read) parts.push(`读取 ${c.read} 个文件`);
+  if (c.edit) parts.push(`编辑 ${c.edit} 个文件`);
+  if (c.search) parts.push(`搜索 ${c.search} 次`);
+  if (c.list) parts.push(`浏览 ${c.list} 次文件`);
+  if (c.command) parts.push(`运行 ${c.command} 条命令`);
+  if (c.fetch) parts.push(`抓取 ${c.fetch} 个网页`);
+  if (c.websearch) parts.push(`搜网页 ${c.websearch} 次`);
+  if (c.tool) parts.push(`调用工具 ${c.tool} 次`);
+  if (c.other) parts.push(`其他操作 ${c.other} 次`);
+  return parts.length ? `已${parts.slice(0, 3).join('，')}` : '';
+}
+
+function activityHtml(meta, runId) {
+  const text = activityText(meta?.activity);
+  if (!text || !runId) return '';
+  const ms = Number(meta.activity.elapsedMs);
+  const dur = ms >= 1000 ? ` · ${fmtElapsed(ms)}` : '';
+  // 人停的那一轮标「已停止」，不冒充完成
+  const mark = meta?.stopped ? '<span class="act-mark stop">■</span>' : '<span class="act-mark">✓</span>';
+  return `<button type="button" class="act-sum" data-run="${esc(runId)}" data-open="0" title="展开每一步">${mark}<span class="act-text">${esc(text + dur)}</span><span class="act-chev">›</span></button><div class="act-detail" hidden></div>`;
+}
+
 export function bubble(role, text, name, who, showName = false, at = '', atts = null, meta = null, senderName = null, opts = null) {
   /*
    * 真人署名（2026-10-31 用户概念落地）：消息带 senderUserName 且**不是自己** → 按别人画
@@ -573,10 +604,14 @@ export function bubble(role, text, name, who, showName = false, at = '', atts = 
       ?? (S.conversation?.personaId ? S.personas.find((x) => x.id === S.conversation.personaId) ?? null : null));
   // 时间放在气泡**外面**的下方（2026-10-19 用户要求，别塞在气泡里）：绝对定位，不占布局
   const t = at ? stampOf(at) : '';
-  // 群聊显示名字时，名字放气泡**上面**（2026-10-23 用户要求，别挤在气泡里）：
-  // 名字行 + 气泡包进一个纵向列，其余消息保持原结构不动。
-  // 别的真人的消息在 1:1 里也带名字线 —— 不然他跟数字员工的气泡分不出来。
-  const nameLine = (showName && !mine) || otherHuman ? `<div class="who-line">${esc(label)}</div>` : '';
+  /*
+   * 数字员工的回话（2026-12-10 用户："不用气泡了，跟主流 agent 采用一样的机制"）：
+   * 抬头一行「小头像 + 名字」，正文平铺在下面 —— 不再画气泡的框和底色。
+   * 真人的消息（自己/群里的别人）仍走气泡，左右分列不变。
+   */
+  const agent = !mine && !otherHuman;
+  // 群里**别人**的真人消息带名字线（自己那条和员工回话各有各的画法）。
+  const nameLine = otherHuman ? `<div class="who-line">${esc(label)}</div>` : '';
   // 附件（2026-10-23）：图片直接画缩略图，其余文件给一颗可点的 chip（新标签页打开）
   const attsHtml = attsHtmlOf(atts);
   // 卡票（2026-10-24）：PM 建卡 / 卡片回执这类消息带 meta，气泡里画一张可点的票。
@@ -634,6 +669,16 @@ export function bubble(role, text, name, who, showName = false, at = '', atts = 
          桌面不受影响 —— .nt 的显示规则只写在 mobile.css 的 ≤900px 档里）；
        · tight = 同一人紧接着的下一句，行距收紧（换人才松开，段落感就出来了）。
        时间照常渲染进 DOM，只是被 CSS 藏 —— 桌面/手机共用一份 HTML。 */
+    if (agent) {
+      return `<div class="row agent${opts?.tight ? ' tight' : ''}${opts?.hideTime ? ' nt' : ''}">
+    <div class="agent-main">
+      <div class="agent-head">${avHtml}<span class="agent-name">${esc(label)}</span></div>
+      ${activityHtml(meta, opts?.runId)}
+      <div class="bubble">${ticketAfter ? bodyHtml + ticket : ticket + bodyHtml}${attsHtml}${stoppedNote}</div>
+    </div>
+    ${t ? `<div class="btime">${esc(t)}</div>` : ''}
+  </div>`;
+    }
     return `<div class="row ${mine ? 'me' : ''}${opts?.tight ? ' tight' : ''}${opts?.hideTime ? ' nt' : ''}">
     ${avHtml}
     ${nameLine
@@ -833,7 +878,7 @@ function rewordLegacyFail(why) {
   return why;
 }
 
-export function failBlock(r, showName = false) {
+export function failBlock(r) {
   const full = String(r.error ?? '').trim();
   const why = rewordLegacyFail(firstMeaningfulLine(full) || '这次没留下原因');
   // 文案里的人肉导航变成真链接（2026-11-19）：「设置 → 运行时」点一下直接跳过去，
@@ -855,13 +900,12 @@ export function failBlock(r, showName = false) {
   const p =
     personaByName(r?.personaName) ??
     (S.conversation?.personaId ? S.personas.find((x) => x.id === S.conversation.personaId) ?? null : null);
-  // 群聊里的失败也要认得出是谁（跟气泡的 who-line 同一个位置、同一套样式）
-  const nameLine = showName ? `<div class="who-line">${esc(label)}</div>` : '';
-  return `<div class="row">
-    ${smAvatar(label, '', p)}
-    ${nameLine
-      ? `<div class="msg-main">${nameLine}<div class="bubble"><div class="step bad">这轮没跑起来——${whyHtml}${esc(code)}</div>${more}</div></div>`
-      : `<div class="bubble"><div class="step bad">这轮没跑起来——${whyHtml}${esc(code)}</div>${more}</div>`}
+  // 群聊里的失败也要认得出是谁（跟回话抬头的名字同一个位置、同一套样式）
+  return `<div class="row agent">
+    <div class="agent-main">
+      <div class="agent-head">${smAvatar(label, '', p)}<span class="agent-name">${esc(label)}</span></div>
+      <div class="bubble"><div class="step bad">这轮没跑起来——${whyHtml}${esc(code)}</div>${more}</div>
+    </div>
   </div>`;
 }
 
@@ -877,7 +921,7 @@ export function failBlock(r, showName = false) {
  * 只画"一个字都没说过"的那种。已经流出来的回话服务端会落成消息、由气泡上的
  * 「已停止生成」标记说明（见 bubble 的 stoppedNote）；两样都画就是同一件事说两遍。
  */
-export function stopBlock(r, showName = false) {
+export function stopBlock(r) {
   // 跑了多久：以服务端记的起止时间为准（刷新/重进会话也是同一个数，不是"我打开这页以来"）
   const began = Date.parse(String(r?.startedAt ?? ''));
   const ended = Date.parse(String(r?.endedAt ?? ''));
@@ -888,13 +932,12 @@ export function stopBlock(r, showName = false) {
   const p =
     personaByName(r?.personaName) ??
     (S.conversation?.personaId ? S.personas.find((x) => x.id === S.conversation.personaId) ?? null : null);
-  const nameLine = showName ? `<div class="who-line">${esc(label)}</div>` : '';
   const body = `<div class="step stop">已停止生成${esc(dur)}（这一轮没有回话）</div>`;
-  return `<div class="row">
-    ${smAvatar(label, '', p)}
-    ${nameLine
-      ? `<div class="msg-main">${nameLine}<div class="bubble">${body}</div></div>`
-      : `<div class="bubble">${body}</div>`}
+  return `<div class="row agent">
+    <div class="agent-main">
+      <div class="agent-head">${smAvatar(label, '', p)}<span class="agent-name">${esc(label)}</span></div>
+      <div class="bubble">${body}</div>
+    </div>
   </div>`;
 }
 
@@ -969,7 +1012,7 @@ export function drawMessages(msgs, name, isGroup = false, runs = [], opts = {}) 
           }
           return sep + (it.kind === 'msg'
             ? bubble(it.m.role, it.m.text, name, it.m.personaName, isGroup, it.m.createdAt, it.m.atts, it.m.meta, it.m.senderUserName, { ...(opts ?? {}), runId: it.m.runId, senderNick: senderNickOf(it.m), senderUserId: it.m.senderUserId ?? null, senderUserNick: it.m.senderUserNick ?? null, persona: (S.personas ?? []).find((x) => x.id === it.m.personaId) ?? null })
-            : it.kind === 'stop' ? stopBlock(it.r, isGroup) : failBlock(it.r, isGroup));
+            : it.kind === 'stop' ? stopBlock(it.r) : failBlock(it.r));
         })
         .join('')
     : '';
@@ -1252,10 +1295,16 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
    * 做法：气泡先挂 .live-line（自己无框无底色，里面只放那颗胶囊）；正文进来时摘掉这个类、
    * 移除胶囊，同一个 .bubble 就成了回话泡 —— 日志泡和回话泡是同一个元素，不并排出现。
    */
+  // 同一条 run 的直播行**只能有一份**：重复进入（发送后又被某个刷新拉回）时先摘掉旧的，
+  // 否则两条 DOM 同 id，querySelector 只认第一条 —— 看得见的那条时间就再也不动了。
+  document.getElementById(id)?.remove();
   $('chat').insertAdjacentHTML('beforeend',
-    `<div class="row" id="${id}">
-       ${smAvatar(name, '', personaByName(name))}
-       <div class="bubble live-line"></div>
+    `<div class="row agent" id="${id}">
+       <div class="agent-main">
+         <div class="agent-head">${smAvatar(name, '', personaByName(name))}<span class="agent-name">${esc(name)}</span></div>
+         <div class="bubble live-line"></div>
+         <div class="working-line"><span class="typing"><i></i><i></i><i></i></span><span class="working-label">正在工作</span><span class="working-time">00:00</span></div>
+       </div>
      </div>`);
   // 日志行只是"在动"，不算新回复：贴底才跟（重画后 attachStream 重接时 drawMessages 已滚过），
   // 翻着历史时不拽 —— 见贴底状态机（scrollDown 上面那段）。
@@ -1287,7 +1336,8 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
     // 回答正文落泡：贴底就跟到底；用户翻上去读历史就不拽、弹「有新回复 ↓」——
     // 这是"回答被遮挡"实报的正面修复（2026-11-12）。
     onScroll: () => { if (chatPinned) scrollDown(); else showNewMsgPill(); },
-    onEnterAnswer: () => body.classList.remove('live-line'),
+    // 正文一出来进度卡就被摘掉；「正在工作」这行从开跑就常驻，不再等 body 切换
+    onEnterAnswer: () => { body.classList.remove('live-line'); },
   });
   const add = (cls, text, asHtml = false) => {
     const d = document.createElement('div');
@@ -1297,8 +1347,27 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
     if (chatPinned) scrollDown();
   };
 
+  /*
+   * 「正在工作」指示（2026-12-10 用户：看不到员工是不是回复完了，要一个任务进行时间 /
+   * 三颗点的闪动；随后统一两种形态 —— 中间态右边的时间去掉，改成这一行）：
+   * 从**开跑**就挂在消息最底部（呼吸点 + 已运行时长 + 「正在工作」）。中间态上方是
+   * 进度卡（只报当前动作，不带用时和步数）；正文落泡后进度卡被摘掉，这一行仍在；收尾时
+   * 随 stop() 撤掉，再由整页重画接手（历史里不落这行）。
+   */
+  const workTime = document.querySelector('#' + id + ' .working-time');
+  const beganMs = Number.isFinite(begun) ? began : Date.now();
+  if (workTime) workTime.textContent = fmtElapsed(Date.now() - beganMs);
   let stopped = false;
-  const tick = setInterval(() => { if (!stopped) card.paint(); }, 1000);
+  const tick = setInterval(() => {
+    if (stopped) return;
+    /*
+     * 先走时间，再画卡片（2026-12-10 实报「时间咋不变」）：
+     * 以前 card.paint() 在前，一旦它抛异常（哪怕只是某个节点没找到），
+     * 这一行的时间就永远停在 00:00 —— 计时不该被卡片拖累。
+     */
+    if (workTime) workTime.textContent = fmtElapsed(Date.now() - beganMs);
+    try { card.paint(); } catch { /* 卡片画不出来，计时照走 */ }
+  }, 1000);
 
   /**
    * 收尾唯一出口。
@@ -1313,6 +1382,8 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
     chatRunningId = null;
     setBusy(false);
     setHeaderBadge(status);
+    // 「正在工作」先撤：收尾那 300ms 里不能还挂着"在动"的假信号
+    document.querySelector('#' + id + ' .working-line')?.remove();
     // 先把"完成/停止/失败 + 总用时 + N 步"留一帧，再由 300ms 后的整页重画接手
     card.finish(status);
     setTimeout(() => openConversation(convId).then(load).catch(() => {}), 300);
@@ -1324,7 +1395,11 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
   S.es = streamRun(runId, {
     // 每个原始事件都喂给进度卡：codex 的 tool、claude 的 status 都靠它 ——
     // 旧的 onText/onTool 只覆盖了其中一部分。
-    onEvent: (evt) => { live.applyEvent(evt); card.applyEvent(evt); },
+    onEvent: (evt) => {
+      // 事件到了也校一次时间：即使定时器被节流，界面上的秒数也不会停在 00:00
+      if (workTime) workTime.textContent = fmtElapsed(Date.now() - beganMs);
+      live.applyEvent(evt); card.applyEvent(evt);
+    },
     onText: (chunk) => live.pushText(chunk),
     onRunError: (msg) => {
       live.enterAnswer(); // 报错也要露在明面上，不能藏在日志泡里
@@ -1430,9 +1505,7 @@ export function setBusy(busy) {
     // 2026-11-05 评鉴：原来是"他还在说…"—— 跑工具的时候他不是在说，是在干活
     ? (isNarrowPh() ? '' : '他还在干活…（要打断就点「停止生成」）')
     : phChat();
-  $('hint').textContent = busy
-    ? (isNarrowPh() ? '' : '一次只跑一条。要打断就点「停止生成」。')
-    : '';
+  $('hint').textContent = '';
 }
 
 
@@ -2902,7 +2975,7 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
   const rt = runtimes.find((r) => r.id === persona.runtime);
   // 身份/技能锁（2026-10-23）的判据仍在服务端 experts.lockKindOf（expert = p-expert-* 专家包
   // 雇来的；builtin = 出厂内置）。**前端这一页不再需要它**（2026-11-22）：身份三行整块删了，
-  // 剩下的字段（部门 / 运行时 / 权限 / 模型 / 工作目录）都不进身份锁，谁都能改。
+  // 剩下的字段（部门 / 运行时 / 权限 / 模型）都不进身份锁，谁都能改。
   /*
    * 运行记录的 token 口径（2026-12-09 修正）：
    * 原先直接显示 usage.totalTokens = input + output，但 Codex 每个工具步都会把整段上下文
@@ -2951,11 +3024,10 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
 
 
 
-  // 头上去掉「N 个技能」「最近运行」两个 pill，改成显示工作目录绑定的项目名
-  // （2026-11-19 用户）：root 跟 persona.cwd 对上的那个项目；对不上就把自定义路径原样挂上。
-  const cwdProject = (S.projects ?? []).find(
-    (p) => String(p.root ?? '').trim() === String(persona.cwd ?? '').trim(),
-  );
+  /*
+   * 2026-12-10 用户：员工不再绑定工作目录 —— 干活目录由「会话/任务所属项目」决定。
+   * 头像旁原来那个「工作目录对应的项目」pill 一并撤掉（同一件事说两遍）。
+   */
 
   /*
    * 「基本信息」里的身份三行 —— 名字 / 岗位 / 职责与身份设定 —— **一律不画**（2026-11-22 用户
@@ -2984,7 +3056,7 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
               : '<span class="pill" id="dBusy">空闲</span>'
           }</h2>
           <!-- 顶部那段职责描述（p-desc）按用户要求去掉了：下面「资料」里本来就有完整的「职责与身份设定」 -->
-          <!-- 身份行只留「这个人是谁」：岗位 / 忙闲（在 h2）＋ 他归在哪个部门、负责哪个项目（p-meta）。
+          <!-- 身份行只留「这个人是谁」：岗位 / 忙闲（在 h2）＋ 他归在哪个部门（p-meta）。
                运行时（Codex CLI）和沙箱（完全权限）**从身份行撤掉**（2026-11-22 用户：
                「不要展示技术性…用户是不懂技术的普通人」）—— 那两项属于配置，在「执行配置」
                里有专门的行；挂在名字底下只是把一个引擎型号糊在雇主脸上。 -->
@@ -2993,15 +3065,6 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
                "他在哪个组"，跟岗位一样属于这个人的身份标签。 -->
           <div class="p-meta">
             <span class="pill dept-pill" title="部门由系统专家包设定">${esc(String(persona.department ?? '').trim()) || '未分配部门'}</span>
-            ${
-              // 2026-11-19 用户：「N 个技能」「最近运行」两个 pill 去掉，换成工作目录对应的项目名。
-              // 对得上项目库 → 显示项目名（悬停看路径）；对不上的自定义路径 → 原样挂路径；没绑 → 不显示。
-              cwdProject
-                ? `<span class="pill" title="${esc(cwdProject.root)}">${esc(cwdProject.name || cwdProject.root)}</span>`
-                : persona.cwd
-                  ? `<span class="pill" title="自定义目录，不在项目库">${esc(persona.cwd)}</span>`
-                  : ''
-            }
           </div>
         </div>
         <div class="hero-actions">
@@ -3076,12 +3139,9 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
                     <div class="counter left" id="dModelNote"></div>
                   </div>
                 </div>
-                <div class="form-row">
-                  <!-- 工作目录从「手敲路径」改成「选项目」（2026-11-19 用户：项目一多，敲路径
-                       容易写错、写错地方还安静地不报错）。选项 = 项目库，见下方 cwdCombo。 -->
-                  <div class="row-label">工作目录</div>
-                  <div id="dCwdMount"></div>
-                </div>
+                <!-- 工作目录整行摘掉（2026-12-10 用户：「员工不要绑定工作目录了」）：
+                     干活目录由会话/任务所属项目决定，没项目就统一落内置「默认项目」；
+                     员工级不再有 cwd 这个配置项。库里老 cwd 保留但不参与决策。 -->
                 <!-- 附加目录输入框摘掉（2026-11-15 用户实报「没啥用」）：完全权限模式下
                      这几行本来就没约束力，只有切回沙箱才有意义。已存的 rootDirs **保留在库里**：
                      collect() 不再传这个字段，服务端「不传不动」；将来要恢复沙箱编辑再把这个
@@ -3339,38 +3399,6 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
   if (persona.runtime !== 'auto') fillModels(persona.runtime);
 
   /*
-   * 工作目录：从「手敲路径」改成「选项目」（2026-11-19 用户：项目一多，敲路径容易写错、
-   * 写错地方还安静地不报错）。选项 = 项目库（S.projects，load() 时拉好），每项 id 存项目的
-   * root，选中谁 = 把这个人的 cwd 设成谁。
-   * 2026-12-09 用户：删掉「不指定（用默认目录）」—— 内置的「默认项目」根目录本来就是
-   * 默认工作区，再给一个空值选项是同一个意思说两遍。未选项目时按钮直接写「默认项目」。
-   *   · 老数据 / 自定义路径对不上任何项目 root → 单独列一项留着（hint 写"自定义目录"），
-   *     不擅自抹掉，跟模型下拉「（清单里没有）xxx」同口径；
-   *   · 搜项目名或路径都命中（createCombo 按 id + label 过滤，path 正好是 id）。
-   */
-  const cwdCur = String(persona.cwd ?? '').trim();
-  const cwdItems = [];
-  for (const p of (S.projects ?? [])) {
-    const root = String(p.root ?? '').trim();
-    if (!root) continue;
-    cwdItems.push({ id: root, label: p.name || root, hint: root });
-  }
-  if (cwdCur && !cwdItems.some((it) => it.id === cwdCur)) {
-    cwdItems.push({ id: cwdCur, label: cwdCur, hint: '自定义目录（不在项目库里）' });
-  }
-  const cwdCombo = createCombo({
-    mount: $('dCwdMount'),
-    items: cwdItems,
-    value: cwdCur,
-    search: true,
-    placeholder: '选项目…',
-    blank: '默认项目',
-    empty: '没有匹配的项目',
-    hintFirst: true,
-    onChange: () => scheduleSave(300),
-  });
-
-  /*
    * 「刷新」：清单是**打开页面那一刻**取的，运行时那边后来加了模型这边不知道 —— 点一下重新问一次。
    * 复用 `fillModels`（它自己就带着"取不到不清空"的降级），只是把按钮按住防连点。
    */
@@ -3425,8 +3453,7 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
     runtime: rtCombo.value(),
     sandbox: sbCombo.value(),
     model: modelCombo.value(),
-    // 工作目录改成下拉选项目（2026-11-19）：值从 cwdCombo 取，不再有 #dCwd 输入框
-    cwd: cwdCombo.value(),
+    // 工作目录不从 UI 收（2026-12-10）：不传 = 服务端不动库里的老值；运行目录由项目决定
     // 附加目录不再从 UI 收（2026-11-15 摘掉输入框）：**不传 = 服务端不动库里原值**，
     // 已配置过的 rootDirs 原样保留，不会被这次保存清掉
     // 并发数同理（2026-11-19 摘掉）：不传 = 服务端不动库里原值，统一走系统默认 6
@@ -3775,6 +3802,36 @@ document.addEventListener('click', (e) => {
   if (document.body.classList.contains('mb-narrow')) return;
   e.preventDefault();
   openPeerDialog(hit.dataset.peer);
+});
+
+/* 过程摘要展开（2026-12-10）：第一次点开才去拉 evidence，之后复用已渲染的明细 */
+document.addEventListener('click', async (e) => {
+  const hit = e.target.closest?.('#chat .act-sum');
+  if (!hit) return;
+  const detail = hit.nextElementSibling;
+  if (!detail?.classList.contains('act-detail')) return;
+  const open = hit.dataset.open !== '1';
+  hit.dataset.open = open ? '1' : '0';
+  hit.classList.toggle('open', open);
+  hit.title = open ? '收起每一步' : '展开每一步';
+  detail.hidden = !open;
+  if (!open || detail.dataset.loaded === '1') return;
+  detail.dataset.loaded = '1';
+  detail.textContent = '加载中…';
+  try {
+    const ev = await api(`/api/runs/${encodeURIComponent(hit.dataset.run)}/evidence`);
+    const rows = (ev.tools ?? []).map((t) => {
+      const verb = toolSummary(t.name, null).verb;
+      return `<div class="act-step">${esc(verb)}${t.target ? ` <span>${esc(t.target)}</span>` : ''}</div>`;
+    });
+    if (ev.errors?.length) rows.push(`<div class="act-step bad">${esc(ev.errors[0])}</div>`);
+    if (Number(ev.toolCount) > (ev.tools?.length ?? 0)) {
+      rows.push(`<div class="act-step">… 共 ${Number(ev.toolCount)} 步，只列最后 ${ev.tools.length} 步</div>`);
+    }
+    detail.innerHTML = rows.length ? rows.join('') : '<div class="act-step">（没有留下过程明细）</div>';
+  } catch (err) {
+    detail.textContent = `明细加载失败：${err?.message ?? err}`;
+  }
 });
 
 

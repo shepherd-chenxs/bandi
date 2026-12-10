@@ -511,6 +511,38 @@ button.gr-pr-check:hover { background: var(--side); }
 .bubble.live-line { border: 0; background: none; padding: 0; }
 .bubble.live-line .rp { max-width: 100%; }
 .row.me .bubble { background: var(--bubble-me); border-color: var(--bubble-me-line); }
+/* ---------- 数字员工的回话（2026-12-10 用户："不用气泡了，跟主流 agent 采用一样的机制"） ----------
+   抬头一行「小头像 + 名字」（对应 TRAE 回复上方的 TRAE 标签），正文平铺在下面，不画气泡壳。
+   .bubble 仍留在 DOM 里：markdown 的段落/列表/代码块/引用样式全挂在它下面，
+   这里只摘掉"泡"的外壳（底色 / 描边 / 圆角 / 内边距），不改正文排版。
+   真人的消息（自己 / 群里的别人）继续走气泡，左右分列不动。 */
+.row.agent { display: block; padding-right: 0; }
+.row.agent .agent-main { min-width: 0; }
+.row.agent .agent-head { display: flex; align-items: center; gap: 7px; margin: 2px 0 6px; }
+.row.agent .agent-head .avatar { width: 20px; height: 20px; flex-basis: 20px; font-size: 10px; border-radius: 5px; }
+.row.agent .agent-head .av-peer { flex: 0 0 auto; }
+.row.agent .agent-name { font-size: 12.5px; color: var(--dim); }
+.row.agent .bubble { background: none; border: 0; border-radius: 0; padding: 0; max-width: 100%; }
+.row.agent .btime { left: 0; }
+/* ---------- 过程摘要（2026-12-10，TRAE 同款） ----------
+   一轮结束后回复下面留一条「✓ 已读取 4 个文件，搜索 2 次 · 02:13 ›」，点开才展开每一步。
+   落库的是计数（meta.activity），明细按 runId 懒加载，历史消息里不囤事件流。 */
+.act-sum { display: flex; align-items: center; gap: 6px; max-width: 100%;
+           margin: 0 0 4px; padding: 0; border: 0; background: none;
+           font: inherit; font-size: 12px; line-height: 1.5; color: var(--dim);
+           cursor: pointer; text-align: left; }
+.act-sum:hover .act-text, .act-sum.open .act-text { color: var(--text); }
+.act-mark { flex: 0 0 auto; color: var(--ok); }
+.act-mark.stop { color: var(--dim); }
+.act-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.act-chev { flex: 0 0 auto; transition: transform 0.15s; }
+.act-sum.open .act-chev { transform: rotate(90deg); }
+.act-detail { display: flex; flex-direction: column; gap: 2px; margin: 0 0 6px;
+              font-size: 12px; line-height: 1.5; color: var(--dim); }
+.act-detail[hidden] { display: none; }
+.act-step { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.act-step span { color: var(--text); opacity: 0.8; }
+.act-step.bad { color: var(--bad); }
 /* 气泡里的代码块要**比气泡再暗一档**：否则 --input 跟 --panel 只差 4% 亮度，
    代码区跟气泡糊成一片，读的人分不出"这是引用的一段代码"还是"正文换了底色"。
    浅色反过来：气泡是白的，代码块压到 --well 那一档灰（不能用 --input，浅色下它更浅）。
@@ -545,6 +577,15 @@ button.gr-pr-check:hover { background: var(--side); }
   0%, 80%, 100% { opacity: .3; transform: translateY(0); }
   40%           { opacity: 1;  transform: translateY(-3px); }
 }
+/* 「正在工作」指示（2026-12-10 用户：看不到员工是不是回复完了）：
+   正文开始流出来之后进度卡就被摘掉了，长回复期间没有"还在动"的信号。这一行挂在
+   员工消息的最底部（三颗呼吸点 + 正在工作 + 已运行时长），随收尾重画一起消失。 */
+.working-line { display: flex; align-items: center; gap: 7px; margin-top: 6px;
+                font-size: 12px; line-height: 1.2; color: var(--dim); user-select: none; }
+/* hidden 默认会被 .working-line 的 display:flex 顶掉（作者样式压过 UA），显式补一刀 */
+.working-line[hidden] { display: none; }
+.working-line .typing { height: 12px; }
+.working-time { font-variant-numeric: tabular-nums; }
 
 /* ---------- 运行进度（2026-10-26 起；2026-11-08 收成"单行气泡"） ----------
    正在跑的那条回话不再只有三个点。早期是一张多行小卡：标题行（阶段/步数/用时/停止），
@@ -612,8 +653,8 @@ button.gr-pr-check:hover { background: var(--side); }
 .rp-last { min-width: 0; max-width: 100%; font-size: 12px; line-height: 1.45; color: var(--dim); }
 .rp-last.warn { color: var(--warn); }
 .rp-last.bad { color: var(--bad); }
-/* 运行中常驻开场白（2026-12-09）：以前只在日志行的 title 悬停里，触屏看不到。
-   放到日志下面一行小字，左缘与日志文字对齐（圆点 7px + 间距 7px）；
+/* 运行中常驻开场白（2026-12-09，2026-12-10 一度收敛后同日恢复）：以前只在日志行的
+   title 悬停里，触屏看不到。放到日志下面一行小字，左缘与日志文字对齐（圆点 7px + 间距 7px）；
    报错/重连占第二行时它让位，收尾后回到折叠头，整块最多两行。 */
 .rp-intent { min-width: 0; max-width: 100%; padding-left: 14px;
              font-size: 12px; line-height: 1.45; color: var(--dim);
@@ -1768,6 +1809,25 @@ button.att-add:hover { color: var(--text); border: 0; background: var(--panel); 
    ⚠️ align-content: start —— .members 是 grid，默认 stretch 会把唯一的行拉到整格高，
    人物卡片的边框跟着变高（2026-11-19 用户实报）；行保持自然高度，空出来的留在下面。 */
 #mList { height: 220px; overflow-y: scroll; margin-right: -11px; align-content: start; }
+/* 「拉人进群」两栏（2026-12-10 用户：「这个改成两栏，左侧部门，右侧专家」）：
+   左栏部门（全部 + 各部门 + 人数），右栏是选中部门的候选人；搜索作用于右栏。
+   左栏固定 132px，滚动条独立；右栏沿用 #mList 的负右边距把滚动槽让进内边距。 */
+#memberDlg { width: 560px; }
+.m-split { display: flex; gap: 10px; margin-top: 10px; }
+.m-depts { flex: 0 0 132px; height: 320px; overflow-y: auto;
+           display: flex; flex-direction: column; gap: 4px;
+           padding-right: 8px; border-right: 1px solid var(--line); }
+.m-dept { display: flex; align-items: center; gap: 6px; width: 100%;
+          padding: 6px 8px; border: 0; border-radius: 6px; background: none;
+          color: var(--dim); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.m-dept em { margin-left: auto; font-style: normal; font-size: 11px; opacity: .75; }
+.m-dept:hover { background: var(--input); color: var(--text); }
+.m-dept.on { background: var(--locked); color: var(--text); }
+/* max-height: none 必须写：.members 自带 max-height: 220px，光给 height 会被它夹回 220，
+   列表下面就会空出一大截（2026-12-10 用户实报的"下面一片空白"）。 */
+.m-split #mList { flex: 1; min-width: 0; height: 320px; max-height: none; margin: 0 -11px 0 0; }
+/* 列表和底部按钮之间留一口气（2026-12-10 用户：「这个间隙加一些」） */
+#memberDlg .dlg-actions { margin-top: 32px; }
 .member { display: flex; align-items: center; gap: 8px; padding: 6px 9px;
           border: 1px solid var(--line); border-radius: 8px; margin: 0;
           font-size: 13px; color: var(--text); }

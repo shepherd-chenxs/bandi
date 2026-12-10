@@ -168,6 +168,24 @@ export function createGroupSession(groupId) {
 }
 
 /**
+ * 复用群下**一个字都没发**的空会话（2026-12-10 用户实报「点击发起会话，出现多个群记录」）：
+ * 群头部那颗「新会话」连点会一串空壳，项目树里全显示成同名的群记录。
+ * 有空的就直接拿它（顺手撤掉「不显示」），没有才落新段 —— 真正开始聊以后才另起新段。
+ * 只给 HTTP 路由用；store 层的 createGroupSession 语义不变（冒烟/流程按"落新段"断言）。
+ */
+export function reuseEmptyGroupSession(groupId) {
+  const row = db.prepare(`
+    SELECT c.id FROM conversations c
+    WHERE c.groupId = ? AND c.kind = 'group'
+      AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversationId = c.id)
+    ORDER BY c.createdAt DESC LIMIT 1
+  `).get(groupId);
+  if (!row) return null;
+  db.prepare('UPDATE conversations SET hiddenAt = NULL WHERE groupId = ? AND kind = ?').run(groupId, 'group');
+  return getConversation(row.id);
+}
+
+/**
  * 改群名 / 换群助手 / 换关联项目。**群级改完再同步到每一段会话**：
  * 消息列表、聊天头部、抽屉读的都是会话上的镜像字段，不同步就会出现"群里叫 A、列表还叫 B"。
  *

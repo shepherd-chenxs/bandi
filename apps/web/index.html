@@ -359,7 +359,11 @@
     <b>拉人进群</b>
     <div class="dim" style="font-size:12px;margin-top:2px">新人会从「最近 20 条消息之前」开始读，既能看到近期背景，又不会把整段历史灌进去。</div>
     <input id="mSearch" placeholder="搜索姓名 / 岗位" style="margin-top:12px" />
-    <div id="mList" class="members" style="margin-top:10px"></div>
+    <!-- 两栏（2026-12-10）：左侧部门（全部 + 各部门 + 人数），右侧该部门的专家 -->
+    <div class="m-split">
+      <div id="mDepts" class="m-depts"></div>
+      <div id="mList" class="members"></div>
+    </div>
     <div class="dlg-actions">
       <button type="button" value="cancel">取消</button>
       <!-- 拉进来**不提交表单**：弹窗留着继续拉，关闭走右上角的 ×（2026-11-19 用户要求） -->

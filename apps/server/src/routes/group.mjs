@@ -116,7 +116,8 @@ export async function handleGroup(req, res, url) {
      */
     if (!g) return fail(res, 404, 'E2048', '群不存在');
     if (g.dissolvedAt) return fail(res, 400, 'E2049', '这个群已经解散了，不能再开会话');
-    const conv = store.createGroupSession(id);
+    // 已有空会话就直接复用（用户实报：连点「新会话」堆出一串同名的群记录）
+    const conv = store.reuseEmptyGroupSession(id) ?? store.createGroupSession(id);
     if (!conv) return fail(res, 400, 'E2049', '这个群已经解散了，不能再开会话');
     return sendJson(res, 201, { conversation: conv, conversations: store.listConversations() });
   }

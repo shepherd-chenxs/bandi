@@ -483,8 +483,25 @@ export function activeRunForPersona(personaId) {
  */
 export function reapStaleRuns() {
   const stale = db.prepare("SELECT * FROM runs WHERE status = 'running'").all();
-  for (const r of stale) {
-    const note = '服务重启，这次运行被中断';
+  for (const r of stale) reapOne(r);
+  return stale;
+}
+
+/**
+ * 单条孤儿运行判死（2026-12-10）。
+ * 除了启动巡检，**订阅 404** 时也用它自愈：内存里没有这次运行、库里也没终止事件，
+ * 说明它不可能再推进；以前只回 404，EventSource 无限重连，界面永远停在「准备中」。
+ * 判死后补一条 `__done`，重连就能「重放完 + 收尾」一次走到底（与启动巡检同口径）。
+ */
+export function reapStaleRun(runId) {
+  const r = db.prepare("SELECT * FROM runs WHERE id = ? AND status = 'running'").get(runId);
+  if (!r) return null;
+  reapOne(r);
+  return r;
+}
+
+function reapOne(r) {
+  const note = '服务重启，这次运行被中断';
     /*
      * `claim = 'interrupted'`（2026-11-22）：这一轮**没走到收尾**，落款根本没产生。
      * 写 null 会让下游误以为"不知道"，写成 'silent' 更坏 —— 那是"跑完了但没说话"，
@@ -518,8 +535,6 @@ export function reapStaleRuns() {
     r.status = 'failed';
     r.error = note;
     r.endedAt = nowIso();
-  }
-  return stale;
 }
 
 /* --------------------------------------------------------- 执行节点注册表 */

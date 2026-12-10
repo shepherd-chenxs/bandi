@@ -53,6 +53,42 @@ function isDoneRow(row) {
   }
 }
 
+/*
+ * 工具名 → 动作类别（2026-12-10「持久化过程摘要」）：与前端 run-progress.mjs 的
+ * TOOL_VERBS 同口径。一轮结束时按类别计数落进消息 `meta.activity`，历史消息就能在
+ * 回复下面留一条 TRAE 那样的摘要「✓ 已读取 4 个文件，搜索 2 次 · 02:13」；
+ * 明细不在历史里囤（上千条事件），点开时再走 /api/runs/:id/evidence 懒加载。
+ */
+const TOOL_KIND = [
+  [/^(bash|shell|command|exec|terminal|command_execution|process)/i, 'command'],
+  [/^(read|read_file|view|cat)/i, 'read'],
+  [/^(edit|write|apply_patch|str_replace|file_change|patch)/i, 'edit'],
+  [/^(grep|search|find|query)/i, 'search'],
+  [/^(glob|ls|list|dir)/i, 'list'],
+  [/^(webfetch|fetch|http|curl)/i, 'fetch'],
+  [/^(websearch|web_search)/i, 'websearch'],
+  [/^(mcp|tool)/i, 'tool'],
+];
+
+function toolKindOf(name) {
+  const s = String(name ?? '');
+  return (TOOL_KIND.find(([re]) => re.test(s)) ?? [null, 'other'])[1];
+}
+
+/** 这一轮的过程摘要（只有真调过工具才写；纯聊天回复不留摘要行） */
+function activityOf(run) {
+  const counts = run.toolKinds && typeof run.toolKinds === 'object' ? run.toolKinds : null;
+  if (!counts || !Object.keys(counts).length) return null;
+  /*
+   * 库里 startedAt 是 ISO 字符串（nowIso()），直接用 Number() 会得到 NaN，
+   * 落出去的 elapsedMs 全是 0（2026-12-10 实报摘要行只剩「已运行 9 条命令」没有用时）。
+   * 数字（内存里的 Date.now()）和 ISO 两种都认。
+   */
+  const started = typeof run.startedAt === 'number' ? run.startedAt : Date.parse(String(run.startedAt ?? ''));
+  const elapsedMs = Number.isFinite(started) ? Math.max(0, Date.now() - started) : 0;
+  return { counts, elapsedMs };
+}
+
 export function getRun(runId) {
   return runs.get(runId) ?? null;
 }
@@ -687,6 +723,10 @@ export function startRun({ thread, member, task, standing = null, watermark = 0,
           if (limitHit) return;
           toolCalls += 1;
           run.toolCalls = toolCalls;
+          // 按类别累计，收尾时落进消息 meta.activity（见 activityOf）
+          const kind = toolKindOf(evt.name);
+          run.toolKinds = run.toolKinds ?? {};
+          run.toolKinds[kind] = (run.toolKinds[kind] ?? 0) + 1;
         }
         // 先留一份真因，再走"扣住/推出去"那一套 —— 扣住的那几个也一样要记，
         // 否则续会话失败又重开也失败时，最后只剩退出码（见 lastErrMsg 的注释）
@@ -1183,6 +1223,12 @@ function persistReply(run, text, meta = null) {
   const finalMeta = blank
     ? { ...(meta ?? {}), emptyReply: true, ...(isChannelError(run.lastErrMsg) ? { channelDown: true } : {}) }
     : meta;
+  /*
+   * 过程摘要随回话一起落库（2026-12-10）：历史消息靠它画「✓ 已读取 4 个文件…」，
+   * 不必回查事件流；没调过工具的一轮不写，界面就不出一条空的摘要行。
+   */
+  const activity = activityOf(run);
+  const msgMeta = activity ? { ...(finalMeta ?? {}), activity } : finalMeta;
   const msg = store.addMessage({
     conversationId: run.conversationId,
     runId: run.id,
@@ -1196,7 +1242,7 @@ function persistReply(run, text, meta = null) {
     // 员工用 POST /api/agent/files 登记的产物（成片 / 图 / 报告…）随回话一起落库，
     // 前端 attsHtmlOf 画成可点 chip（2026-11-23）。普通轮次是 undefined，行为不变。
     atts: run.artifactAtts?.length ? run.artifactAtts : null,
-    meta: finalMeta,
+    meta: msgMeta,
   });
   run.replyPersisted = true;
 

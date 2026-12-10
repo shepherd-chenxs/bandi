@@ -1273,13 +1273,13 @@ function viewTask(t, withMessages = false, isLast = false, run = null, cache = n
    * **这一步实际在哪个目录里干活** —— 判定必须跟 dispatch.mjs 一字不差，
    * 否则界面上写的和真发生的是两回事：
    *   发起时选了项目 → 就在那个项目的主目录里；
-   *   没选             → 退回员工自己配的 cwd。
+   *   没选             → 统一落内置「默认项目」（2026-12-10：员工不再绑定工作目录）。
    * 所以这里不是"展示 run 上那个字段"，而是**把派活时的选择重演一遍**。
    */
   const proj = run?.projectId
     ? cget(cache, `proj:${run.projectId}`, () => store.getProject(run.projectId))
     : null;
-  const workspace = proj ? (store.projectRoots(proj)?.[0] ?? null) : (persona?.cwd ?? null);
+  const workspace = (proj ? store.projectRoots(proj)?.[0] : null) ?? store.defaultProjectRoot();
   // 这一步的会话级权限覆盖（null = 跟随员工默认）—— 前端权限下拉要显示它
   const conv = t.conversationId
     ? cget(cache, `conv:${t.conversationId}`, () => store.getConversation(t.conversationId))

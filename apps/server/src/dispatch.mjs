@@ -422,20 +422,25 @@ export function isSimpleChatTrigger({ text, card = null, taskId = null, projectI
  */
 function startMemberRun(thread, member, opts, trigger) {
   const threadId = thread.id;
+  /*
+   * 会话级模型覆盖优先（2026-12-10 用户：群聊也要能统一选模型）：
+   * 群聊的成员来自 thread.members（每人只带自己绑的 model），不像 1:1 的
+   * directMember 已经做过 `thread.model ?? personaModel` —— 这里兜住群聊。
+   * 拷贝一份再改，别把快照里的成员对象改脏。
+   */
+  member = { ...member, model: thread.model ?? member.model };
 
-  // 群成员是从 thread_members 来的，形状与 directMember 一致；这里统一补上工作根与技能清单
-  member.roots = personaRoots(member.cwd, member.rootDirs);
-
-  // **项目覆盖**：流程发起时选了项目，这一步就在那个目录里干活 ——
-  // 而不是员工自己那个默认 cwd（六个员工都指着同一个目录，一有第二个项目就乱套）。
-  // 放在 personaRoots 之后，让它赢。
-  if (opts.projectId) {
-    const roots = store.projectRoots(store.getProject(opts.projectId));
-    if (roots?.length) {
-      member.cwd = roots[0];
-      member.roots = roots;
-    }
-  }
+  /*
+   * 工作目录**只由项目决定**（2026-12-10 用户：「员工不要绑定工作目录了」）：
+   *   · 会话/任务/流程带项目 → 在项目根目录里干活（多项目隔离）；
+   *   · 没带项目 → 统一落内置「默认项目」，不再退回员工的 persona.cwd。
+   * 员工级 cwd 从此不参与运行决策（库里老值保留，只为兼容老数据）。
+   */
+  const runProject = opts.projectId ? store.getProject(opts.projectId) : null;
+  const projectRoots = runProject ? store.projectRoots(runProject) : [];
+  const runRoots = projectRoots?.length ? projectRoots : [store.defaultProjectRoot()];
+  member.cwd = runRoots[0];
+  member.roots = runRoots;
   // 技能名只取一次：清单（首轮）与正文内联（每轮）用的是同一份挂载
   const skillNames = store.listPersonaSkills(member.personaId);
   const skillLines = skills.skillDigest(skillNames);

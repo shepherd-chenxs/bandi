@@ -70,6 +70,15 @@
 }
 .pj-sess:hover { background: var(--hover); }
 .pj-sess.active { background: var(--sel); }
+/* 会话行头像（2026-12-10）：跟私聊选人同一套圆形口径，尺寸收到 20 配左栏密度 */
+.pj-sess-ava {
+  flex: 0 0 auto; display: inline-flex;
+  width: 20px; height: 20px; border-radius: 50%; overflow: hidden;
+}
+.pj-sess-ava .avatar {
+  width: 20px; height: 20px; flex: 0 0 20px;
+  border-radius: 50%; font-size: 9px;
+}
 .pj-sess-t {
   flex: 1 1 auto; min-width: 0;
   font-size: 12.5px; color: var(--text);
@@ -107,7 +116,7 @@
   margin: 0 -4px; padding: 2px 4px;
 }
 .pj-pick-row {
-  display: flex; align-items: baseline; gap: 8px;
+  display: flex; align-items: center; gap: 8px;
   width: 100%; padding: 8px 10px;
   border: 0; border-radius: 8px; background: none;
   color: var(--text); text-align: left; cursor: pointer;
@@ -115,7 +124,20 @@
 .pj-pick-row:hover { background: var(--hover); }
 .pj-pick-row:disabled { opacity: .5; cursor: default; }
 .pj-pick-row b { font-size: 13px; font-weight: 500; flex: 0 0 auto; }
-.pj-pick-row span {
-  min-width: 0; font-size: 12px; color: var(--dim);
+/* 私聊选人（2026-12-10）：圆形头像、岗位跟在名字后、部门靠右 */
+.pj-pick-ava {
+  flex: 0 0 auto; display: inline-flex;
+  width: 26px; height: 26px; border-radius: 50%; overflow: hidden;
+}
+.pj-pick-ava .avatar {
+  width: 26px; height: 26px; flex: 0 0 26px;
+  border-radius: 50%; font-size: 11px;
+}
+.pj-pick-role {
+  min-width: 0; font-size: 12px; color: var(--dim); font-style: normal;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pj-pick-dept {
+  margin-left: auto; padding-left: 8px;
+  font-size: 12px; color: var(--dim); font-style: normal; white-space: nowrap;
 }

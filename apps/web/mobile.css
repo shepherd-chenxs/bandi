@@ -1137,6 +1137,14 @@
   }
   .row.me .bubble { background: var(--bubble-me); }
 
+  /* 员工回话不用气泡（2026-12-10，桌面同口径）：抬头一行小头像+名字，正文平铺。
+     外壳在这里一并摘掉 —— mobile.css 后面还有一档 .bubble 重定义，靠这条更高的
+     优先级（.row.agent .bubble）压住底色/描边/内边距，只保留字号与行高。 */
+  .row.agent { padding-right: 0; }
+  .row.agent .bubble { background: none; border: 0; border-radius: 0; padding: 0; max-width: 100%; }
+  .row.agent .bubble pre { margin-left: 0; margin-right: 0; }
+  .row.agent .btime { left: 0; }
+
   /* 时间戳：11px，贴着气泡下沿（绝对定位由 style.css 给，这里只调坐标和字号） */
   .btime { left: 40px; font-size: 11px; }
   .row.me .btime { right: 40px; }
@@ -1380,6 +1388,12 @@
     border-radius: 16px;
     border-bottom: 1px solid var(--line);
   }
+
+  /* 拉人进群的部门栏（2026-12-10）：手机上弹窗是全宽抽屉，ID 选择器的宽度会压过
+     dialog[open] 的 width:100%（跟 #taskDlg 同一个坑），这里显式改回满宽；
+     左栏收窄一点，把宽度留给专家行。 */
+  #memberDlg { width: 100%; }
+  #memberDlg .m-depts { flex-basis: 104px; }
 
   /* 技能卡弹窗（#skViewDlg）：抽屉里塞不下左右两栏（左卡 / 右挂载），竖排 ——
      照 sch-dlg 竖排同款：分界竖线转 90° 贴在挂载栏顶上。

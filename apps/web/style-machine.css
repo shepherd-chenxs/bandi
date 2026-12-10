@@ -125,7 +125,7 @@
 
 /* —— 专家库（左侧一级栏，2026-10-23 改版）——
    整页卡片墙（左栏收掉，body.no-list），一张完整卡片墙按目录顺序排，不按雇佣状态分段；
-   已雇佣的卡右上角一枚「已雇佣」胶囊（.expert-hired），动作只剩「雇佣」。
+   卡右上角一枚状态胶囊：已添加的可点=移出，未添加的只读（2026-12-10 起不再有添加好友）。
    头像配色沿用员工那套（avatarStyle 内联配色）。 */
 #expertsView { display: none; height: 100%; overflow: auto; padding-bottom: 40px; background: var(--side); }
 #expertsView.shown { display: block; }
@@ -161,8 +161,8 @@
 .expert-card { position: relative; }
 .expert-hired { position: absolute; top: 10px; right: 10px;
                 color: var(--ok); border-color: var(--ok); background: var(--panel); }
-button.expert-hire { color: var(--accent); border-color: var(--accent); cursor: pointer; }
-button.expert-hire:hover { background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
+/* 未添加只是状态（2026-12-10）：群成员从整个专家库挑，添加动作已经不在这一页 */
+.expert-pending { color: var(--dim); border-color: var(--line); }
 /* 已雇佣胶囊可点 = 解聘（2026-10-23 用户要求"再点击一下解聘"）：平时绿描边纯状态的样子，
    悬停转红提示这是破坏性动作，点了还有 confirmDo 确认兜底。 */
 button.expert-fire { cursor: pointer; }

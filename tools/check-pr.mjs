@@ -95,6 +95,12 @@ const HOST_ALLOW = [
   // 注：原先这里还挂着 frp 的编译链路（build-frpc.mjs 用 goproxy.cn），随 frp 内置
   // 一起下线（2026-11-08），goproxy.cn 那条已删 —— 仓库里不再有 Go 构建。
   'ghfast.top',
+  // 宝螺桌面版下载指引（apps/server/catalog/connectors.json 的 download.url）：
+  // gh-proxy.com / ghfast.top 只中转「文件」，不代理 GitHub 的 HTML 发布页（实测把发布页
+  // 地址套上去会落在中转站自己的首页 / 空响应）；ghproxy.net 两者都代理 —— 发布页是真页面、
+  // 安装包是真二进制，所以用它做国内镜像前缀。链接仍指向官方 releases/latest，自动跟最新版，
+  // 镜像只扛"直连打不开"这一层。
+  'ghproxy.net',
   'www.patreon.com',
   'feross.org',
   // SQLite 官方项目主页（2026-11-20）：NOTICE 里标注 better-sqlite3 内置的数据库引擎
