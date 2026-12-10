@@ -73,7 +73,7 @@
     "command": "node",
     "args": ["${repo}/apps/server/mcp/bandi-baoluo.mjs"],
     "check": { "command": "node", "args": ["${repo}/apps/server/mcp/bandi-baoluo.mjs", "--check"] },
-    "download": { "label": "宝螺桌面版", "url": "https://github.com/shepherd-chenxs/baoluo/releases/latest" },
+    "download": { "label": "宝螺桌面版", "url": "https://ghproxy.net/https://github.com/shepherd-chenxs/baoluo/releases/latest" },
     "app": { "label": "打开面板" }
   },
   {
