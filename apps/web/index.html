@@ -63,6 +63,8 @@
 <link rel="stylesheet" href="/style-git.css" />
 <link rel="stylesheet" href="/style-ide.css" />
 <link rel="stylesheet" href="/style-task.css" />
+<!-- 项目页（2026-12-10 改版：左栏项目分组 + 会话、右栏聊天）：只放 pj-tree / pj-sess 这套新类 -->
+<link rel="stylesheet" href="/style-project.css" />
 <link rel="stylesheet" href="/style-toast.css" />
 <link rel="stylesheet" href="/style-machine.css" />
 <!-- 移动端样式（2026-11 手机端增量）：全部新规则只在这个文件（style.css 不新增移动规则），
@@ -144,21 +146,8 @@
     <span>信箱</span>
     <span class="rail-badge" id="inboxBadge" hidden></span>
   </button>
-  <button class="nav-btn active" data-nav="messages">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
-      <path d="M4 5.5h16v10H9l-5 4z" />
-    </svg>
-    <span>消息</span>
-  </button>
-  <button class="nav-btn" data-nav="contacts">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-      <circle cx="9" cy="8.2" r="3.3" />
-      <path d="M3.4 19.2c0-3 2.5-5.2 5.6-5.2s5.6 2.2 5.6 5.2" />
-      <circle cx="17.2" cy="9.4" r="2.4" />
-      <path d="M15.8 19.2c0-2.2 1-3.7 2.8-4.2" />
-    </svg>
-    <span>通讯录</span>
-  </button>
+  <!-- 2026-12-10：消息 / 通讯录一级入口收掉。聊天从项目树进，员工管理从工作台进；
+       老路由和内部调用保留，避免历史深链直接 404。 -->
   <!-- 任务（2026-12-04 用户："把任务做到侧边栏。因为这个功能高频使用"）：
        它原来是工作台里的一块磁贴，每次都要先进工作台再点一下 —— 高频页面不该有这一跳。
        升成**一级栏**（nav = 'tasks'，整页看板，左栏由 body.no-list 收起）。
@@ -180,7 +169,7 @@
        而通讯录的 ＋ ›「添加员工」本来就是它的正当入口（语义还更准：我要招人）。
        ⚠️ 工作台宫格里那块「项目」磁贴**手机上要留着**：手机底部 tab 没有「项目」，
           宫格是唯一入口（同「任务」那条先例，见 projects.mjs 的 workbenchProjectSection）。 -->
-  <button class="nav-btn" data-nav="projects">
+  <button class="nav-btn active" data-nav="projects">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
       <path d="M3.4 7.4a2 2 0 0 1 2-2h3.3l1.9 2.1h6.9a2 2 0 0 1 2 2v8.1a2 2 0 0 1-2 2H5.4a2 2 0 0 1-2-2z" />
       <path d="M3.4 10.6h17.1" stroke-linecap="round" />

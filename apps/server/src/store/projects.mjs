@@ -6,6 +6,7 @@ import path from 'node:path';
 import { db, ensureColumn, newId, nowIso } from './db.mjs';
 import { getConversation } from './conversations.mjs';
 import { getWorkflowRun } from './workflows.mjs';
+import { createGroupInTx, getGroup } from './groups.mjs';
 
 function ensureProjects() {
   db.exec(`
@@ -280,6 +281,38 @@ export function createProject({ name, root, extraRoots = [], summary = null }) {
     'INSERT INTO projects (id, name, root, extraRoots, summary, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)',
   ).run(id, name, root, JSON.stringify(extraRoots ?? []), summary, t, t);
   return getProject(id);
+}
+
+/**
+ * 建项目 = 同时建它的群（2026-12-10 用户拍板）。
+ *
+ * 群名跟项目同名，群助手由调用方选好（接口层默认选项目经理 / 第一位 PM 员工），
+ * 群成员默认包含群助手。项目与群、群与第一段会话在**同一个事务**里落库：
+ * 群失败项目也跟着回滚，绝不能出现「列表里有项目、点进去没有群」的半截状态。
+ *
+ * 返回项目、群、第一段群会话三样，前端建完直接进这段会话。
+ */
+export function createProjectWithGroup({
+  name, root, extraRoots = [], summary = null,
+  assistantPersonaId, memberIds = [],
+}) {
+  if (!assistantPersonaId) throw new Error('createProjectWithGroup: assistantPersonaId required');
+  db.exec('BEGIN');
+  try {
+    const project = createProject({ name, root, extraRoots, summary });
+    const conversation = createGroupInTx({
+      title: project.name,
+      assistantPersonaId,
+      memberIds,
+      projectId: project.id,
+    });
+    const group = getGroup(conversation.groupId);
+    db.exec('COMMIT');
+    return { project: getProject(project.id), group, conversation };
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
 }
 
 /**

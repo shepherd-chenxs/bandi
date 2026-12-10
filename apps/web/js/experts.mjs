@@ -1,7 +1,7 @@
 /* experts.mjs —— 专家库、界面插件。
  * 2026-10-22 由 app.js（15537 行单文件）拆出，原生 ESM、无打包器；逻辑逐字搬运。 */
 import { esc, savePlace, setRoute, toast } from './shell.mjs';
-import { ICON_WB_CODE, ICON_WB_SSH, api, failHtml, initial, personaAvatar, post, wireDialogHead } from './ui.mjs';
+import { ICON_WB_CODE, ICON_WB_EXPERTS, ICON_WB_SSH, api, failHtml, initial, personaAvatar, post, wireDialogHead } from './ui.mjs';
 import { load, setNav } from './state.mjs';
 import { breadcrumb, headRow } from './connectors.mjs';
 import { askText, confirmDo } from './machine.mjs';
@@ -20,9 +20,9 @@ import { registerUp } from './navstack.mjs';
    上一层就是宫格 —— 与桌面面包屑第一段同一个去处。 */
 registerUp('remote', () => setNav('plugins'));
 registerUp('plugin', () => setNav('plugins'));
-/* 专家库（2026-12-05）：rail 上那颗撤了，它现在是**通讯录的子页**（通讯录 ＋ › 添加员工
-   跳过来）。所以"上一层"是通讯录，桌面面包屑第一段、手机返回键都由这一行兜住。 */
-registerUp('experts', () => setNav('contacts'));
+/* 专家库（2026-12-10）：通讯录一级入口收掉后，改从**工作台宫格**的「专家库」磁贴进。
+   所以"上一层"是工作台，桌面面包屑第一段、手机返回键都由这一行兜住。 */
+registerUp('experts', () => setNav('plugins'));
 import { applySource, calcVars } from './plugin-data.mjs';
 
 
@@ -207,7 +207,7 @@ export function paintExperts() {
   if (S.experts === null) {
     $('expertsView').innerHTML = `
       <div class="detail-head head-row"><div class="head-title">${breadcrumb([
-        { label: '通讯录', to: 'contacts' }, { label: '专家库' },
+        { label: '工作台', to: 'workbench' }, { label: '专家库' },
       ])}</div></div>
       <div class="detail-body">
         <div class="empty" style="padding:36px 12px">
@@ -223,7 +223,7 @@ export function paintExperts() {
 
   $('expertsView').innerHTML = `
     <div class="detail-head head-row"><div class="head-title">${breadcrumb([
-      { label: '通讯录', to: 'contacts' }, { label: '专家库' },
+      { label: '工作台', to: 'workbench' }, { label: '专家库' },
     ])}</div>
       <div class="expert-search"><input id="expertSearch" placeholder="搜花名 / 岗位 / 技能" value="${esc(expertQ)}" /></div>
     </div>
@@ -725,10 +725,24 @@ export function renderWorkbenchGrid() {
     })
     .join('');
 
+  /*
+   * 「团队」区（2026-12-10）：通讯录一级入口收掉后，添加员工 / 专家库只剩这一处入口。
+   * 跟「研发」一样是**平台内置**的一组，不依赖插件；手机上也留着 —— 那是唯一能招人的地方。
+   */
+  const teamSection = `<div class="wb-sec">团队</div>
+    <div class="wb-grid">${wbCard(
+      'wb-tint',
+      ICON_WB_EXPERTS,
+      '专家库',
+      '挑岗位专家添加进班底',
+      'data-wb-experts',
+      wbIcoStyle('团队'),
+    )}</div>`;
+
   $('pluginView').classList.remove('kb-page'); // 宫格是长页面，按普通滚动
   $('pluginView').innerHTML = `
     <div class="detail-head head-row"><div class="head-title"><b>工作台</b></div></div>
-    <div class="detail-body wb-page">${pluginSections}${workbenchProjectSection({ withTasks: onPhone, withProjects: onPhone })}${
+    <div class="detail-body wb-page">${pluginSections}${teamSection}${workbenchProjectSection({ withTasks: onPhone, withProjects: onPhone })}${
       gridLite ? (phoneSchedules ? workbenchAutoSection({ schedulesOnly: true }) : '') : workbenchAutoSection()
     }${gridLite ? '' : workbenchFlowSection()}${
       broken.length
@@ -792,6 +806,10 @@ export function renderWorkbenchGrid() {
       const open = el.dataset.wbSettings === 'remote' ? openRemotePage() : openCodeRepoPage();
       open.catch((e) => toast(e.message, 'error'));
     };
+  });
+  // 团队 › 专家库（2026-12-10）：通讯录入口收掉后的唯一招人入口
+  view.querySelector('[data-wb-experts]')?.addEventListener('click', () => {
+    setNav('experts');
   });
 }
 

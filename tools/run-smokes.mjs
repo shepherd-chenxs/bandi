@@ -153,6 +153,9 @@ const RUN = [
   // 项目主页聚合（2026-12-04/05）：一次给全统计、明细不下发、实例三档按实例互斥、
   // 定时任务只收挂在本项目的；实例总览带 projectId/status 筛选与 templateName。
   'apps/server/src/smoke-project-overview.mjs',
+  // 项目页改版（2026-12-10）：会话可挂项目、派活取会话默认项目且显式优先、
+  // 不存在的项目当场拒（E1055）；建项目自动建群的端到端在 PR 描述里另验。
+  'apps/server/src/smoke-project-conv.mjs',
   'apps/server/src/smoke-repo-cards.mjs',
   'apps/server/src/smoke-repo-patrol.mjs',
   'apps/server/src/smoke-run-events.mjs',

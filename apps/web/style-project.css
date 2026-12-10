@@ -1,0 +1,121 @@
+/* style-project.css —— 项目页（2026-12-10 改版：左栏项目分组 + 会话）。
+ *
+ * 只放这一页新增的类（pj-tree / pj-grp-* / pj-sess-* / pj-pick-* / pj-home），
+ * 复用的是全站的 --hover / --sel / --chip / --line / --dim / --text 一套变量。
+ * 载入顺序在 style.css 之后、mobile.css 之前（见 index.html 的 link 注释）——
+ * 手机端这一版没改，规则也都在 body.mb-narrow 之外，不会打架。
+ */
+
+/* ---------------- 左栏：项目分组 + 会话 ---------------- */
+
+.pj-tree { padding: 2px 8px 18px; }
+
+/* 组与组之间只留 2px：组头自己带内边距，留多了整列会散成一堆独立的块 */
+.pj-grp + .pj-grp { margin-top: 2px; }
+
+.pj-grp-head {
+  display: flex; align-items: center; gap: 5px;
+  padding: 7px 6px 7px 8px; border-radius: 8px;
+  cursor: pointer; user-select: none;
+}
+.pj-grp-head:hover { background: var(--hover); }
+/* 未归属那一组是"回收站"性质的：不抢眼，组名用灰的 */
+.pj-grp-head.is-loose .pj-grp-name { color: var(--dim); font-weight: 500; }
+
+/* 折叠箭头：收起时朝右，展开时转 90°（跟文件树一个观感） */
+.pj-chev {
+  width: 12px; height: 12px; flex: 0 0 auto;
+  fill: none; stroke: var(--dim); stroke-width: 1.6;
+  stroke-linecap: round; stroke-linejoin: round;
+  transition: transform .12s ease;
+}
+.pj-grp.open > .pj-grp-head .pj-chev { transform: rotate(90deg); }
+
+.pj-grp-name {
+  min-width: 0; font-size: 13px; font-weight: 600; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* 组名后面那枚「内置」：沿用通讯录那套小签长相，但那边选择器是 `.item .line1 b .b-inline`，
+   树里没有 .item/.line1 这些祖辈 —— 不补这条就会退化成一行普通灰字（预览里看得很清楚）。 */
+.pj-grp-head .b-inline {
+  flex: 0 0 auto; margin-left: 1px;
+  font-style: normal; font-weight: 400; font-size: 10.5px; color: var(--dim);
+  border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; line-height: 1.6;
+}
+
+/* 会话条数：只在 >0 时有内容（为 0 时模板给的是空串，不占位） */
+.pj-grp-n { flex: 0 0 auto; margin-left: auto; font-size: 11px; color: var(--dim); }
+
+/* 组头右缘两颗钮：平时隐着，悬停组头才浮出来 —— 组名长的时候不该被两颗钮挤掉 */
+.pj-grp-btn {
+  flex: 0 0 auto; width: 20px; height: 20px; padding: 0;
+  display: grid; place-items: center;
+  border: 0; border-radius: 6px; background: none;
+  color: var(--dim); font-size: 14px; line-height: 1;
+  opacity: 0; transition: opacity .12s, background .12s;
+}
+.pj-grp-head:hover .pj-grp-btn,
+.pj-grp-btn:focus-visible { opacity: 1; }
+.pj-grp-btn:hover { background: var(--chip); color: var(--text); }
+/* 有会话条数时，两颗钮要贴在条数右边；没有条数时它们自己把剩余空间吃掉 */
+.pj-grp-head .pj-grp-n + .pj-grp-btn { margin-left: 0; }
+.pj-grp-head .pj-grp-n:empty + .pj-grp-btn { margin-left: auto; }
+
+/* 会话行：缩进一级，跟组头错开半个字宽（一眼看出从属关系） */
+.pj-sess-list { padding: 1px 0 5px 15px; }
+.pj-sess {
+  display: flex; align-items: center; gap: 6px;
+  padding: 6px 8px 6px 10px; border-radius: 7px;
+  cursor: pointer; position: relative;
+}
+.pj-sess:hover { background: var(--hover); }
+.pj-sess.active { background: var(--sel); }
+.pj-sess-t {
+  flex: 1 1 auto; min-width: 0;
+  font-size: 12.5px; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pj-sess.active .pj-sess-t { font-weight: 500; }
+/* 群 / 工单的小签：只说明"这段是什么"，不参与点选，所以压得很轻 */
+.pj-sess-tag {
+  flex: 0 0 auto; font-style: normal; font-size: 10px; line-height: 1.5;
+  color: var(--dim); border: 1px solid var(--line); border-radius: 4px; padding: 0 3px;
+}
+.pj-sess-empty { padding: 6px 10px 8px; font-size: 12px; color: var(--dim); }
+
+/* ---------------- 右栏空态（没选会话那一屏） ---------------- */
+
+/* .blank 是全站空态（居中、灰字）；这一屏多两颗动作按钮，别让它们也变成灰的 */
+.pj-home .blank-title { max-width: 22em; }
+.pj-home .blank-sub { opacity: .8; }
+.pj-home-acts { margin-top: 18px; display: flex; align-items: center; gap: 10px; }
+
+/* ---------------- 「开一段会话」挑人弹窗 ---------------- */
+
+.pj-pick-hint {
+  font-size: 12px; color: var(--dim); line-height: 1.7; margin: 2px 0 10px;
+}
+.pj-pick-hint code {
+  font-family: inherit; font-size: 11.5px;
+  background: var(--chip); border-radius: 4px; padding: 1px 4px;
+  word-break: break-all;
+}
+/* 人可能很多：列表自己滚，弹窗高度不跟着长 */
+.pj-pick-list {
+  display: flex; flex-direction: column; gap: 2px;
+  max-height: min(52vh, 420px); overflow: auto;
+  margin: 0 -4px; padding: 2px 4px;
+}
+.pj-pick-row {
+  display: flex; align-items: baseline; gap: 8px;
+  width: 100%; padding: 8px 10px;
+  border: 0; border-radius: 8px; background: none;
+  color: var(--text); text-align: left; cursor: pointer;
+}
+.pj-pick-row:hover { background: var(--hover); }
+.pj-pick-row:disabled { opacity: .5; cursor: default; }
+.pj-pick-row b { font-size: 13px; font-weight: 500; flex: 0 0 auto; }
+.pj-pick-row span {
+  min-width: 0; font-size: 12px; color: var(--dim);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}

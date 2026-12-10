@@ -340,10 +340,9 @@ $('listBody').addEventListener(
 /* ---------------------------------------------------------------- ③ 底部导航 */
 
 /*
- * 四 tab：工作台 / 通讯录 / 会话 / 我的 —— 映射 setNav('plugins' | 'contacts' | 'messages' | 'me')。
- * 「通讯录」是 2026-11 移动端增量加的第 4 个 tab（手机上找人聊天，主流手机 App 的通行结构）：
- * 高亮同步机制不用改 —— 桌面左栏本就有 data-nav="contacts" 的导航按钮，
- * setNav('contacts') 会把它点亮，syncTabs 按 .nav-btn.active 对齐自然命中新 tab。
+ * 四 tab：工作台 / 项目 / 任务 / 我的 —— 映射 setNav('plugins' | 'projects' | 'tasks' | 'me')。
+ * 2026-12-10：消息 / 通讯录入口收掉，空出的两格换成项目 / 任务（跟桌面一级栏对齐）。
+ * 高亮同步机制不变：setNav 点亮桌面 rail 上对应的 data-nav，syncTabs 按 .nav-btn.active 对齐。
  *
  * 信箱（2026-11-11）**不进 tab 栏**：用户拍板把入口放到「我的」页（settings.mjs 的 openMe，
  * 窄屏才画那一行），tab 栏保持四颗。这里只留注释说明来过又撤掉的那一版 ——
@@ -364,13 +363,13 @@ tabbar.innerHTML = `
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="3" width="7.6" height="7.6" rx="2"/><rect x="13.4" y="3" width="7.6" height="7.6" rx="2"/><rect x="3" y="13.4" width="7.6" height="7.6" rx="2"/><rect x="13.4" y="13.4" width="7.6" height="7.6" rx="2"/></svg>
     <span>工作台</span>
   </button>
-  <button type="button" class="mb-tab" data-tab="contacts">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.9-3.2 3-5 5.5-5s4.6 1.8 5.5 5"/><circle cx="16.8" cy="9.4" r="2.5"/><path d="M15.7 14.9c2.4.3 4.2 1.9 4.9 4.6"/></svg>
-    <span>通讯录</span>
+  <button type="button" class="mb-tab" data-tab="projects">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3.4 7.4a2 2 0 0 1 2-2h3.3l1.9 2.1h6.9a2 2 0 0 1 2 2v8.1a2 2 0 0 1-2 2H5.4a2 2 0 0 1-2-2z"/><path d="M3.4 10.6h17.1" stroke-linecap="round"/></svg>
+    <span>项目</span>
   </button>
-  <button type="button" class="mb-tab" data-tab="messages">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 5.5h16v10H9l-5 4z"/></svg>
-    <span>会话</span>
+  <button type="button" class="mb-tab" data-tab="tasks">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4.4" width="16" height="15.6" rx="2.4"/><path d="M8.2 9.6l1.5 1.5 2.8-2.8"/><path d="M8.2 15.4l1.5 1.5 2.8-2.8"/></svg>
+    <span>任务</span>
   </button>
   <!-- 「我的」= 人形轮廓（2026-11 第二版）：原来是"圆 + 八条放射线"，那是**亮度/太阳**
        的图形语言，图标下面还写着「我的」—— 第一眼会被读成"切换主题"。

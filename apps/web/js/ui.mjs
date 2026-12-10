@@ -160,6 +160,9 @@ export const ICON_WB_CODE =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m8.6 7.6-4.6 4.4 4.6 4.4M15.4 7.6l4.6 4.4-4.6 4.4M13.4 5.4l-2.8 13.2"/></svg>';
 
 
+export const ICON_WB_EXPERTS =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8.2" r="3.3"/><path d="M3.4 19.2c0-3 2.5-5.2 5.6-5.2s5.6 2.2 5.6 5.2"/><circle cx="17.2" cy="9.4" r="2.4"/><path d="M15.8 19.2c0-2.2 1-3.7 2.8-4.2"/></svg>';
+
 export const ICON_WB_SSH =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="7" rx="1.8"/><rect x="3.5" y="13" width="17" height="7" rx="1.8"/><path d="M6.8 7.5h.01M6.8 16.5h.01"/></svg>';
 

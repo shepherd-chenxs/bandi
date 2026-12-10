@@ -3,7 +3,7 @@
 import { setNav } from './state.mjs';
 import { openSettings } from './settings.mjs';
 import { openWorkflows } from './workflows.mjs';
-import { openProjectDetail, openProjectsPage, openTaskBoard, openTaskCardPage } from './projects.mjs';
+import { openProjectDetail, openProjectsPage, openProjConversation, openTaskBoard, openTaskCardPage } from './projects.mjs';
 import { openDesigner, openFlowRun } from './flowpages.mjs';
 import { openSchedules, openSkill, openCodeRepoPage } from './skills.mjs';
 import { openConversation, openDetail } from './chat.mjs';
@@ -127,6 +127,8 @@ export function readPlace() {
 
 
 /* ---------------------------------------------------------------- 路由 */
+/* 默认落点（2026-12-10）：消息 / 通讯录一级入口收掉后，没有位置记录时落到项目页，
+   而不是一个 rail 上已经没有按钮的「消息」页。 */
 /**
  * **所有页面的唯一注册表**：view 名字 → 打开它的函数（参数从 route 里取）。
  *
@@ -216,6 +218,14 @@ export const ROUTES = {
     // 手机底部 tab 没有项目，见 projects.mjs 的 pjNav）。这里不再写死 setNav('plugins')。
     return openProjectsPage();
   },
+  /* 项目页里打开的一段会话（2026-12-10 改版）：
+     跟 `conversation` 分开记，是为了**刷新后还回项目页**（左栏项目分组 + 右栏这段聊天），
+     而不是被扔回消息列表 —— 那两处是同一个聊天面板的两种来路。 */
+  projConv: ({ id } = {}) => {
+    return openProjConversation(id);
+  },
+  // 项目群设置：刷新后仍回项目树里的群详情，不回通讯录。
+  projGroup: ({ id } = {}) => openGroupDetail(id, { fromProject: true }),
   project: ({ id } = {}) => {
     return openProjectDetail(id);
   },
@@ -251,10 +261,10 @@ export const ROUTES = {
  * 恢复位置、以后可能的链接直达，都走它 —— 别在各处再写"如果 nav 是 X 就开 Y"的分支。
  */
 export function openRoute(route) {
-  const r = route && typeof route === 'object' && typeof route.view === 'string' ? route : { view: 'messages' };
+  const r = route && typeof route === 'object' && typeof route.view === 'string' ? route : { view: 'projects' };
   const open = ROUTES[r.view];
   if (!open) {
-    setNav('messages');
+    setNav('projects');
     return Promise.resolve();
   }
   return Promise.resolve(open(r));
@@ -290,12 +300,12 @@ export async function restorePlace() {
   // 「只看我的 / 全量」：没存过（老位置记录）就按默认「只看我的」
   if (typeof p?.kbMine === 'boolean') S.kbMine = p.kbMine;
   const route = p?.route && typeof p.route.view === 'string' ? p.route : null;
-  if (!route) return setNav('messages');
+  if (!route) return setNav('projects');
   try {
     await openRoute(route);
   } catch {
-    // 位置重建失败就算了，停在消息页也挺好
-    setNav('messages');
+    // 位置重建失败就算了，停在项目页（收掉消息入口后的默认落点）
+    setNav('projects');
   }
 }
 

@@ -210,7 +210,8 @@ export function setNav(nav, opts = {}) {
   // 否则看着像"哪儿都没选中"。
   // 专家库同理（2026-12-05）：rail 上那颗撤了，改成从通讯录 ＋ ›「添加员工」进去 ——
   // 它现在**是通讯录的子页**，高亮跟着落在「通讯录」上；否则整条 rail 一个都不亮。
-  const hl = nav === 'workflows' ? 'plugins' : nav === 'experts' ? 'contacts' : nav;
+  // 专家库的入口 2026-12-10 从通讯录挪到工作台（通讯录一级入口已收掉），高亮跟着落在「工作台」
+  const hl = nav === 'workflows' || nav === 'experts' ? 'plugins' : nav;
   document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.nav === hl));
   setListTitle(
     nav === 'messages' ? '消息'
