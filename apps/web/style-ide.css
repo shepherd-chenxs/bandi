@@ -267,6 +267,7 @@ body.mb-narrow .plg-detail-head .head-actions .gr-act span { display: none; }
 .gr-pr-title b { font-family: ui-monospace, monospace; font-size: 12.5px; font-weight: 400; color: var(--accent); margin-right: 2px; }
 .gr-pr-title .pill { margin-left: 6px; }
 .gr-pr-title .pill.bad { color: var(--bad); }
+.gr-pr-title .pill.ok { color: var(--ok); border-color: var(--ok); }
 /* 分支 refs 从独立一列挪到 PR 标题下面（2026-11-20 用户："分支这一栏不要了，直接放到 PR 下面"） */
 .gr-pr-refs { font-family: ui-monospace, monospace; font-size: 11.5px; color: var(--dim); margin-top: 2px;
               overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -312,6 +313,8 @@ button.gr-pr-check:hover { background: var(--side); }
 .gr-pr-cta b { white-space: nowrap; } /* 分支名不和前后文字拆到两行 */
 .gr-pr-cta.dim { color: var(--dim); }
 .gr-pr-cta .mini { margin-left: auto; }
+.gr-pr-cta.ok { color: var(--ok); }
+.gr-pr-done-tag { font-size: 11.5px; color: var(--dim); white-space: nowrap; }
 .gr-cell-ops .mini[disabled] { opacity: .45; cursor: not-allowed; }
 
 /* 「与 base 比较」弹窗（2026-10-30：从「分支管理」里抽出来，右键分支 → 比较）：
@@ -626,13 +629,17 @@ button.gr-pr-check:hover { background: var(--side); }
                  animation: rp-ring 1.8s ease-out infinite; pointer-events: none; }
 @keyframes rp-ring { 0% { opacity: .6; transform: scale(.55); }
                      70%, 100% { opacity: 0; transform: scale(1.55); } }
+/* 2026-12-10 二改：扫光整块撤掉，恢复左侧呼吸点（用户："扫光效果去掉。还是改回前面
+   加呼吸灯的点"）—— 一直在动的是点，文字保持纯色，不闪。 */
 /* 日志槽：原来定高 20px + 隐藏溢出（单行设计的本体）。2026-12-09 用户要求不再限制成一行 ——
    高度随内容走，长命令自然换行完整露出来；overflow 仍隐藏（换成多行后上滑动画要靠它裁切，
    min-height 保住单行时的高度，胶囊不塌）。 */
 .rp-log { display: flex; align-items: center; flex: 1 1 auto; min-width: 0;
           min-height: 20px; overflow: hidden; }
-/* 长命令常常没有空格（PowerShell 一段段拼出来），anywhere 才断得开，否则整行顶着不换 */
-.rp-phase { min-width: 0; white-space: normal; overflow-wrap: anywhere;
+/* 中间态只有一行（2026-12-10 用户对齐 TRAE）：长命令不再折成五六行，单行省略号，
+   完整内容留在 title / 收尾明细里 */
+.rp-phase { flex: 1 1 auto; min-width: 0; display: block;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
             color: var(--text); font-weight: 500; }
 .rp-phase.rp-roll { animation: rp-roll .2s cubic-bezier(.22,.68,.36,1); }
 @keyframes rp-roll { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
@@ -768,6 +775,9 @@ button.gr-pr-check:hover { background: var(--side); }
 .bubble a { color: var(--link); }
 .bubble hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
 .bubble strong { color: var(--text); font-weight: 600; }
+/* @数字员工：蓝色强调（2026-12-10 用户）—— 跟正文链接同一档蓝，稍微加一点字重，
+   在员工平铺正文和自己的气泡里都能一眼认出来 */
+.md-at { color: var(--link); font-weight: 600; }
 
 /* 底部留白收窄：这里是 composer 下内边距 + 边框 + input-wrap 下内边距 三段叠出来的，
    原来是 12+1+8=21px，看着输入框离窗口底太远。

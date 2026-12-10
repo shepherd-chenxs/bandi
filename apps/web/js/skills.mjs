@@ -1395,7 +1395,9 @@ export async function renderGitRepos(root = $('pluginView')) {
       return;
     }
     try {
-      state = (await api(`/api/git/repos/${encodeURIComponent(repo.id)}/changes`)).state;
+      /* fetch=1：先拉远端再算 ahead（2026-12-10），PR 在 GitHub 合并后本地 origin/main 不会自己动，
+         不拉就一直显示旧「领先 N」。合并后这里应回到「领先 0 / 与 main 一致」。 */
+      state = (await api(`/api/git/repos/${encodeURIComponent(repo.id)}/changes?fetch=1`)).state;
     } catch {
       /* 读不到本地状态就不画 CTA，PR 列表照常显示 */
     }
@@ -1403,8 +1405,13 @@ export async function renderGitRepos(root = $('pluginView')) {
 
     const base = state?.base || repo.defaultBranch || 'main';
     const cur = state?.branch || '';
-    const mine = prs.find((p) => p.headRef && p.headRef === cur);
-    if (mine) createWhy = '当前分支已经有 PR —— 去下面「PR 列表」看';
+    /* 当前分支的 PR 要分「开着的」和「已了结的」：
+       · openMine：还有待合的 PR → 给「已有 PR」提示，不亮建 PR；
+       · terminalMine：这条分支的 PR 已合并/已关闭 → 显式终态，绝不再落到「还没有 PR」 */
+    const openMine = prs.find((p) => p.headRef && p.headRef === cur && (p.state ?? 'open') === 'open');
+    const terminalMine = prs.find((p) => p.headRef && p.headRef === cur && (p.state === 'merged' || p.state === 'closed'));
+    const mine = openMine;
+    if (openMine) createWhy = '当前分支已经有 PR —— 去下面「PR 列表」看';
 
     /*
      * gate 一句话（2026-10-30 用户："检查改成状态。有未开始、进行中、未通过"）：
@@ -1469,12 +1476,15 @@ export async function renderGitRepos(root = $('pluginView')) {
     const rowHtml = (p) => {
       const why = blockReason(p);
       const isMine = p.headRef && p.headRef === cur;
+      const isTerminal = p.state === 'merged' || p.state === 'closed';
       return `<div class="gr-pr-tr">
           <div class="gr-pr-c1">
             <div class="gr-pr-title"><b>#${p.number}</b> <a class="gr-pr-title-link" href="${esc(p.url)}"
                   target="_blank" rel="noreferrer" title="在 GitHub 上打开这个 PR">${esc(p.title)}</a>
               ${p.draft ? '<span class="pill">草稿</span>' : ''}
               ${isMine ? '<span class="pill">当前分支</span>' : ''}
+              ${p.state === 'merged' ? '<span class="pill ok">已合并</span>' : ''}
+              ${p.state === 'closed' ? '<span class="pill bad">已关闭</span>' : ''}
               ${/* 已关联卡 = 能点的（2026-10-29 用户："既然关联了任务卡，要能跳转过去"）*/ ''}
               ${p.taskId ? `<button type="button" class="pill gr-pr-task" data-pr-task="${esc(p.taskId)}"
                     title="打开关联的任务卡">已关联卡</button>` : ''}
@@ -1483,16 +1493,20 @@ export async function renderGitRepos(root = $('pluginView')) {
             <div class="gr-pr-refs" title="${esc(p.headRef || '?')} → ${esc(p.baseRef || '?')}">${esc(p.headRef || '?')} → ${esc(p.baseRef || '?')}</div>
           </div>
           <div class="gr-pr-who">${esc(p.author || '?')}</div>
-          <div class="gr-pr-c4">${checkPill(p)}</div>
+          <div class="gr-pr-c4">${isTerminal
+            ? (p.state === 'merged' ? '<span class="gr-pr-check ok">已合并</span>' : '<span class="gr-pr-check bad">已关闭</span>')
+            : checkPill(p)}</div>
           <div class="gr-pr-c5">
             <!-- 合并按钮钉在最后一列（2026-10-29 用户："按钮放右边"）；
                  检查未通过时左边多一颗「处理」（2026-10-30 用户："加一个处理按钮，点击建卡修复"）——
                  走同一个 data-pr-gate：点开建卡弹窗（选处理人 → 确定建卡） -->
-            ${p.checks?.state === 'failure'
-              ? `<button type="button" class="mini auto" data-pr-gate="${p.number}" title="检查没过 —— 选个处理人，建一张任务卡去修">处理</button>`
-              : ''}
+            ${isTerminal
+              ? '<span class="gr-pr-done-tag">已了结</span>'
+              : `${p.checks?.state === 'failure'
+                  ? `<button type="button" class="mini auto" data-pr-gate="${p.number}" title="检查没过 —— 选个处理人，建一张任务卡去修">处理</button>`
+                  : ''}
             <button type="button" class="mini auto ${why ? '' : 'primary'}" data-pr-merge="${p.number}"
-                    ${why ? `disabled title="${esc(why)}"` : ''}>合并</button>
+                    ${why ? `disabled title="${esc(why)}"` : ''}>合并</button>`}
           </div>
         </div>`;
     };
@@ -1526,7 +1540,23 @@ export async function renderGitRepos(root = $('pluginView')) {
      *       没提交只有脏文件 → 引导先提交。
      */
     let cta = '';
-    if (!mine) {
+    if (terminalMine && !mine) {
+      /*
+       * 当前分支的 PR 已经了结（2026-12-10 实报）：以前这里会落到「还没有 PR + 领先 N」，
+       * 让人以为没建过 PR、没合并。现在明确报终态 —— 已合并就写「已合并进 base」，
+       * 已关闭就写「已关闭（未合并）」，都不再给「建 PR」的误导性 CTA。
+       */
+      const toBase = terminalMine.baseRef || base;
+      const isMerged = terminalMine.state === 'merged';
+      const sameAsBase = state?.ahead === 0;
+      createWhy = isMerged
+        ? `当前分支的 PR #${terminalMine.number} 已合并进 ${toBase}，不用再建 PR`
+        : `当前分支的 PR #${terminalMine.number} 已关闭（未合并），要重做请从最新 ${toBase} 拉新分支`;
+      const tail = isMerged
+        ? `已合并进 <b>${esc(toBase)}</b>${sameAsBase ? `，与 ${esc(toBase)} 一致（领先 0）` : ''} —— 不用再建 PR`
+        : '已关闭（未合并）—— 如要重做，请从最新 base 拉一条新分支';
+      cta = `<div class="gr-pr-cta ${isMerged ? 'ok' : 'dim'}">当前分支 <b>${esc(cur)}</b> 的 PR <b>#${terminalMine.number}</b> ${tail}。</div>${renderCommitList(state)}`;
+    } else if (!mine) {
       if (cur && cur !== base) {
         const ahead = state?.ahead;
         if ((ahead ?? 0) > 0) {
@@ -1584,6 +1614,7 @@ export async function renderGitRepos(root = $('pluginView')) {
     if (head?.isConnected) {
       const parts = [];
       if (aheadCount > 0) parts.push(`领先 ${aheadCount}`);
+      else if (terminalMine && terminalMine.state === 'merged') parts.push(`与 ${base} 一致`);
       if (prs.length > 0) parts.push(`${prs.length} 条 PR`);
       head.textContent = parts.join(' · ');
     }

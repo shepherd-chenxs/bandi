@@ -616,6 +616,27 @@ try {
     check('GET /prs 列出开着的 PR（number/url/author/headSha）', l1.status === 200 && l1.b.prs?.[0]?.number === 77 && /github\.test/.test(l1.b.prs[0].url) && !!l1.b.prs[0].headSha, JSON.stringify(l1.b.prs?.[0]));
     check('没挂在卡上的 PR taskId=null', l1.b.prs?.[0]?.taskId === null, String(l1.b.prs?.[0]?.taskId));
 
+    /* 2026-12-10：当前分支的 PR 已合并（不在 open 列表里）也要能显示终态，不能落到「还没有 PR」 */
+    gh.seed('smoke/demo', { number: 126, title: '已合并的改动', head: pushed.branch, base: 'main', state: 'merged' });
+    const lMerged = await req(`/api/git/repos/${id}/prs`);
+    const mineMerged = lMerged.b.prs?.find((p) => p.number === 126);
+    check('当前分支已合并的 PR 也出现在列表里（state=merged，不再是空清单）', lMerged.status === 200 && mineMerged?.state === 'merged' && mineMerged?.headRef === pushed.branch, JSON.stringify(mineMerged ?? lMerged.b.prs?.map((p) => ({ n: p.number, s: p.state }))));
+    check('/prs 附带当前分支名（前端据此认这条分支的终态）', lMerged.b.branch === pushed.branch, String(lMerged.b.branch));
+    const chFetched = await req(`/api/git/repos/${id}/changes?fetch=1`);
+    check('/changes?fetch=1 先拉远端再算 ahead，仍返回状态（拉取失败也不挂）', chFetched.status === 200 && typeof chFetched.b.state?.ahead === 'number', String(chFetched.status));
+    /* 同一分支旧已合并 + 新开启：两条都要在，开启的那条 state=open（前端据此不误判终态） */
+    gh.seed('smoke/demo', { number: 127, title: '同分支新 PR', head: pushed.branch, base: 'main', state: 'open' });
+    const lBoth = await req(`/api/git/repos/${id}/prs`);
+    const olds = (lBoth.b.prs ?? []).filter((p) => p.headRef === pushed.branch);
+    check('同分支「已合并 + 开启」两条都在、开启那条 state=open', olds.some((p) => p.number === 126 && p.state === 'merged') && olds.some((p) => p.number === 127 && p.state === 'open'), JSON.stringify(olds.map((p) => ({ n: p.number, s: p.state }))));
+    {
+      const arr = gh.pulls.get('smoke/demo');
+      for (const n of [126, 127]) {
+        const idx = arr.findIndex((p) => p.number === n);
+        if (idx >= 0) arr.splice(idx, 1);
+      }
+    }
+
     /* ---------------- ⑦ HTTP：从任务卡建 PR ---------------- */
     console.log('\n⑦ HTTP：卡上建 PR → 提交推送 + 建出来 + 自动挂回这张卡');
     const project = store.createProject({ name: '冒烟仓库项目', root: work });
