@@ -1613,6 +1613,8 @@ export async function listOpenPulls(repo) {
     mergeable: typeof p.mergeable === 'boolean' ? p.mergeable : null,
     mergeableState: p.mergeable_state ?? null,
     updatedAt: p.updated_at ?? null,
+    // 列表里全是 open（只查 state=open）；显式带上 state，前端认「当前分支 PR 是否开着」
+    state: 'open',
   }));
 }
 
@@ -2101,9 +2103,21 @@ async function resolveBase(row, askedBase) {
  * `ahead` 可能为 null —— 本地还没有 `origin/<base>` 这个引用（刚接入没同步过），
  * 这时候不能报"0 个提交领先"（那是假话），要报"不知道"并让人先「更新项目」拉一次。
  */
-export async function workState(row) {
+export async function workState(row, { fetch = false } = {}) {
   const cwd = row.localPath;
   if (!isGitRepo(cwd)) throw new Error(`本地目录不是 git 仓库（没有 .git）：${cwd}`);
+  /*
+   * fetch=true 时先拉一次远端（2026-12-10 实报）：ahead 一直拿本地缓存的 origin/<base> 算，
+   * PR 在 GitHub 上合并后本地引用还停在旧位置，于是「领先 N」一直不消。拉完再比才是远端真实差异。
+   * 拉取失败不挡读状态（离线/没网也能看本地事实），只跳过不刷新；界面重试即可。
+   */
+  if (fetch && row.localPath) {
+    try {
+      await gitIn(cwd, [...gitAuthArgs(), 'fetch', '--prune', 'origin'], { timeoutMs: GIT_PUSH_MS });
+    } catch {
+      /* 拉不到就按现有本地引用算，不把整个状态读取拖挂 */
+    }
+  }
   /*
    * 这里的 git 调用**必须并发**（2026-11-20 实测 + 改）。
    *
@@ -2522,6 +2536,44 @@ export async function createPull(repo, { head, base, title, body = '', draft = f
 /** 列一个仓库开着的 PR（建 PR 弹窗与合并入口共用；上限 30 条，走的是 `listOpenPulls`） */
 export async function listPullsForRepo(repo) {
   return listOpenPulls(repo);
+}
+
+/**
+ * 列某条分支上所有状态的 PR（open / merged / closed），按最近更新在前。
+ *
+ * 为什么要这条（2026-12-10 实报）：合并请求面板只查 state=open，PR 一合并就从列表消失，
+ * 前端 prs=[] 就落到「还没有 PR」空态 —— 连「已合并」都体现不出来。合并/关闭的终态得靠
+ * state=all&head= 单独补查一次，才能识别「这条分支的 PR 已经合了 / 关了」。
+ */
+export async function listPullsForHead(repo, branch) {
+  const owner = String(repo ?? '').split('/')[0];
+  const b = String(branch ?? '').trim();
+  if (!owner || !b) return [];
+  const list = await ghFetch(
+    repoApiPath(repo, `/pulls?state=all&head=${encodeURIComponent(`${owner}:${b}`)}&per_page=10&sort=updated&direction=desc`),
+  );
+  return (Array.isArray(list) ? list : []).map((p) => ({
+    number: Number(p.number),
+    title: String(p.title ?? ''),
+    url: p.html_url ?? `https://github.com/${repo}/pull/${p.number}`,
+    author: p.user?.login ?? '',
+    draft: !!p.draft,
+    headSha: p.head?.sha ?? null,
+    baseRef: p.base?.ref ?? null,
+    headRef: p.head?.ref ?? null,
+    mergeable: typeof p.mergeable === 'boolean' ? p.mergeable : null,
+    mergeableState: p.mergeable_state ?? null,
+    updatedAt: p.updated_at ?? null,
+    state: p.merged_at ? 'merged' : p.state === 'open' ? 'open' : 'closed',
+    mergedAt: p.merged_at ?? null,
+  }));
+}
+
+/** 当前所在分支名（读本地 HEAD；detached / 非仓库返回 null）。给 PR 面板补查当前分支终态用 */
+export async function currentBranch(row) {
+  if (!row?.localPath || !isGitRepo(row.localPath)) return null;
+  const r = await gitIn(row.localPath, ['symbolic-ref', '--short', '-q', 'HEAD']);
+  return r.code === 0 && r.out ? r.out : null;
 }
 
 /** 合完删源分支（可选，对应 `gh pr merge --delete-branch`）；失败不谎报成功 */
