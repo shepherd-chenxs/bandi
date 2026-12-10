@@ -20,7 +20,8 @@ import { fmtElapsed } from './run-progress.mjs';
 import { $, S, statusText } from './core.mjs';
 import { registerLayer, registerUp } from './navstack.mjs';
 // 项目主页的「群」分区直接开群聊（groups.mjs 不反过来依赖本模块，静态引是安全的）
-import { openGroupDetail } from './groups.mjs';
+// gidOf：项目页改版（2026-12-10）按项目归会话时，群会话要拿群 id 去 groups 里查关联项目
+import { gidOf, openGroupDetail } from './groups.mjs';
 
 
 
@@ -108,92 +109,320 @@ async function deleteProject(p) {
   }
 }
 
+/* ------------------------------------------------------ 项目页（2026-12-10 改版）
+ *
+ * 用户口径（两张截图 + 原话）：「左边是项目分组，分组下面是会话，右边是聊天框」——
+ * 就是现在 agent 类工具的通用形态。改版前这一页是「左栏项目清单 / 右边四张统计卡」的
+ * 主从页：项目只是个 CRUD 对象，跟谁聊过什么得回「消息」里翻。
+ *
+ * 现在：
+ *   · 左栏 = **项目分组**（可折叠），每组下面挂这个项目的会话（含群会话、工单会话）；
+ *     组头右缘两颗钮：＋ 在这个项目里开一段会话、⋯ 概览 / 任务看板 / 编辑 / 删除；
+ *   · 右栏 = **聊天**，复用消息页那一整套（#chatView，一行没改）；
+ *   · 统计卡那页（任务 / 流程实例 / 群 / 定时任务）没删，收进组的「⋯ › 项目概览」——
+ *     它是"入口页"，本来就该按需进去，而不是占着右栏正中。
+ *
+ * 会话怎么归到项目：
+ *   · 1:1 / 工单会话看 `conversations.projectId`（工单自带；1:1 是这次改版新建时写进去的）；
+ *   · 群会话自己没有 projectId 列（关联是群级属性，见 store/groups.mjs 的注释），
+ *     按群 id 去 `groups` 里取；
+ *   · 两边都取不到的老会话语归「未归属」一组 —— 不能因为没挂项目就从界面上消失。
+ *
+ * 手机端**不动**：那边是「列表 → 详情页」的单列形态（一级页不该同时塞两栏），
+ * 这一版只改桌面宽屏，判据同全站（body.mb-narrow）。
+ */
+
+/** 展开着的项目 id（本地记住：这是"我想怎么看"，不是"我在哪一页"，所以不进 route） */
+const PJ_OPEN_KEY = 'bandi.projectOpen';
+let pjOpenSet = null;
+
+function pjSaveOpen() {
+  try { localStorage.setItem(PJ_OPEN_KEY, JSON.stringify([...(pjOpenSet ?? [])])); } catch { /* 隐私模式写不了，不影响用 */ }
+}
+
+function pjOpen() {
+  if (pjOpenSet) return pjOpenSet;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(PJ_OPEN_KEY) || 'null'); } catch { saved = null; }
+  if (Array.isArray(saved)) {
+    pjOpenSet = new Set(saved.map(String));
+  } else {
+    // 第一次进这一版：**有会话的项目默认展开** —— 一进来就能看见"聊过什么"；
+    // 空项目保持收起（一排箭头下面全是空行，比不展开更乱）。存一次盘，之后听用户的。
+    pjOpenSet = new Set();
+    for (const c of S.conversations ?? []) {
+      const pid = pjConvProject(c);
+      if (pid) pjOpenSet.add(pid);
+    }
+    pjSaveOpen();
+  }
+  return pjOpenSet;
+}
+
+export function pjExpand(id) {
+  if (!id) return;
+  const s = pjOpen();
+  if (!s.has(id)) { s.add(id); pjSaveOpen(); }
+}
+
+function pjToggle(id) {
+  const s = pjOpen();
+  if (s.has(id)) s.delete(id); else s.add(id);
+  pjSaveOpen();
+}
+
+/** 这段会话属于哪个项目：会话自己的 projectId 优先，群再回 groups 里问一次 */
+function pjConvProject(c) {
+  if (!c) return null;
+  if (c.projectId) return c.projectId;
+  if (c.kind !== 'group') return null;
+  const g = (S.groups ?? []).find((x) => x.id === gidOf(c));
+  return g?.projectId || null;
+}
+
 /**
- * 项目列表（左栏那一列）。**只画左栏**，不碰右侧详情 —— 所以搜索时能只重画它，
+ * 会话在左栏的名字。
+ * 1:1 会话建的时候标题是「和 XX」，而**第一条消息**会被服务端自动改成那句话的前 20 字
+ * （见 store/messages.mjs 的 addMessage）—— 所以这里只管把「和 」前缀剥掉：
+ * 没聊过就显示对面那个人的名字，聊过就显示他自己说的那句话，跟主流 agent 工具一个观感。
+ */
+function pjConvTitle(c) {
+  const t = String(c?.title ?? '').trim().replace(/^和\s+/, '');
+  if (t) return t;
+  return c?.personaName ? `和 ${c.personaName}` : '未命名会话';
+}
+
+const pjNewer = (a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? ''));
+
+/** 一行会话（组下面的那一行） */
+function pjSessHtml(c) {
+  // 高亮只认「项目页里正开着的那段」：route 是 projConv 才算，否则从消息页带过来的
+  // S.conversation 会让左栏莫名其妙亮着一行。
+  const on = S.route?.view === 'projConv' && S.conversation?.id === c.id;
+  const tag = c.kind === 'exec'
+    ? '<i class="pj-sess-tag" title="任务卡 / 流程的工单会话">工单</i>'
+    : c.kind === 'group'
+      ? '<i class="pj-sess-tag" title="群聊">群</i>'
+      : '';
+  const title = pjConvTitle(c);
+  return `<div class="pj-sess${on ? ' active' : ''}" data-conv="${esc(c.id)}" title="${esc(title)}">
+    <span class="pj-sess-t">${esc(title)}</span>${tag}
+  </div>`;
+}
+
+/** 一个项目分组（组头 + 展开时的会话行）；`p` 为 null = 「未归属」那一组 */
+function pjGroupHtml(p, { all, shown, forceOpen = false }) {
+  const isLoose = !p;
+  const id = isLoose ? '__none' : p.id;
+  const open = forceOpen || pjOpen().has(id);
+  const chev = '<svg class="pj-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.3 2.4 7.9 6l-3.6 3.6"/></svg>';
+  const head = isLoose
+    ? `<div class="pj-grp-head is-loose" data-pj-grp="${id}">
+         ${chev}
+         <span class="pj-grp-name">未归属</span>
+         <span class="pj-grp-n">${all.length}</span>
+       </div>`
+    : `<div class="pj-grp-head" data-pj-grp="${esc(p.id)}" title="${esc(p.root ?? '')}">
+         ${chev}
+         <span class="pj-grp-name">${esc(p.name)}</span>
+         ${p.builtIn ? '<i class="b-inline">内置</i>' : ''}
+         <span class="pj-grp-n">${all.length || ''}</span>
+         <button type="button" class="pj-grp-btn" data-pj-new="${esc(p.id)}" title="在这个项目里开一段会话" aria-label="新建会话">＋</button>
+         <button type="button" class="pj-grp-btn" data-pj-more="${esc(p.id)}" title="更多操作" aria-label="更多操作">⋯</button>
+       </div>`;
+  const rows = open
+    ? `<div class="pj-sess-list">${shown.map(pjSessHtml).join('') || '<div class="pj-sess-empty">还没有会话</div>'}</div>`
+    : '';
+  return `<div class="pj-grp${open ? ' open' : ''}" data-pj-id="${esc(id)}">${head}${rows}</div>`;
+}
+
+/** 左栏接线（每次重画都要重挂：innerHTML 换过，监听不会跟过来） */
+function wirePjTree() {
+  const body = $('listBody');
+  if (!body) return;
+  body.querySelectorAll('[data-pj-grp]').forEach((el) => {
+    el.onclick = () => {
+      const id = el.dataset.pjGrp;
+      if (id !== '__none') {
+        S.projSel = id;
+        // 右栏正停在这一页的空态上 → 跟着换"当前项目"；正在聊天就别打断
+        if (S.route?.view === 'projects') showProjHome((S.projects ?? []).find((x) => x.id === id) ?? null);
+      }
+      pjToggle(id);
+      renderProjectList();
+    };
+  });
+  body.querySelectorAll('[data-pj-new]').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();   // 别顺手把组收起来
+      const p = (S.projects ?? []).find((x) => x.id === btn.dataset.pjNew);
+      if (p) pjNewConvDialog(p);
+    };
+  });
+  body.querySelectorAll('[data-pj-more]').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const p = (S.projects ?? []).find((x) => x.id === btn.dataset.pjMore);
+      if (!p) return;
+      const r = btn.getBoundingClientRect();
+      const group = (S.groups ?? []).find((g) => g.projectId === p.id && !g.dissolvedAt);
+      openCtxMenu(r.left, r.bottom + 4, [
+        ...(group ? [{ label: '项目群设置', run: () => openGroupDetail(group.id, { fromProject: true }) }] : []),
+        { label: '项目概览', run: () => openProjOverview(p) },
+        { label: '任务看板', run: () => openProjectDetail(p.id, { fullBoard: true }) },
+        { label: '编辑项目', run: () => editProjectDialog(p) },
+        ...(p.builtIn ? [] : [{ label: '删除项目', danger: true, run: () => deleteProject(p) }]),
+      ]);
+    };
+  });
+  body.querySelectorAll('.pj-sess[data-conv]').forEach((el) => {
+    el.onclick = () => openProjConversation(el.dataset.conv).catch((e) => toast(e.message, 'error'));
+  });
+  // 正在看的那一段滚进视野（项目多、会话多时左栏一屏放不下）
+  body.querySelector('.pj-sess.active')?.scrollIntoView({ block: 'nearest' });
+}
+
+/**
+ * 项目列表（左栏那一列）。**只画左栏**，不碰右侧 —— 所以搜索时能只重画它，
  * 输入框不失焦（跟 renderFlowList / renderPluginMaster 一个路数）。
  *
  * 守卫跟别的左栏渲染一样：这一栏此刻不属于项目页就一个字都别画
- * （`#search` 的输入事件是**挂在全站共用元素上**的，离开这页不会自动摘）。
+ * ​（`#search` 的输入事件是**挂在全站共用元素上**的，离开这页不会自动摘）。
  */
 export function renderProjectList() {
   if (!(S.nav === 'projects' || S.nav === 'plugins') || !S.projectList) return;
   const raw = String(S.filter ?? '').trim();
+  if (document.body.classList.contains('mb-narrow')) return renderProjectListPhone(raw);
+
   const q = raw.toLowerCase();
-  // 名字或目录命中都算（目录忽略大小写：Windows 路径本来就不分大小写）
-  const rows = (S.projects ?? []).filter(
-    (p) => !q || `${p.name ?? ''} ${p.root ?? ''}`.toLowerCase().includes(q),
-  );
-  // 手机端列表行不带目录（2026-11-08 用户：「目录去掉」）—— 路径太长挤占一行，名字够了；
-  // 搜索仍按目录命中（框里写着「搜项目名 / 目录」），只是不再展示。
-  const onPhone = document.body.classList.contains('mb-narrow');
+  const projects = S.projects ?? [];
+  const byProj = new Map();   // 项目 id → 这个项目的会话（已按更新时间倒序）
+  const loose = [];           // 没挂项目的
+  for (const c of S.conversations ?? []) {
+    if (c.hiddenAt) continue;
+    const pid = pjConvProject(c);
+    if (pid && projects.some((p) => p.id === pid)) {
+      if (!byProj.has(pid)) byProj.set(pid, []);
+      byProj.get(pid).push(c);
+    } else {
+      loose.push(c);
+    }
+  }
+  for (const arr of byProj.values()) arr.sort(pjNewer);
+  loose.sort(pjNewer);
+
   /*
-   * 手机行（2026-11-08 重设计，用户「重新设计一下」→「简洁一些」）：
-   * 只有**名字 + 一枚「内置」小签**，右缘 chevron 由 CSS `::after` 画。
-   *   · 不加磁贴/副行：这页的动作只有一个 —— 挑一个项目进去，凑信息量等于噪声；
-   *   · **不带 .active**：桌面那套选中灰底是给"右边同时显示详情"的主从页用的，
-   *     手机上点行就进详情页，灰块只会让当前项目看着像"被禁用"（用户截图里就是这样）。
+   * 搜索口径：**项目名 / 目录**命中 → 整组照常列（要的是"去那个项目"）；
+   * 只有某几段会话命中 → 只列这几段（要的是"上次那句话在哪个项目下"）。
+   * 都不命中的组整组不出现 —— 搜索时不该留一排空的组头。
    */
-  const phoneRow = (p) => `<div class="item pj-row" data-proj-sel="${esc(p.id)}">
+  const hitProj = (p) => !q || `${p.name ?? ''} ${p.root ?? ''}`.toLowerCase().includes(q);
+  const hitConv = (c) => !q || pjConvTitle(c).toLowerCase().includes(q);
+
+  const groups = [];
+  for (const p of projects) {
+    const all = byProj.get(p.id) ?? [];
+    const hp = hitProj(p);
+    const shown = hp ? all : all.filter(hitConv);
+    if (!hp && !shown.length) continue;
+    groups.push(pjGroupHtml(p, { all, shown, forceOpen: !!q }));
+  }
+  const looseShown = q ? loose.filter(hitConv) : loose;
+  if (looseShown.length) groups.push(pjGroupHtml(null, { all: loose, shown: looseShown, forceOpen: !!q }));
+
+  const body = $('listBody');
+  if (!groups.length) {
+    body.innerHTML = projects.length
+      ? `<div class="empty" style="padding:36px 12px">没有匹配「${esc(raw)}」的项目或会话</div>`
+      : `<div class="empty" style="padding:36px 12px">还没有项目<br />点右上角 ＋ 新建一个</div>`;
+    return;
+  }
+  body.innerHTML = `<div class="pj-tree">${groups.join('')}</div>`;
+  wirePjTree();
+}
+
+/**
+ * 手机端的项目列表。
+ *
+ * 2026-12-10 第二改：底部 tab 的「消息」撤掉后，手机上不能只剩下项目清单 ——
+ * 那样 1:1 会话就没入口了。所以这一版把**项目行 + 它下面的会话行**一起列：
+ *   · 项目行跟以前一样，点进详情页（统计卡那页）；
+ *   · 会话行点进聊天（`openProjConversation`，手机端会走详情/折叠态那套）；
+ *   · 没挂项目的老会话收进「未归属」，不能因为没项目就消失。
+ * 折叠不搬过来：手机是一列长列表，藏起来的入口比展开的更难找。
+ */
+function renderProjectListPhone(raw) {
+  const q = raw.toLowerCase();
+  const projects = S.projects ?? [];
+  const byProj = new Map();   // 项目 id → 这个项目的会话（按更新时间倒序）
+  const loose = [];
+  for (const c of S.conversations ?? []) {
+    if (c.hiddenAt) continue;
+    const pid = pjConvProject(c);
+    if (pid && projects.some((p) => p.id === pid)) {
+      if (!byProj.has(pid)) byProj.set(pid, []);
+      byProj.get(pid).push(c);
+    } else {
+      loose.push(c);
+    }
+  }
+  for (const arr of byProj.values()) arr.sort(pjNewer);
+  loose.sort(pjNewer);
+
+  // 搜索口径跟桌面一致：项目名 / 目录命中 → 整组；只有会话命中 → 只列命中的那几段
+  const hitProj = (p) => !q || `${p.name ?? ''} ${p.root ?? ''}`.toLowerCase().includes(q);
+  const hitConv = (c) => !q || pjConvTitle(c).toLowerCase().includes(q);
+  const parts = [];
+  for (const p of projects) {
+    const all = byProj.get(p.id) ?? [];
+    const hp = hitProj(p);
+    const shown = hp ? all : all.filter(hitConv);
+    if (!hp && !shown.length) continue;
+    parts.push(`<div class="item pj-row" data-proj-sel="${esc(p.id)}">
               <div class="pj-name">${esc(p.name)}</div>
               ${p.builtIn ? '<i class="pj-tag">内置</i>' : ''}
-            </div>`;
-  const rowHtml = (p) =>
-    onPhone
-      ? phoneRow(p)
-      : `<div class="item${p.id === S.projSel ? ' active' : ''}" data-proj-sel="${esc(p.id)}">
-              <div class="who">
-                <!-- 「内置」角标用通讯录同款 .b-inline 塞进 <b> 里 —— line1 是 space-between，
-                     挂在外面会被推到行最右，看着像个时间戳（2026-10-20 收口）。 -->
-                <div class="line1"><b>${esc(p.name)}${
-                  p.builtIn ? '<i class="b-inline">内置</i>' : ''
-                }</b></div>
-              </div>
-              <button type="button" class="pj-more" title="更多操作" aria-label="更多操作">⋯</button>
-            </div>`;
-  $('listBody').innerHTML = rows.length
-    ? rows.map(rowHtml).join('')
-    : // 「一个项目都没有」和「有，但没搜到」是两件事，文案别混：一个是去新建，一个是关键词不对
-      (S.projects ?? []).length
-      ? `<div class="empty" style="padding:36px 12px">没有匹配「${esc(raw)}」的项目<br /><span class="dim" style="font-size:12px">也可以试试搜工作目录</span></div>`
-      // 手机上导航栏没有那颗 ＋（见 openProjectsPage），空态就不能再引导「点右上角」，
-      // 改说清"在哪儿建"——否则用户盯着一个空名单找不到出口（2026-11-08）
-      : `<div class="empty" style="padding:36px 12px">还没有项目${
-          onPhone
-            ? '<br /><span class="dim" style="font-size:12px">在桌面端新建后，这里就能看到</span>'
-            : '<br />点右上角 ＋ 新建一个'
-        }</div>`;
-  // 左栏选谁，右边看谁（就地换详情，不整页跳）
-  $('listBody').querySelectorAll('[data-proj-sel]').forEach((el) => {
+            </div>`);
+    if (shown.length) {
+      parts.push(`<div class="pj-sess-list">${shown.map(pjSessHtml).join('')}</div>`);
+    }
+  }
+  const looseShown = q ? loose.filter(hitConv) : loose;
+  if (looseShown.length) {
+    parts.push('<div class="pj-grp-head is-loose"><span class="pj-grp-name">未归属</span></div>');
+    parts.push(`<div class="pj-sess-list">${looseShown.map(pjSessHtml).join('')}</div>`);
+  }
+
+  const body = $('listBody');
+  body.innerHTML = parts.length
+    ? parts.join('')
+    : (S.projects ?? []).length
+      ? `<div class="empty" style="padding:36px 12px">没有匹配「${esc(raw)}」的项目或会话<br /><span class="dim" style="font-size:12px">也可以试试搜工作目录</span></div>`
+      : `<div class="empty" style="padding:36px 12px">还没有项目<br /><span class="dim" style="font-size:12px">在桌面端新建后，这里就能看到</span></div>`;
+  body.querySelectorAll('[data-proj-sel]').forEach((el) => {
     el.onclick = () => openProjectsPage(el.dataset.projSel).catch((e) => toast(e.message, 'error'));
   });
-  /* 三点菜单：行是"整行可点进详情"的，按钮必须 stopPropagation，
-     否则点三点会顺手把项目也打开。菜单走全局 ctx-menu（ui.mjs），自带蒙层收菜单。 */
-  $('listBody').querySelectorAll('.pj-more').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const p = (S.projects ?? []).find((x) => x.id === btn.closest('[data-proj-sel]').dataset.projSel);
-      if (!p) return;
-      const r = btn.getBoundingClientRect();
-      openCtxMenu(r.left, r.bottom + 4, [
-        { label: '编辑', run: () => editProjectDialog(p) },
-        ...(p.builtIn ? [] : [{ label: '删除', danger: true, run: () => deleteProject(p) }]),
-      ]);
-    });
+  body.querySelectorAll('.pj-sess[data-conv]').forEach((el) => {
+    el.onclick = () => openProjConversation(el.dataset.conv).catch((e) => toast(e.message, 'error'));
   });
 }
 
 /**
- * 项目页：**两个区、中间一条分隔线**（2026-10-18，跟「服务器与密钥」那页同一套布局）：
- * 项目列表住**全局左栏**（跟消息/通讯录同一个位置，主区之间是 app 自带的那条竖分隔线），
- * 右侧主区是选中项目的详情（常驻编辑区 + 任务统计 + 三个动作）。
- * 「＋ 新建项目」也在左栏头上那颗 ＋ 上 —— 跟插件主从页一个路数。
+ * 项目页。
+ *
+ * 桌面（2026-12-10 改版）：左栏 = 项目分组 + 会话，右栏 = 聊天。
+ *   · 进来默认落在空态（`showProjHome`）—— 没选会话时不该硬塞一张统计卡，
+ *     那会让人以为"这一页就是看数字的"；
+ *   · 点会话 → `openProjConversation` 打开聊天；点组头 → 展开/收起；
+ *   · 项目本身的管理（概览/看板/编辑/删除）在组头的 ⋯ 里。
+ *
+ * 手机：左栏是「项目行 + 会话行」（点项目进详情、点会话进聊天，见 renderProjectListPhone），
+ *       右区仍是项目详情那四张统计卡。
  */
-export async function openProjectsPage(selectId) {
-  /* 2026-12-05：项目成了一级栏。桌面落「项目」，手机落「工作台」——
-     手机底部 tab 没有项目（宫格才是入口），nav 跟着工作台走，tab 才不会一整条都不亮。
+export async function openProjectsPage(selectId, { convId = null } = {}) {
+  /* 2026-12-10：手机底部 tab 也换成「项目」了（原来落「工作台」，是因为手机没有项目 tab），
+     两端统一落「项目」，tab 才亮得起来。
      `skipOpen`：本函数自己就是被打开的那一页，别让 setNav 再开一遍默认页抢渲染。 */
-  const pjNav = document.body.classList.contains('mb-narrow') ? 'plugins' : 'projects';
-  if (S.nav !== pjNav) setNav(pjNav, { skipOpen: true });
+  if (S.nav !== 'projects') setNav('projects', { skipOpen: true });
   setRoute('projects');
   S.projects = (await api('/api/projects')).projects ?? [];
   const view = $('pluginView');
@@ -202,35 +431,24 @@ export async function openProjectsPage(selectId) {
   S.projectId = null;
   S.boardAll = false;               // 离开全局面板（它跟项目列表/看板是三条路）
   savePlace();
+  const onPhone = document.body.classList.contains('mb-narrow');
   const sel = S.projects.find((x) => x.id === (selectId ?? S.projSel)) ?? S.projects[0] ?? null;
   S.projSel = sel?.id ?? null;
 
-  // 左栏 = 项目列表（左栏让出来：从目录进项目页时它是收着的）。
-  // ⚠️ 原来左栏最上面还有一条「‹ 工作台」（照消息页「‹ 返回消息」那套路数加的），
-  // 2026-10-19 统一子页页头后撤掉了：**返回只留在页头最左边**。
-  // 留着它等于同一件事两个地方能做，而且只有项目页有，别的子页没有 —— 这就是不统一。
   document.body.classList.remove('no-list');
   /* 左栏顶上只写「项目」（2026-12-05 升成一级栏后）：它不再挂在「工作台」下面，
-     面包屑里那截「工作台」也就没有意义了（原来那两级是"从宫格进来的"留下的痕迹）。
-     项目名仍在右侧详情区的 p-head 里、左栏行也高亮着 —— 不重复。 */
-  const onPhone = document.body.classList.contains('mb-narrow');
+     面包屑里那截「工作台」也就没有意义了。项目名在右栏/组头上，不重复。 */
   setListTitle([{ label: '项目' }]);
-  // 「＋ 新建项目」（2026-11-08 用户：「导航栏统一一下。+号去掉。」）：手机导航栏不再放这颗 ——
-  // 消息 / 工作台 / 我的这些手机页导航栏都是干净的，就这页多一颗 ＋，看着不统一；
-  // 桌面端保留原样（新建项目的高频入口还在左栏头上）。
+  // 「＋ 新建项目」：手机导航栏不放这颗（消息 / 工作台 / 我的这些手机页导航栏都是干净的）；
+  // 桌面保留 —— 新建项目的高频入口还在左栏头上。
   $('listAction').classList.toggle('hidden', onPhone);
   $('listAction').title = '新建项目';
   /*
-   * 顶部搜索（2026-10-29，用户："这个页面也加个搜索"）：跟消息 / 工作流 / 插件主从页同一个框
-   * （`#search` + `S.filter`），过滤只看**名字和目录** —— 项目最常被记住的就是这两样，
-   * 目录还能粘一段路径进来找（"上次那个 C:\…\docs 的项目叫啥来着"）。
-   *
-   * 清词时机用 `S.projSearchFor` 记「上次是谁在用这个框」：点项目行会**再走一遍** openProjectsPage
-   * （就地换详情），无条件清会把用户正打着的词吞掉。离开工作台那一栏时（setNav）和回宫格时
-   * （openPlugins）把这个标记清掉，下次进来重新清一次上个栏目残留的关键词。
+   * 顶部搜索（2026-10-29 加，2026-12-10 扩到会话）：桌面这一个框同时搜项目名 / 目录 / 会话标题。
+   * 清词时机用 `S.projSearchFor` 认领：同栏内点行重摆（本函数会被再走一遍）不能吞掉用户正打着的词。
    */
   $('search').closest('.list-search')?.classList.remove('hidden');
-  $('search').placeholder = '搜项目名 / 目录';
+  $('search').placeholder = onPhone ? '搜项目名 / 目录' : '搜项目 / 会话';
   if (S.projSearchFor !== 'projects') {
     S.projSearchFor = 'projects';
     if (S.filter) {
@@ -239,18 +457,155 @@ export async function openProjectsPage(selectId) {
     }
   }
   renderProjectList();
+  S.view = 'plugin';
 
-  /* 右页头**去掉了**（2026-10-19 用户：「面包屑应该是在左边的列表上，右边的不用」）：
-     原来这里只有一段「工作台 › 项目 › 名字」，现在整段挪到了左栏顶上；右侧直接是详情，
-     名字/目录/动作都在详情自己的 p-head 里，页头再写一遍纯属重复。
-     （左栏顶上那条「‹ 工作台」也不加回来：面包屑的「工作台」段就是回宫格的入口。） */
+  if (onPhone) {
+    /* 手机：右区是选中项目的详情（四张统计卡）。 */
+    view.innerHTML = `
+      <div class="detail-body" id="projDetail">${
+        sel ? '<div class="dim">加载中…</div>' : '<div class="empty" style="padding:36px 12px">左边选一个项目</div>'
+      }</div>`;
+    showView('plugin');
+    if (sel) await renderProjDetail(sel);
+    return;
+  }
+
+  // 桌面：带了会话就直接开聊天；否则落在空态（不硬塞统计卡，见上面注释）
+  if (convId) {
+    await openProjConversation(convId, { keepList: true });
+    return;
+  }
+  showProjHome(sel);
+}
+
+/** 右栏空态：没选会话时的那一屏（有项目就直接给两颗动作，省一次"去找 ＋"） */
+function showProjHome(p) {
+  const view = $('pluginView');
+  view.classList.remove('kb-page');
   view.innerHTML = `
-    <div class="detail-body" id="projDetail">${
-      sel ? '<div class="dim">加载中…</div>' : '<div class="empty" style="padding:36px 12px">左边选一个项目</div>'
-    }</div>`;
+    <div class="blank pj-home">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3.6 7.6A2 2 0 0 1 5.6 5.6h3.3l1.9 2.1h7.6a2 2 0 0 1 2 2v8.7a2 2 0 0 1-2 2H5.6a2 2 0 0 1-2-2z"/>
+        <path d="M8 12.6h8M8 15.8h5"/>
+      </svg>
+      <div class="blank-title">左边选一段会话，或者在这个项目里开一段新的</div>
+      ${p ? `<div class="blank-sub">当前项目 · <b>${esc(p.name)}</b></div>
+        <div class="pj-home-acts">
+          <button type="button" class="primary" id="pjHomeNew">开一段会话</button>
+          <button type="button" class="mini auto" id="pjHomeOv">项目概览</button>
+        </div>` : ''}
+    </div>`;
+  showView('plugin');
+  if (!p) return;
+  $('pjHomeNew')?.addEventListener('click', () => pjNewConvDialog(p));
+  $('pjHomeOv')?.addEventListener('click', () => openProjOverview(p));
+}
+
+/**
+ * 项目概览（改版前那一页：四张统计卡，整卡可点跳去各自的页面）。
+ * 现在从组头 ⋯ 或右栏空态那一颗按钮进来，右栏单独铺一张长页。
+ */
+async function openProjOverview(p) {
+  if (!p) return;
+  const view = $('pluginView');
+  view.classList.remove('kb-page');
+  view.innerHTML = '<div class="detail-body" id="projDetail"><div class="dim">加载中…</div></div>';
+  S.projSel = p.id;
   S.view = 'plugin';
   showView('plugin');
-  if (sel) await renderProjDetail(sel);
+  setRoute('projects');
+  await renderProjDetail(p);
+}
+
+/**
+ * 打开项目下的一段会话 —— 右栏切到聊天，左栏**保持**项目分组（不跳去消息页）。
+ *
+ * 为什么复用 openConversation：聊天那一整套（气泡、运行进度卡、输入区、实时流、
+ * 手机返回……）都在那儿，这里再写一份必然走样。它结尾会调 renderList()，
+ * 而 renderList 在 nav='projects' 时正好转给 renderProjectList —— 左栏自动跟上。
+ *
+ * route 收尾写成 `projConv`（不是 `conversation`）：刷新后要回**项目页**这一段，
+ * 而不是被扔回消息列表。
+ */
+export async function openProjConversation(id, { keepList = false } = {}) {
+  // 位置记忆里偶尔会只剩一个空 route（比如会话已删）—— 退回项目页，别拿 undefined 去开聊天
+  if (!id) return openProjectsPage();
+  // 2026-12-10：手机底部 tab 也有「项目」了，两端统一落「项目」（原来手机落在工作台）
+  if (S.nav !== 'projects') setNav('projects', { skipOpen: true });
+  // 刷新直达时 S.projects 还是空的（openProjectsPage 没走过）—— 补一次，左栏才有分组可画
+  if (!(S.projects ?? []).length) {
+    try { S.projects = (await api('/api/projects')).projects ?? []; } catch { /* 取不到就按空列表画，会话本身照聊 */ }
+  }
+  S.projectList = true;
+  if (!keepList) document.body.classList.remove('no-list');
+  // 左栏还是项目树（不是消息列表）：搜索框得跟着这一页的语义走
+  $('search').closest('.list-search')?.classList.remove('hidden');
+  $('search').placeholder = '搜项目 / 会话';
+  showView('chat');
+  await openConversation(id);
+  // 会话挂在哪个项目下，就把那个组展开 —— 从消息页/看板卡跳进来时也看得见自己在哪。
+  // 优先用 openConversation 刚拿回来的那段（S.conversation 一定是最新的；S.conversations
+  // 可能还没刷到它，比如刚新建完），拿不到再回列表里找。
+  const c = (S.conversations ?? []).find((x) => x.id === id);
+  pjExpand(S.conversation?.projectId || pjConvProject(c));
+  setRoute('projConv', { id });
+  renderProjectList();
+}
+
+/**
+ * 「在这个项目里开一段会话」——先挑人，再建段。
+ *
+ * 挑人这一步不能省：会话必须挂在某个数字员工身上（服务端 `POST /api/conversations`
+ * 的第一道闸就是 personaId），项目只决定"在哪儿干活"。
+ *
+ * 标题写「和 XX」跟通讯录开聊同一个默认值 —— 好处是**第一条消息会被服务端自动换成
+ * 那句话的前 20 字**（store/messages.mjs 的 addMessage），左栏里一段段会话就自带名字了，
+ * 不用再教用户"给它起个名"。
+ */
+function pjNewConvDialog(p) {
+  const dlg = document.createElement('dialog');
+  dlg.id = 'pjNewConvDlg';
+  const rows = (S.personas ?? []).map((x) => `
+    <button type="button" class="pj-pick-row" data-pick="${esc(x.id)}">
+      <b>${esc(x.name)}</b>
+      <span>${esc(x.title || x.department || '')}</span>
+    </button>`).join('');
+  dlg.innerHTML = `
+    <form method="dialog">
+      <b>在「${esc(p.name)}」里开一段会话</b>
+      <div class="pj-pick-hint">会话记在这个项目下，员工在 <code>${esc(p.root ?? '')}</code> 里干活。</div>
+      <div class="pj-pick-list">${rows || '<div class="empty" style="padding:18px 6px">还没有数字员工 —— 先去工作台 › 专家库添加一位</div>'}</div>
+      <div class="dlg-actions"><button type="button" value="cancel">取消</button></div>
+    </form>`;
+  document.body.append(dlg);
+  wireDialogHead(dlg.querySelector('form'));
+  dlg.addEventListener('close', () => dlg.remove());
+  dlg.querySelectorAll('[data-pick]').forEach((btn) => {
+    btn.onclick = async () => {
+      const persona = (S.personas ?? []).find((x) => x.id === btn.dataset.pick);
+      if (!persona) return;
+      btn.disabled = true;
+      try {
+        const d = await post('/api/conversations', {
+          personaId: persona.id,
+          title: `和 ${persona.name}`,
+          projectId: p.id,
+        });
+        dlg.close();
+        pjExpand(p.id);
+        // 新会话要先落进 S.conversations，左栏分组下面才看得见它 ——
+        // 动态引 state.mjs（静态引会成环：state → shell → projects，见文件头的 import 说明）
+        const { load } = await import('./state.mjs');
+        await load();
+        await openProjConversation(d.conversation.id);
+        $('input')?.focus();
+      } catch (err) {
+        btn.disabled = false;
+        toast(err.message, 'error');
+      }
+    };
+  });
+  dlg.showModal();
 }
 
 
@@ -417,7 +772,8 @@ export async function renderProjDetail(p) {
         const { openRunBrowser } = await import('./flowpages.mjs');
         await openRunBrowser({ projectId: p.id, projectName: p.name });
       } else if (all.dataset.pjAll === 'group') {
-        if (pjGroup) await openGroupDetail(pjGroup.id);
+        // 从项目页进群设置：留在项目栏（通讯录入口已收掉，别再跳回看不见的通讯录）
+        if (pjGroup) await openGroupDetail(pjGroup.id, { fromProject: true });
       } else if (all.dataset.pjAll === 'schedules') {
         // skills.mjs 静态 import 了本模块（打开建卡弹窗要用），这里静态引会成环期炸
         const { openSchedules } = await import('./skills.mjs');
@@ -460,11 +816,10 @@ export async function renderProjDetail(p) {
  * 切「只看我的」那颗按钮本来就把选择记进位置记忆（savePlace），刷新照旧保留。
  */
 export async function openProjectDetail(id, { fullBoard = false } = {}) {
-  /* 项目看板同样属于「项目」这一栏（桌面；手机归工作台 tab，见 pjNav 的说明）：
+  /* 项目看板同样属于「项目」这一栏（手机底部 tab 2026-12-10 起也有「项目」）：
      从任务列表 / 通知 / 流程里点进某个项目时，rail 的亮格得跟着落到「项目」，
      否则人看着像"哪儿都没选中"。skipOpen：本函数自己就是被打开的那一页。 */
-  const pjNav = document.body.classList.contains('mb-narrow') ? 'plugins' : 'projects';
-  if (S.nav !== pjNav) setNav(pjNav, { skipOpen: true });
+  if (S.nav !== 'projects') setNav('projects', { skipOpen: true });
   setRoute('project', { id });
   const view = $('pluginView');
   view.classList.add('kb-page'); // 这一页要满屏（见 style.css 的 #pluginView.kb-page）
@@ -996,9 +1351,8 @@ function wireTaskListRows(view, { refresh }) {
         return;
       }
       if (tlViewConv) {
-        // 跟看板卡片同一条路：先切视图再打开，否则内容写进了隐藏的聊天页（踩过）
-        setNav('messages');
-        openConversation(tlViewConv).catch((err) => toast(err.message, 'error'));
+        // 消息一级入口收掉后，任务卡里的会话也统一从项目树进（未归属会话会落在「未归属」组）。
+        openProjConversation(tlViewConv).catch((err) => toast(err.message, 'error'));
       }
     });
   });
@@ -2883,11 +3237,8 @@ export function wireBoard(view, { refresh, taskProject = () => null }) {
   });
   view.querySelectorAll('[data-kb-conv]').forEach((el) => {
     el.onclick = () => {
-      // ⚠️ 必须先切视图：`openConversation()` 只往 #chatHead / #chat 里写，它不切视图。
-      // 在看板上直接调它 = 内容写进了隐藏的聊天页，人看着就是"点了没反应"（踩过）。
-      // setNav('messages') 里会 showView('chat')，跟其它几个入口的走法一致。
-      setNav('messages');
-      openConversation(el.dataset.kbConv).catch((e) => toast(e.message, 'error'));
+      // 走项目页的聊天入口：它会切到 #chatView，并把左栏保持成项目树。
+      openProjConversation(el.dataset.kbConv).catch((e) => toast(e.message, 'error'));
     };
   });
   // 列头「＋」：在那一列新建任务（只有「想法」「待办」两列有这个入口，见 kbColumn 的注释）
@@ -6312,8 +6663,12 @@ export function projectDialog() {
         body: JSON.stringify({ name, root, extraRoots: [] }),
       });
       dlg.close();
-      // 存完回项目页并选中刚那个：简介/成员这些在详情里补
-      await openProjectsPage(saved?.project?.id);
+      // 一个项目就是一个群：建完直接进它自动生成的那段群会话。
+      // 先刷 state（项目 / 群 / 会话三样都要进左栏的数据源），再走项目页的聊天入口。
+      const { load } = await import('./state.mjs');
+      await load();
+      if (saved?.conversation?.id) await openProjConversation(saved.conversation.id);
+      else await openProjectsPage(saved?.project?.id);
     } catch (err) {
       toast(err.message, 'error');
     }
@@ -6390,7 +6745,9 @@ export function editProjectDialog(p) {
           rootPill.dataset.label = p.root;
         }
       }
-      // 同步左栏那一行的名字
+      // 同步左栏那一行的名字：桌面是项目分组组头（.pj-grp-name），手机是列表行的 .line1 b
+      const treeName = $('listBody')?.querySelector(`[data-pj-grp="${p.id}"] .pj-grp-name`);
+      if (treeName) treeName.textContent = p.name;
       const items = $('listBody')?.querySelectorAll('[data-proj-sel]') ?? [];
       items.forEach((el) => {
         if (el.dataset.projSel !== p.id) return;

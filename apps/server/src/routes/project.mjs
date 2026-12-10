@@ -9,6 +9,7 @@ import * as auth from '../auth.mjs';
 import { dispatchToThread } from '../dispatch.mjs';
 import { projectTasks, allTasks, createProjectTask, updateProjectTask, startProjectTask, afterMerged, upsertRepoCard, withTaskUserNames } from '../project-tasks.mjs';
 import * as schedules from '../schedules.mjs';
+import * as runs from '../runs.mjs';
 import * as git from '../git-repos.mjs';
 import { verifyRunCredential } from '../agent-auth.mjs';
 // 岗位权限（2026-11-11）：运行钥匙能改哪些卡，除了归属还要看岗位有没有 card.advance
@@ -560,9 +561,32 @@ export async function handleProject(req, res, url) {
     const root = String(body.root ?? '').trim();
     if (!name) return fail(res, 400, 'E1025', '给项目起个名字');
     if (!root) return fail(res, 400, 'E1026', '项目目录不能空 —— AI 要在这儿干活');
-    return sendJson(res, 201, { project: store.createProject({
+
+    /*
+     * 2026-12-10：一个项目就是一个群。建项目时一起把群和第一段群会话落库，
+     * 不再要求用户另走一次「建群 → 关联项目」。
+     *
+     * 群助手的默认顺序：请求里显式指定的项目经理 → 第一位 PM 员工 → 第一位员工。
+     * 新建弹窗仍然只问名字和目录（用户 2026-10-18 定的分工），不把内部实现漏到 UI；
+     * 但一个群不能没有助手（否则没人接没 @ 的话），所以真的一位员工都没有时要当场说清。
+     */
+    const personas = store.listPersonas();
+    const pmFromBody = String(body.pmPersonaId ?? '').trim();
+    const assistantPersonaId =
+      (pmFromBody && store.getPersona(pmFromBody) ? pmFromBody : '') ||
+      (personas.find((p) => p.roleKey === 'pm')?.id ?? '') ||
+      (personas[0]?.id ?? '');
+    if (!assistantPersonaId) {
+      return fail(res, 400, 'E1009', '还没有数字员工 —— 先添加一位员工，再创建项目');
+    }
+    const rawMembers = Array.isArray(body.memberPersonaIds) ? body.memberPersonaIds.map(String) : [];
+    const memberIds = rawMembers.filter((id) => id && store.getPersona(id));
+
+    const created = store.createProjectWithGroup({
       name, root, extraRoots: body.extraRoots ?? [],
-    }) });
+      assistantPersonaId, memberIds,
+    });
+    return sendJson(res, 201, created);
   }
 
   /*
@@ -598,6 +622,7 @@ export async function handleProject(req, res, url) {
         return fail(res, 400, 'E1082', `${key === 'startedAt' ? '开始' : '结束'}时间写成 YYYY-MM-DD，例如 2026-10-23`);
       }
     }
+    const before = store.getProject(id);
     const p = store.updateProject(id, {
       name: body.name === undefined ? undefined : String(body.name).trim(),
       root: body.root === undefined ? undefined : String(body.root).trim(),
@@ -609,7 +634,12 @@ export async function handleProject(req, res, url) {
       endedAt: body.endedAt,
     });
     if (!p) return fail(res, 404, 'E2025', '项目不存在');
-    return sendJson(res, 200, { project: p });
+    // 项目就是群：改了项目名，群名和它的历史会话标题跟着一起改（群设置里也看不到两个名字）。
+    const projectGroup = store.getGroupByProject(id);
+    if (projectGroup && before && p.name !== before.name) {
+      store.updateGroup(projectGroup.id, { title: p.name });
+    }
+    return sendJson(res, 200, { project: p, group: store.getGroupByProject(id) });
   }
 
   // 删项目**不动会话**：绑在它上面的会话自动解绑，回到员工默认工作目录
@@ -619,6 +649,16 @@ export async function handleProject(req, res, url) {
     if (!p) return fail(res, 404, 'E2026', '项目不存在');
     // 内置的删了就没有兜底的地方了 —— 要换地方就改它的目录
     if (p.builtIn) return fail(res, 400, 'E1027', '「默认项目」是内置的，不能删（可以改它的目录）');
+    // 项目就是这个群：删项目时先把它下面的群解散，别留一个还占着旧项目 id 的孤儿群。
+    // 聊天记录不抹，只标解散（跟用户手动解散群一个口径）。
+    const projectGroup = store.getGroupByProject(id);
+    if (projectGroup) {
+      for (const s of store.listGroupSessions(projectGroup.id)) {
+        const running = store.activeRun(s.id);
+        if (running) runs.requestStop(running.id);
+      }
+      store.dissolveGroup(projectGroup.id);
+    }
     store.deleteProject(id);
     return sendJson(res, 200, { deleted: true });
   }

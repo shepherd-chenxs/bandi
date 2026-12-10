@@ -20,16 +20,27 @@ export function groupsWhereAssistant(personaId) {
  * 不是用户在界面上能拨的开关。
  */
 
-export function createGroup({ title, assistantPersonaId, memberIds = [] }) {
+/**
+ * 落一群 + 第一段会话，**事务由调用方管**。
+ *
+ * 2026-12-10：项目创建要「项目 + 群」一起落库，所以把这段从 createGroup 的 BEGIN 里抽出来。
+ * 旧入口 createGroup 仍然自己包事务；项目入口把这段和 projects 的 INSERT 放进同一个事务，
+ * 任一步失败都回滚 —— 不能留下「项目建好了、群没建出来」的半截对象。
+ */
+export function createGroupInTx({ title, assistantPersonaId, memberIds = [], projectId = null }) {
   const ts = nowIso();
   const groupId = newId('g');
+  db.prepare('INSERT INTO groups (id, title, assistantPersonaId, projectId, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(groupId, title, assistantPersonaId, projectId || null, ts, ts);
+  const ins = db.prepare('INSERT OR IGNORE INTO group_members (groupId, personaId, joinedAt) VALUES (?, ?, ?)');
+  for (const pid of new Set([assistantPersonaId, ...memberIds].filter(Boolean))) ins.run(groupId, pid, ts);
+  return insertGroupSession(groupId, { title, assistantPersonaId });
+}
+
+export function createGroup({ title, assistantPersonaId, memberIds = [], projectId = null }) {
   db.exec('BEGIN');
   try {
-    db.prepare('INSERT INTO groups (id, title, assistantPersonaId, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)')
-      .run(groupId, title, assistantPersonaId, ts, ts);
-    const ins = db.prepare('INSERT OR IGNORE INTO group_members (groupId, personaId, joinedAt) VALUES (?, ?, ?)');
-    for (const pid of new Set([assistantPersonaId, ...memberIds].filter(Boolean))) ins.run(groupId, pid, ts);
-    const conv = insertGroupSession(groupId, { title, assistantPersonaId });
+    const conv = createGroupInTx({ title, assistantPersonaId, memberIds, projectId });
     db.exec('COMMIT');
     // 返回第一段会话：前端拿到它直接打开（跟以前"建群就进群会话"的体感一致）
     return conv;

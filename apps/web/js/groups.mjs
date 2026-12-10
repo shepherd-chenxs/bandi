@@ -803,8 +803,9 @@ export async function deleteSessionFromLog(c) {
 export function paintGroupDetail(group) {
   S.groupThread = group;
   S.groupThreadId = group.id;
-  // 左栏标题固定「通讯录」（不做面包屑，2026-10-20；右页头已去掉，名字都在正文的 hero 里）
-  setListTitle('通讯录');
+  // 项目群从项目页进来时，左栏仍是项目树；只有老的通讯录入口才写「通讯录」。
+  if (S.nav === 'projects') setListTitle([{ label: '项目' }, { label: group.title }]);
+  else setListTitle('通讯录');
 
   $('groupView').innerHTML = `
     <div class="detail-body">
@@ -889,9 +890,9 @@ export async function toGroupMessages(group) {
     const convId = reuse
       ? cur.id
       : (await post(`/api/groups/${encodeURIComponent(group.id)}/sessions`)).conversation.id;
-    setNav('messages');
-    showView('chat');
-    await openConversationSafe(convId);
+    // 消息入口收掉后，群聊也从项目树进；没挂项目的老群会落在「未归属」组。
+    const { openProjConversation } = await import('./projects.mjs');
+    await openProjConversation(convId);
     if (S.conversation?.id !== convId) return;
     await load();
     $('input').focus();
@@ -900,19 +901,17 @@ export async function toGroupMessages(group) {
 
 
 
-export async function openGroupDetail(groupId) {
+export async function openGroupDetail(groupId, { fromProject = false } = {}) {
   /*
-   * **先切一级栏到「通讯录」**（2026-12-05 用户报：项目页「打开群聊」跳过去，
-   * 左栏画的是项目清单、高亮还落在工作台上，"什么鬼东西"）。
-   *
-   * 群详情本来就属于通讯录这一栏 —— 刷新恢复那条路（shell.mjs 的 ROUTES.group）一直是
-   * 「setNav('contacts') 再 openGroupDetail」，只有从项目页直接调时漏了，nav 还停在 plugins，
-   * 左栏就按工作台的清单画。收口在这儿：不管谁调，进来都在通讯录里。
-   * skipOpen：别让 setNav 顺手重画通讯录主列表（下面还有 renderList / paintGroupDetail 要跑）。
-   * 顺序要紧：setNav 会把 S.route 清掉，所以必须在 setRoute('group') 之前。
+   * 项目群从项目页进来时**留在项目栏**（2026-12-10：消息 / 通讯录一级入口已收掉，
+   * 项目的群设置不能再把用户扔回一个看不见的通讯录页）。
+   * 老调用不传 fromProject，仍按原来的通讯录语义走，兼容内部深链。
+   * skipOpen：别让 setNav 顺手重画主列表（下面还有 renderList / paintGroupDetail 要跑）。
+   * 顺序要紧：setNav 会把 S.route 清掉，所以必须在 setRoute 之前。
    */
-  setNav('contacts', { skipOpen: true });
-  setRoute('group', { id: groupId });
+  setNav(fromProject ? 'projects' : 'contacts', { skipOpen: true });
+  if (fromProject) S.projectList = true;
+  setRoute(fromProject ? 'projGroup' : 'group', { id: groupId });
   let d;
   try {
     d = await api('/api/groups/' + encodeURIComponent(groupId));
@@ -941,7 +940,18 @@ export async function openGroupDetail(groupId) {
   S.removeMode = false;
   S.membersExpanded = false;
   showView('group');
-  renderList();
+  if (fromProject) {
+    // 左栏保持项目树，并把它所属的那个组展开 / 选中。
+    S.projSel = d.group.projectId ?? null;
+    if (!(S.projects ?? []).length) {
+      try { S.projects = (await api('/api/projects')).projects ?? []; } catch { /* 画不出来也不拦群设置 */ }
+    }
+    const { renderProjectList, pjExpand } = await import('./projects.mjs');
+    pjExpand(d.group.projectId);
+    renderProjectList();
+  } else {
+    renderList();
+  }
   paintGroupDetail(d.group);
 }
 

@@ -346,7 +346,20 @@ const routes = {
     const personaId = String(body.personaId ?? '');
     if (!store.getPersona(personaId)) return fail(res, 400, 'E1003', '先选一个数字员工');
     const title = String(body.title ?? '').trim() || '未命名会话';
-    const conversation = store.createConversation({ title, personaId });
+    /*
+     * projectId（2026-12-10）：项目页里「在某个项目下开一段会话」。
+     * 可空（老入口不传，行为一字不变）；传了就必须是真项目 —— 不然这段会话会挂在一个
+     * 不存在的分组上，既列不出来，派活时也拿不到目录（见 dispatch 的 withGroupProject）。
+     */
+    const rawProj = String(body.projectId ?? '').trim();
+    let projectId = null;
+    if (rawProj) {
+      // E1055（新开一个，不复用 E1004）：E1004 已经是「项目目录不存在」的意思，
+      // 同一个码说两件事，前端提示就分不清是"目录没了"还是"项目被删了"。
+      if (!store.getProject(rawProj)) return fail(res, 400, 'E1055', '这个项目不在了，刷新一下再试');
+      projectId = rawProj;
+    }
+    const conversation = store.createConversation({ title, personaId, projectId });
     sendJson(res, 201, { conversation });
   },
 

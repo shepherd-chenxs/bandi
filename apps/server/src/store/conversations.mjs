@@ -155,13 +155,21 @@ export const LOCAL_USER = { id: 'local-user', name: '我' };
  *   「点员工开对话」把群查了出来（已修，见 ensureConversationForPersona）。
  */
 
-export function createConversation({ title, personaId }) {
+export function createConversation({ title, personaId, projectId = null }) {
   const ts = nowIso();
-  const row = { id: newId('c'), title, personaId, sessionId: null, status: 'pending', createdAt: ts, updatedAt: ts };
+  /*
+   * projectId（2026-12-10）：这段会话是在**哪个项目**里聊的。
+   * 以前只有工单会话（exec）带 projectId，普通 1:1 会话没有 —— 于是「项目」页
+   * 没法按项目把对话列出来。现在建会话时可以把项目一起写上：
+   *   · 派活时 `withGroupProject` 兜底取它 → 员工就在项目目录里干活（见 dispatch.mjs）；
+   *   · 项目页的左栏按它把会话挂到项目分组下面（见 projects.mjs 的 renderProjectList）。
+   * 可空 = 没挂项目，行为与从前一字不差。
+   */
+  const row = { id: newId('c'), title, personaId, projectId, sessionId: null, status: 'pending', createdAt: ts, updatedAt: ts };
   db.prepare(
-    `INSERT INTO conversations (id, title, personaId, sessionId, status, createdAt, updatedAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  ).run(row.id, row.title, row.personaId, row.sessionId, row.status, row.createdAt, row.updatedAt);
+    `INSERT INTO conversations (id, title, personaId, projectId, sessionId, status, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(row.id, row.title, row.personaId, row.projectId, row.sessionId, row.status, row.createdAt, row.updatedAt);
   return row;
 }
 

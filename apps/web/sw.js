@@ -19,7 +19,7 @@
  * 这个文件原来是 837 行里 722 行注释 —— 改缓存策略前得先翻过 160 个版本。
  * 改法不变：动静态清单就 VERSION +1，并去那边补一条"为什么进这一版"。
  */
-const VERSION = 'v418';
+const VERSION = 'v419';
 const CACHE = `bandi-static-${VERSION}`;
 
 /*
@@ -73,6 +73,8 @@ const CORE = [
   '/style-git.css',
   '/style-ide.css',
   '/style-task.css',
+  // 2026-12-10 项目页改版新增的一张（左栏项目分组 + 会话）：漏了它手机上项目页会裸奔
+  '/style-project.css',
   '/style-toast.css',
   '/style-machine.css',
   '/mobile.css',

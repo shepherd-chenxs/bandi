@@ -824,7 +824,12 @@ runs.onReplyPersisted(({ run, message, text }) => {
 
 
 /**
- * 群挂了项目 = 这个群的派活默认在那个项目里干（2026-11-11 用户拍板「一项目一群」）。
+ * 会话挂了项目 = 在这里派活默认就在那个项目里干。
+ *
+ * 两条来源，一套兜底：
+ *   · **群**（2026-11-11 用户拍板「一项目一群」）：项目记在 groups.projectId 上；
+ *   · **1:1 会话**（2026-12-10 项目页改版）：项目记在 conversations.projectId 上 ——
+ *     在「项目 › 某某项目」下新开的会话，员工自然该在那个项目的目录里干活。
  *
  * 为什么在这里补、而不是只在前端传：群里派活有**好几条入口**（聊天框 @、流程回复、
  * 卡票回执走 dispatchEventToThread —— 它最后也进 dispatchToThread、队列补派），
@@ -832,14 +837,18 @@ runs.onReplyPersisted(({ run, message, text }) => {
  * `startMemberRun` 的 cwd 覆盖就自动同源。
  *
  * **显式优先**：调用方已经带了 projectId（流程实例选了项目）就原样返回 ——
- * 流程是比"群默认"更强的意图；群没关联项目也不传，行为与从前一字不差。
+ * 流程是比"会话默认"更强的意图；会话没挂项目也不传，行为与从前一字不差。
  *
  * 导出是给 `smoke-group-project.mjs` 验这条规则用的（起真 agent 派活太慢，规则本身是纯函数）。
  */
 export function withGroupProject(thread, opts) {
-  if (opts?.projectId || thread?.kind !== 'group' || !thread.groupId) return opts;
-  const g = store.getGroup(thread.groupId);
-  return g?.projectId ? { ...opts, projectId: g.projectId } : opts;
+  if (opts?.projectId) return opts;
+  if (thread?.kind === 'group') {
+    if (!thread.groupId) return opts;
+    const g = store.getGroup(thread.groupId);
+    return g?.projectId ? { ...opts, projectId: g.projectId } : opts;
+  }
+  return thread?.projectId ? { ...opts, projectId: thread.projectId } : opts;
 }
 
 /**
