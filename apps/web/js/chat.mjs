@@ -1300,7 +1300,7 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
        <div class="agent-main">
          <div class="agent-head">${smAvatar(name, '', personaByName(name))}<span class="agent-name">${esc(name)}</span></div>
          <div class="bubble live-line"></div>
-         <div class="working-line" hidden><span class="typing"><i></i><i></i><i></i></span><span class="working-label">正在工作</span><span class="working-time">00:00</span></div>
+         <div class="working-line"><span class="typing"><i></i><i></i><i></i></span><span class="working-label">正在工作</span><span class="working-time">00:00</span></div>
        </div>
      </div>`);
   // 日志行只是"在动"，不算新回复：贴底才跟（重画后 attachStream 重接时 drawMessages 已滚过），
@@ -1308,7 +1308,6 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
   if (chatPinned) scrollDown();
 
   const body = document.querySelector('#' + id + ' .bubble');
-  const workLine = document.querySelector('#' + id + ' .working-line');
   /*
    * 画卡片这一层 2026-10-29 拆成共用组件（run-progress-card.mjs）—— 任务卡讨论区用的是
    * 同一套，别处再要"看得见他在干嘛"也接这一个；形状是那颗 30px 的单行胶囊（见 style.css
@@ -1334,8 +1333,8 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
     // 回答正文落泡：贴底就跟到底；用户翻上去读历史就不拽、弹「有新回复 ↓」——
     // 这是"回答被遮挡"实报的正面修复（2026-11-12）。
     onScroll: () => { if (chatPinned) scrollDown(); else showNewMsgPill(); },
-    // 正文一出来进度卡就被摘掉：「正在工作」这一行接手当"还在动"的信号
-    onEnterAnswer: () => { body.classList.remove('live-line'); if (workLine) workLine.hidden = false; },
+    // 正文一出来进度卡就被摘掉；「正在工作」这行从开跑就常驻，不再等 body 切换
+    onEnterAnswer: () => { body.classList.remove('live-line'); },
   });
   const add = (cls, text, asHtml = false) => {
     const d = document.createElement('div');
@@ -1347,12 +1346,14 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
 
   /*
    * 「正在工作」指示（2026-12-10 用户：看不到员工是不是回复完了，要一个任务进行时间 /
-   * 三颗点的闪动）：正文一旦开始流出来，进度卡就被 run-live 摘掉了 —— 长回复期间界面上
-   * 没有任何"还在动"的信号。这一行（呼吸点 + 已运行时长）挂在消息**最底部**，正文再长
-   * 也跟在后面；正文出现前藏着（那会儿进度卡已经在报时长），收尾时随整页重画消失。
+   * 三颗点的闪动；随后统一两种形态 —— 中间态右边的时间去掉，改成这一行）：
+   * 从**开跑**就挂在消息最底部（呼吸点 + 已运行时长 + 「正在工作」）。中间态上方是
+   * 进度卡（只报当前动作，不带用时和步数）；正文落泡后进度卡被摘掉，这一行仍在；收尾时
+   * 随 stop() 撤掉，再由整页重画接手（历史里不落这行）。
    */
   const workTime = document.querySelector('#' + id + ' .working-time');
-  const beganMs = Number.isFinite(begun) ? begun : Date.now();
+  const beganMs = Number.isFinite(begun) ? began : Date.now();
+  if (workTime) workTime.textContent = fmtElapsed(Date.now() - beganMs);
   let stopped = false;
   const tick = setInterval(() => {
     if (stopped) return;
@@ -1492,9 +1493,7 @@ export function setBusy(busy) {
     // 2026-11-05 评鉴：原来是"他还在说…"—— 跑工具的时候他不是在说，是在干活
     ? (isNarrowPh() ? '' : '他还在干活…（要打断就点「停止生成」）')
     : phChat();
-  $('hint').textContent = busy
-    ? (isNarrowPh() ? '' : '一次只跑一条。要打断就点「停止生成」。')
-    : '';
+  $('hint').textContent = '';
 }
 
 

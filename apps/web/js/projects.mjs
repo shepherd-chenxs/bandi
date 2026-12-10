@@ -5603,9 +5603,8 @@ export async function paintTaskCardPage(taskId, opts = {}) {
       paintMode();
     }
     const hint = $('tcHint2');
-    // 跑着才说"一次只跑一条"；跑完必须收回 —— 不然这句话一直挂着，人以为还在跑（2026-10-24 用户实感）。
-    // 手机上这行也不显示（2026-11-05 用户要求：输入框下面不要挂说明）。
-    if (hint) hint.textContent = liveRunId && !isNarrowPh() ? '一次只跑一条。要打断就点「停止生成」。' : '';
+    // 输入框下的「一次只跑一条」说明整体撤掉（2026-12-10 用户要求）。
+    if (hint) hint.textContent = '';
   };
 
   /** 正在发（上传附件 / 等接口回包）时两颗都按不动 —— 别让人连点两下发出两条 */
