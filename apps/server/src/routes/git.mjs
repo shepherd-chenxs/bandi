@@ -414,7 +414,13 @@ export async function handleGit(req, res, url) {
     const row = store.getGitRepo(decodeURIComponent(repoChanges[1]));
     if (!row) return fail(res, 404, 'E1076', '仓库不在清单里'), true;
     try {
-      return sendJson(res, 200, { state: await git.workState(row) }), true;
+      /*
+       * ?fetch=1：先把远端拉一次再算 ahead（2026-12-10 实报）。PR 在 GitHub 上合并后，
+       * 本地缓存的 origin/<base> 还停在旧位置，不拉就一直显示旧「领先 N」。默认不拉，
+       * 只有 PR 面板刷新时带 fetch=1，避免每次点开都打网络。
+       */
+      const doFetch = url.searchParams.get('fetch') === '1';
+      return sendJson(res, 200, { state: await git.workState(row, { fetch: doFetch }) }), true;
     } catch (e) {
       return failWith(res, 'E1079', e), true;
     }
@@ -433,6 +439,23 @@ export async function handleGit(req, res, url) {
            统一用 ghRef 解析，见 git-repos.mjs 的 githubRefOf。 */
         const ref = await git.githubRefOf(row);
         const prs = await git.listPullsForRepo(ref);
+        /*
+         * 当前分支的 PR 终态（2026-12-10 实报）：listPullsForRepo 只给 state=open，PR 一合并
+         * 就从列表消失 → 前端 prs=[] 落到「还没有 PR」。这里按**当前分支**再补查一次全状态，
+         * 只把「已合并 / 已关闭」这类终态补进来（open 的已经在上面列表里，不重复）；
+         * 补查失败不影响主列表（网络抖一下不该让整个面板挂掉）。
+         */
+        const curBranch = await git.currentBranch(row).catch(() => null);
+        let extras = [];
+        if (curBranch) {
+          try {
+            const all = await git.listPullsForHead(ref, curBranch);
+            extras = all.filter((p) => p.state !== 'open' && !prs.some((o) => o.number === p.number));
+          } catch {
+            /* 补查拿不到就只显示 open，不影响既有空态行为 */
+          }
+        }
+        const merged = [...prs, ...extras];
         // 已经挂在某张卡上的 PR 标出来：界面上"这张卡有 PR 了"和"这个 PR 没人管"是两件事
         // 卡上的 prRepo 可能是 ghRef 也可能是老卡上的 fullName —— 两个都算（见 mergeOne 的说明）
         const refAliases = new Set([ref, row.fullName].filter(Boolean));
@@ -444,7 +467,7 @@ export async function handleGit(req, res, url) {
          * 万一某一条查失败，只把那一条降级成 unknown，不让整个列表挂掉。
          */
         const enriched = await Promise.all(
-          prs.map(async (p) => {
+          merged.map(async (p) => {
             let checks = { state: 'unknown', total: 0, failed: [], pending: [] };
             try {
               checks = await git.pullChecks(ref, p.headSha);
@@ -454,7 +477,7 @@ export async function handleGit(req, res, url) {
             return { ...p, taskId: linked.get(p.number) ?? null, checks };
           }),
         );
-        return sendJson(res, 200, { prs: enriched, base: row.defaultBranch ?? null }), true;
+        return sendJson(res, 200, { prs: enriched, base: row.defaultBranch ?? null, branch: curBranch }), true;
       } catch (e) {
         return failWith(res, 'E1079', e), true;
       }
