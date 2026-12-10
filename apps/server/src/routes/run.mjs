@@ -39,8 +39,18 @@ export async function handleRun(req, res, url) {
      * 原样交给 subscribe，只补发缺的那一段。
      * 改前是**全量重放** —— 每次重连都把那半段回话再追加一遍（用户看到重复）。
      */
-    const ok = runs.subscribe(decodeURIComponent(stream[1]), res, req.headers['last-event-id']);
-    if (!ok) fail(res, 404, 'E2035', '这次运行认不出来（不存在，或它那次进程已经没了）');
+    const runId = decodeURIComponent(stream[1]);
+    const ok = runs.subscribe(runId, res, req.headers['last-event-id']);
+    if (!ok) {
+      /*
+       * **孤儿运行自动收口**（2026-12-10 实报：刷新后聊天页永远停在「准备中 / 正在工作 00:00」）。
+       * 内存里没有这次运行、库里也没有终止事件 —— 它不可能再推进（服务重启或进程退出）。
+       * 以前只回 404，EventSource 会无限重连、界面一直假装在跑；这里按启动巡检同一口径判死
+       * （落 failed + 会话状态 + 补一条 __done），下一次重连就能重放完并收尾。
+       */
+      store.reapStaleRun(runId);
+      fail(res, 404, 'E2035', '这次运行认不出来（不存在，或它那次进程已经没了）');
+    }
     return true;
   }
 

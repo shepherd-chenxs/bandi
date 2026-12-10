@@ -1295,6 +1295,9 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
    * 做法：气泡先挂 .live-line（自己无框无底色，里面只放那颗胶囊）；正文进来时摘掉这个类、
    * 移除胶囊，同一个 .bubble 就成了回话泡 —— 日志泡和回话泡是同一个元素，不并排出现。
    */
+  // 同一条 run 的直播行**只能有一份**：重复进入（发送后又被某个刷新拉回）时先摘掉旧的，
+  // 否则两条 DOM 同 id，querySelector 只认第一条 —— 看得见的那条时间就再也不动了。
+  document.getElementById(id)?.remove();
   $('chat').insertAdjacentHTML('beforeend',
     `<div class="row agent" id="${id}">
        <div class="agent-main">
@@ -1357,8 +1360,13 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
   let stopped = false;
   const tick = setInterval(() => {
     if (stopped) return;
-    card.paint();
+    /*
+     * 先走时间，再画卡片（2026-12-10 实报「时间咋不变」）：
+     * 以前 card.paint() 在前，一旦它抛异常（哪怕只是某个节点没找到），
+     * 这一行的时间就永远停在 00:00 —— 计时不该被卡片拖累。
+     */
     if (workTime) workTime.textContent = fmtElapsed(Date.now() - beganMs);
+    try { card.paint(); } catch { /* 卡片画不出来，计时照走 */ }
   }, 1000);
 
   /**
@@ -1387,7 +1395,11 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
   S.es = streamRun(runId, {
     // 每个原始事件都喂给进度卡：codex 的 tool、claude 的 status 都靠它 ——
     // 旧的 onText/onTool 只覆盖了其中一部分。
-    onEvent: (evt) => { live.applyEvent(evt); card.applyEvent(evt); },
+    onEvent: (evt) => {
+      // 事件到了也校一次时间：即使定时器被节流，界面上的秒数也不会停在 00:00
+      if (workTime) workTime.textContent = fmtElapsed(Date.now() - beganMs);
+      live.applyEvent(evt); card.applyEvent(evt);
+    },
     onText: (chunk) => live.pushText(chunk),
     onRunError: (msg) => {
       live.enterAnswer(); // 报错也要露在明面上，不能藏在日志泡里

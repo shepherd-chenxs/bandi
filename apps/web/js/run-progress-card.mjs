@@ -166,6 +166,12 @@ export function createProgressCard({ startedAt = Date.now(), lastEventAt = null 
     el.classList.toggle('link', !!v.link);
     el.classList.toggle('done', false);
     el.classList.toggle('error', !!v.error);
+    /*
+     * 开跑头一秒还没有任何事件：只留底部的「三点 + 正在工作」，不先支一个空的「准备中」
+     * 卡片（2026-12-10 用户刷新页面实拍：上下两行都像在说"没动静"）。
+     * 一旦有了状态 / 动作 / 意图，或者 20 秒没回话该报警了，卡片再出现。
+     */
+    el.hidden = v.phase === 'running' && !v.stepCount && !String(v.intent ?? '').trim() && !v.info && v.idleMs < 20000;
 
     /*
      * 只有"真的在跑"的工具有资格占这一行（2026-11-08 二版）：
@@ -279,6 +285,7 @@ export function createProgressCard({ startedAt = Date.now(), lastEventAt = null 
    * 这一步只活在收尾到重画之间的那一瞬（聊天记录里**不再**持久化过程行，2026-11-08 v183）。
    */
   const paintFinished = (v) => {
+    el.hidden = false; // 一开始被藏起来的空卡片，收尾要露出来（失败/停止的定格）
     el.classList.remove('warn');
     el.classList.remove('link');
     el.classList.add('done');

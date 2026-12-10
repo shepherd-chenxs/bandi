@@ -79,7 +79,12 @@ function toolKindOf(name) {
 function activityOf(run) {
   const counts = run.toolKinds && typeof run.toolKinds === 'object' ? run.toolKinds : null;
   if (!counts || !Object.keys(counts).length) return null;
-  const started = Number(run.startedAt);
+  /*
+   * 库里 startedAt 是 ISO 字符串（nowIso()），直接用 Number() 会得到 NaN，
+   * 落出去的 elapsedMs 全是 0（2026-12-10 实报摘要行只剩「已运行 9 条命令」没有用时）。
+   * 数字（内存里的 Date.now()）和 ISO 两种都认。
+   */
+  const started = typeof run.startedAt === 'number' ? run.startedAt : Date.parse(String(run.startedAt ?? ''));
   const elapsedMs = Number.isFinite(started) ? Math.max(0, Date.now() - started) : 0;
   return { counts, elapsedMs };
 }
