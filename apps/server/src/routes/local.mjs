@@ -7,13 +7,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { sendJson, fail, readBody, readRawBody } from '../http.mjs';
-import { dataDir, dbPath } from '../config.mjs';
+import { dataDir, dbPath, port, host, trustProxy } from '../config.mjs';
 import * as store from '../store.mjs';
+import * as auth from '../auth.mjs';
 import * as externals from '../externals.mjs';
 import { bookMirrorFirst, readBook, setBookMirrorFirst, writeBook } from '../externals-book.mjs';
 // 「可托管」外部件的开关与起停（2026-11-29，词元驿站第一例）。口径见该文件头：
 // 开 = 班底启动时拉起 / 关 = 不拉 / 崩了不管
 import * as externalsRun from '../externals-run.mjs';
+// 单点登录（2026-12-11，词元驿站第一例）：用它的 managementKey 换一个管理会话，密钥不出服务端
+import { SSO_FAMILIES, mintSessionCookie } from '../externals-sso.mjs';
+// 与 server.mjs 同一套口径（回环免鉴权形态下不需要进门链）；setup 是幂等的（见 auth.mjs）
+const AUTH = auth.setup({ host, dataDir, envToken: process.env.BANDI_TOKEN, trustProxy });
 // 「导入本地包」：用户自己选的 zip → 解压 → 记账（与下载那条共用解压/校验，见文件头）
 import { importZipBuffer, removeInstalled } from '../externals-install.mjs';
 import * as localMode from '../local-mode.mjs';
@@ -322,6 +327,67 @@ export async function handleLocal(req, res, url) {
         }
       }
       return fail(res, 405, 'E1129', `这个接口不支持 ${req.method}`), true;
+    }
+
+    /*
+     * 单点登录的**进门链**（2026-12-11 第二次修正，实报：新标签里是 E4010）。
+     *
+     * 「打开管理页」用的是 `window.open` → **系统浏览器**，它没有班底的会话票，
+     * 直接开 `/api/local/.../sso/open` 会被认证挡下。班底已有同一条通道：
+     * `/shell/enter?secret=…&to=…`（「系统浏览器打开文件」就是这么做的，见 routes/workspace.mjs）。
+     * 这里只把 SSO 入口包成那条链返回给前端；secret 不出本机、不落库。
+     */
+    if (req.method === 'POST' && url.pathname === '/api/local/externals/sso/link') {
+      const body = await readBody(req);
+      const family = String(body?.family ?? '').trim();
+      if (!SSO_FAMILIES.has(family)) return fail(res, 400, 'E1129', '这个外部件不支持单点登录'), true;
+      const to = `/api/local/externals/sso/open?family=${encodeURIComponent(family)}`;
+      const link = AUTH.required
+        ? `http://127.0.0.1:${port}${auth.SHELL_ENTER_PATH}?secret=${encodeURIComponent(localSecret.ensure())}&to=${encodeURIComponent(to)}`
+        : `http://127.0.0.1:${port}${to}`;
+      return sendJson(res, 200, { url: link }), true;
+    }
+
+    /*
+     * 外部件单点登录（2026-12-11，词元驿站第一例）：**这是一条导航地址**，不是 fetch 接口。
+     *
+     * 流程：浏览器打开它 → 班底用它的 managementKey 换一个管理会话 → **302 + Set-Cookie**
+     * 把会话种到当前 host（端口不同不影响 cookie 归属）→ 跳到它的控制台。
+     *
+     * 为什么不能由前端 document.cookie 写：它登录成功种的是 **HttpOnly**，浏览器不允许脚本
+     * 覆盖；用户手动登录过一次之后，前端再写会被静默忽略（2026-12-11 实报"还是显示登录页面"）。
+     * HTTP 响应没有这条限制，所以改走 302。密钥仍然不出服务端。
+     *
+     * 失败（没起来 / 没令牌 / 令牌不对）就只跳转、不种 cookie —— 退回它自己的登录页，不挡人。
+     */
+    if (req.method === 'GET' && url.pathname === '/api/local/externals/sso/open') {
+      const family = String(url.searchParams.get('family') ?? '').trim();
+      if (!SSO_FAMILIES.has(family)) {
+        return fail(res, 400, 'E1129', '这个外部件不支持单点登录'), true;
+      }
+      const port = externals.gatewayPortOf(family, { fresh: true });
+      /* cookie 按 host 归属：班底用 127.0.0.1 打开，控制台也必须用同一个 host 名；
+         localhost / ::1 保持原样，其余（局域网 IP）退回 127.0.0.1 —— 与原来的行为一致。 */
+      const rawHost = String(req.headers.host ?? '127.0.0.1');
+      const host = rawHost.startsWith('[') ? rawHost.slice(1, rawHost.indexOf(']')) : rawHost.split(':')[0];
+      const targetHost = host === 'localhost' || host === '::1' ? host : '127.0.0.1';
+      const target = `http://${targetHost === '::1' ? '[::1]' : targetHost}:${port ?? 18063}/`;
+      const jump = (cookie) => {
+        res.writeHead(302, cookie
+          ? { location: target, 'set-cookie': cookie, 'cache-control': 'no-store' }
+          : { location: target, 'cache-control': 'no-store' });
+        res.end();
+      };
+      if (!port || !(await externals.portOpen(port))) return jump(null), true;
+      const key = externals.managementKeyOf(family);
+      if (!key) return jump(null), true;
+      try {
+        const cookie = await mintSessionCookie({ port, key });
+        return jump(cookie.header), true;
+      } catch (err) {
+        console.log(`[本机] ${family} 自动登录没成功：${String(err?.message ?? err)}`);
+        return jump(null), true;
+      }
     }
 
     /* ------------------------------------------------------------------------ 导出 */

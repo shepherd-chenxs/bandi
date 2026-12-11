@@ -7,7 +7,9 @@
  *     跟 agent CLI 是同一类：装在那台机器上、我们**只对接命令行**、它自己管自己。
  * 槽位用错，后面所有事都会别扭（"为什么插件装了却没生效"）。
  *
- * 我们只认三件事，且**只认命令与端口，不 import、不解析它的配置文件**：
+ * 我们只认三件事，且**只认命令与端口**；它自己的配置文件只做**字段级只读**
+ * （2026-12-11 起：端口 `standalonePort` 与单点登录用的 `managementKey` 两个字段，
+ * 见 gatewayPortOf / managementKeyOf —— 不写回、不解释其他配置、不 import 它的代码）：
  *   ① 命令在不在；② 网关端口通不通；③ 怎么装、怎么让它常驻。
  * 这样它**怎么更新都不用动我们一行代码** —— 这正是不把它做成"插件"的意义。
  *
@@ -200,6 +202,27 @@ export function gatewayPortOf(id, { fresh = false } = {}) {
   } catch {
     portCache.delete(id);   // 还没起过 / settings 还没写出来
     return fallback;
+  }
+}
+
+/**
+ * 它的**管理令牌**（2026-12-11，词元驿站单点登录用）。
+ *
+ * 班底本来就在读同一个 `settings.json` 取端口（见 gatewayPortOf），所以这里不是新开一条
+ * "解析配置"的口子，而是同一次读取多拿一个字段。约束写死：
+ *   · **只读**，永远不写回（`dropPinnedPort` 是唯一会写的地方，且只在它没跑时）；
+ *   · **不外传、不落日志**：只用于服务端向它换一个管理会话，返回值里只有会话 cookie；
+ *   · 没有 `managementKey` 时退回 `forwardKey`（它的登录接口两个都认，后者不是特权会话）。
+ */
+export function managementKeyOf(id) {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(dataDirOf(id), 'settings.json'), 'utf8'));
+    for (const k of [j?.managementKey, j?.forwardKey]) {
+      if (typeof k === 'string' && k.trim()) return k.trim();
+    }
+    return null;
+  } catch {
+    return null;   // 没装 / 没起过 / 文件坏了 —— 交给调用方退回手动登录
   }
 }
 

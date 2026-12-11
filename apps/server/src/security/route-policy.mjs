@@ -78,6 +78,8 @@ export const ROUTES = [
   { id: 'local.externals.enabled', m: ['PUT'], path: p('/api/local/externals/enabled'), auth: 'local' },
   { id: 'local.externals.start', m: ['POST'], path: p('/api/local/externals/start'), auth: 'local' },
   { id: 'local.externals.stop', m: ['POST'], path: p('/api/local/externals/stop'), auth: 'local' },
+  { id: 'local.externals.sso', m: ['GET'], path: p('/api/local/externals/sso/open'), auth: 'local', note: '外部件单点登录（词元驿站）：302 + Set-Cookie 种管理会话，再跳它的控制台' },
+  { id: 'local.externals.ssoLink', m: ['POST'], path: p('/api/local/externals/sso/link'), auth: 'local', note: '把 SSO 入口包成 /shell/enter 进门链（系统浏览器没有班底会话票）' },
   // 移除（2026-12-03）：删程序目录、留数据目录；id 同样走 body
   { id: 'local.externals.remove', m: ['POST', 'DELETE'], path: p('/api/local/externals/remove'), auth: 'local' },
   // 导入本地包（2026-11-29）：body 是 zip 原始字节，id 走 query —— 所以登记路径不带参数

@@ -143,6 +143,8 @@ const RUN = [
   'apps/server/src/smoke-externals-run.mjs',
   'apps/server/src/smoke-externals-install.mjs',
   'apps/server/src/smoke-externals-import.mjs',
+  // 词元驿站单点登录（2026-12-11）：假管理接口钉住"换会话只回 cookie"与失败文案
+  'apps/server/src/smoke-externals-sso.mjs',
   'apps/server/src/smoke-pr-create.mjs',
   'apps/server/src/smoke-pr-link.mjs',
   'apps/server/src/smoke-pr-review.mjs',

@@ -834,6 +834,25 @@ async function importLocalPackage() {
  * 插件/连接器详情弹窗（2026-10-25）：卡改小后全文都搬到这里。
  * kind: 'panel' 界面插件 / 'conn' 连接器。动作做完关弹窗、重画列表。
  */
+/*
+ * 单点登录的进门链（2026-12-11 第二次修正，实报：新标签里是 E4010）。
+ *
+ * 「打开管理页」用 window.open 打开的是**系统浏览器**，它没有班底的会话票；
+ * 直接开 SSO 入口会被认证挡下。所以先在班底这边要一条包了 `/shell/enter` 的链接
+ * （和「系统浏览器打开文件」同一条通道），点的时候直接开它：先签票，再跳 SSO 入口。
+ * 链接不落库；拿不到就退回它自己的登录页，不挡人。
+ */
+let ssoLink = { family: '', url: '', at: 0 };
+async function primeSsoLink(family) {
+  if (ssoLink.family === family && Date.now() - ssoLink.at < 10 * 60_000) return;
+  try {
+    const r = await post('/api/local/externals/sso/link', { family });
+    ssoLink = r?.url ? { family, url: r.url, at: Date.now() } : { family: '', url: '', at: 0 };
+  } catch {
+    ssoLink = { family: '', url: '', at: 0 };
+  }
+}
+
 export function openPlgDetail(kind, id) {
   const dlg = $('plgDlg'), body = $('plgDlgBody');
   /* 定高弹窗（2026-10-25 "详情卡大小要一致"）：form 是 flex 列 —— 头条钉住、正文自己滚、
@@ -1219,14 +1238,19 @@ export function openPlgDetail(kind, id) {
           }
         } else if (act === 'ext-manage') {
           /* 它的管理页：本机回环上的一个网页，用系统浏览器打开（和「打开官网」同一条路）。
-             只在该端口应答时按钮才可点，这里不再判活 —— 用户点之前刚看过状态。 */
-          window.open(`http://127.0.0.1:${gwPort}`, '_blank', 'noopener');
+             词元驿站开的是**进门链**：先签班底会话，再跳 SSO 入口（302 + Set-Cookie），
+             最后落到 18063 已是登录状态。链没要到就退回它自己的登录页，不挡人。 */
+          const openUrl = id === 'tokenstation' && ssoLink.family === id && ssoLink.url
+            && Date.now() - ssoLink.at < 10 * 60_000
+            ? ssoLink.url
+            : `http://127.0.0.1:${gwPort}`;
+          window.open(openUrl, '_blank', 'noopener');
         } else if (act === 'ext-home') {
           window.open(e.home, '_blank', 'noopener');
         } else if (act === 'ext-admin') {
           /* 它的管理页：本机回环上的一个网页，用系统浏览器打开（和「打开官网」同一条路）。
-             登录交给它自己的页面 —— 班底不代填 key（那要读它的 settings.json，
-             与「只认命令与端口、不解析配置」那条边界冲突）。 */
+             登录由上面打开详情时的 primeExternalSso 静默换好会话（2026-12-11 单点登录）；
+             换不到就退回它自己的登录页，不挡人。 */
           if (mv?.gatewayPort) window.open(`http://127.0.0.1:${mv.gatewayPort}/`, '_blank', 'noopener');
         }
       };
@@ -1238,6 +1262,8 @@ export function openPlgDetail(kind, id) {
     /* 打开就把已知的检查结果摆出来：卡片上已经有「更新」的（S.extLatest 有值），
        这里的左下角文案和头部那颗按钮不该是空的。没查过就都保持安静。 */
     paintLatest(S.extLatest?.[id] ?? null);
+    /* 词元驿站：先把「进门链」要到手，点「打开管理页」时直接开它（要不到就退回登录页） */
+    if (id === 'tokenstation') void primeSsoLink(id);
     dlg.showModal();
     return;
   }

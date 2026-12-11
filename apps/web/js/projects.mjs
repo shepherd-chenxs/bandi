@@ -209,6 +209,18 @@ function pjCollapseGroupSessions(list) {
 }
 
 /**
+ * 群聊固定排第一（2026-12-11 用户）：
+ * 一个项目里先看群，再看成员单聊；组内仍按最近活跃排。
+ * 群与群之间也保持传入顺序（通常一个项目只有一段群）。
+ */
+function pjGroupFirst(list) {
+  return [
+    ...list.filter((c) => c.kind === 'group'),
+    ...list.filter((c) => c.kind !== 'group'),
+  ];
+}
+
+/**
  * 任务卡的工单会话（`execScope = task:<卡id>`）**不进左栏**（2026-12-10 用户：
  * "两个形态有点奇怪"——卡点开已经是评论区那一套，左栏再并一条聊天式会话就是重复入口）。
  * 会话数据照留，卡页讨论区跑的就是它；流程的工单会话（`wf:`）不在此列。
@@ -348,9 +360,9 @@ export function renderProjectList() {
       loose.push(c);
     }
   }
-  for (const [pid, arr] of byProj) { arr.sort(pjNewer); byProj.set(pid, pjCollapseGroupSessions(arr)); }
+  for (const [pid, arr] of byProj) { arr.sort(pjNewer); byProj.set(pid, pjGroupFirst(pjCollapseGroupSessions(arr))); }
   loose.sort(pjNewer);
-  const looseKept = pjCollapseGroupSessions(loose);
+  const looseKept = pjGroupFirst(pjCollapseGroupSessions(loose));
   loose.length = 0;
   loose.push(...looseKept);
 
@@ -409,9 +421,9 @@ function renderProjectListPhone(raw) {
       loose.push(c);
     }
   }
-  for (const [pid, arr] of byProj) { arr.sort(pjNewer); byProj.set(pid, pjCollapseGroupSessions(arr)); }
+  for (const [pid, arr] of byProj) { arr.sort(pjNewer); byProj.set(pid, pjGroupFirst(pjCollapseGroupSessions(arr))); }
   loose.sort(pjNewer);
-  const looseKept = pjCollapseGroupSessions(loose);
+  const looseKept = pjGroupFirst(pjCollapseGroupSessions(loose));
   loose.length = 0;
   loose.push(...looseKept);
 
