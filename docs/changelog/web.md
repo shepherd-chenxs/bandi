@@ -2229,3 +2229,24 @@ scrollHeight = clientHeight（整页不再多出滚动条）。减到 200 会溢
   再也挂不上的样式。
 
 `sw.js` → v468。
+
+## 2026-12-11 · 导航与入口收敛（第一性原理清理 Phase 2）
+
+v468 是"把不可达的代码删掉"，这一版把**还在跑、但语义已经不对**的入口改对：
+消息 / 通讯录两个栏目既然没了，代码里就不该再出现 `setNav('messages' | 'contacts')`。
+
+- `state.mjs` 新增 `NAVS`（一级栏合法取值的唯一一份）：不认识的名字一律落项目页，
+  取代原来逐条 `if (nav === 'messages') …` 的补丁式重写；`core.mjs` 的 `S.nav` 默认值
+  也从 `'messages'` 改成 `'projects'`；
+- 五处调用点改成显式落点：专家库解散群、群详情加载失败、员工详情里点会话卡、
+  删除员工收尾、会话被别人删掉（E2047）—— 全部回**项目**栏；
+- 员工详情的会话卡改走 `openProjConversation`：先 `setNav` 再 `openConversation` 会把
+  内容写进已经藏起来的 `#chat`（"点了没反应"的老毛病）；
+- `openGroupDetail` 去掉 `fromProject` 分岔：群设置只剩"项目的群设置"一种来路；
+- `mobile.mjs` 删掉 `.mb-cv-sub` / `mb-cv-home` / `mb-msg-home` 这些永不再触发的分支，
+  并修掉 `syncTabs` 里"停在任务页同时亮工作台和任务"的老映射；
+- 撤掉不可达的「新建项目群」弹窗（群 = 项目，建群跟着建项目走）；
+  顺带把 `flowpages.mjs` 里拼错的 `setNav('workbench')` 改成 `'plugins'`；
+- `CRUMB_GO` 删掉 `messages` / `contacts` 两个键（已无面包屑指向它们）。
+
+`sw.js` → v469。

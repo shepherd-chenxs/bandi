@@ -1973,9 +1973,6 @@ export function wireBackWb(root, back = () => openPlugins()) {
  */
 export const CRUMB_GO = {
   workbench: () => setNav('plugins'),   // 工作台宫格首页（点一级栏那条路，顺带收左栏）
-  contacts: () => setNav('contacts'),
-  // 消息：从「已归档」子视图的面包屑回主列表（setNav 默认就会清掉 archivedView）
-  messages: () => setNav('messages'),
   // 工作台里的几处
   // 带 arg 就是"项目清单里选中它"（面包屑里点某个项目的名字回到它的详情页）
   projects: (id) => openProjectsPage(id ?? undefined),

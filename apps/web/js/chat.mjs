@@ -6,7 +6,7 @@ import { load, setNav } from './state.mjs';
 import { askText, confirmDo } from './machine.mjs';
 import { convDisplayName, openConversationSafe, toastConvErr } from './listmenu.mjs';
 import { detailSave, refreshDeptSuggest, renderList, showView } from './list-pane.mjs';
-import { COL_STATUS, openProjectDetail, openTaskCardDialog, prPillOf } from './projects.mjs';
+import { COL_STATUS, openProjectDetail, openProjConversation, openTaskCardDialog, prPillOf } from './projects.mjs';
 import { openFlowRun, setListTitle } from './flowpages.mjs';
 import { openChatLogDrawer, openGroupDrawer } from './groups.mjs';
 import { closeDrawer } from './experts.mjs';
@@ -1936,11 +1936,10 @@ export function wirePersonaTaskLinks() {
     el.onclick = () => openFlowRun(el.dataset.ptTpl || null, el.dataset.ptFlow).catch((e) => toast(e.message, 'error'));
   });
   view.querySelectorAll('[data-pt-conv]').forEach((el) => {
-    el.onclick = () => {
-      // 先切视图：openConversation 只往 #chat 里写，不切视图的话内容写进隐藏页（看板上踩过）
-      setNav('messages');
-      openConversation(el.dataset.ptConv).catch((e) => toast(e.message, 'error'));
-    };
+    // 会话住在项目页里（消息栏 2026-12-10 下线）：走项目会话那条唯一入口，
+    // 一级栏、左栏项目树、route 一次摆对 —— 先 setNav 再 openConversation 会把内容
+    // 写进已经藏起来的 #chat（那正是「点了没反应」的老毛病）。
+    el.onclick = () => openProjConversation(el.dataset.ptConv).catch((e) => toast(e.message, 'error'));
   });
   view.querySelectorAll('[data-pt-proj]').forEach((el) => {
     el.onclick = () => openProjectDetail(el.dataset.ptProj).catch((e) => toast(e.message, 'error'));
@@ -3586,7 +3585,8 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
       $('chat').innerHTML = chatEmptyHTML();
       setChatHeadEmpty();
       setComposer(false);
-      setNav('contacts');
+      // 人删了，详情页也不该停在那儿：回项目页（通讯录一级栏 2026-12-10 已下线）
+      setNav('projects');
     } catch (err) { toast(err.message, 'error'); }
   });
 

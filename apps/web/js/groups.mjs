@@ -1,6 +1,6 @@
 /* groups.mjs —— 群成员宫格、群设置抽屉、聊天记录抽屉、群详情页、群加人。
  * 2026-10-22 由 app.js（15537 行单文件）拆出，原生 ESM、无打包器；逻辑逐字搬运。 */
-import { esc, personaCan, roleNameOf, saveCollapsed, setRoute, toast, userLabel } from './shell.mjs';
+import { esc, personaCan, roleNameOf, setRoute, toast, userLabel } from './shell.mjs';
 import { api, cut, hhmm, initial, plain, post, AVATAR_FILE } from './ui.mjs';
 import { load, setNav } from './state.mjs';
 import { confirmDo } from './machine.mjs';
@@ -832,61 +832,46 @@ export async function toGroupMessages(group) {
 
 
 
-export async function openGroupDetail(groupId, { fromProject = false } = {}) {
+export async function openGroupDetail(groupId) {
   /*
-   * 项目群从项目页进来时**留在项目栏**（2026-12-10：消息 / 通讯录一级入口已收掉，
-   * 项目的群设置不能再把用户扔回一个看不见的通讯录页）。
-   * 老调用不传 fromProject，仍按原来的通讯录语义走，兼容内部深链。
-   * skipOpen：别让 setNav 顺手重画主列表（下面还有 renderList / paintGroupDetail 要跑）。
+   * 群设置 = **项目的群设置**（2026-12-10 改版：消息 / 通讯录一级入口收掉后，
+   * 群就是项目，唯一入口在项目树里）。以前还带一个 `fromProject` 分支决定"回消息页
+   * 还是回项目页"，那条老路已经不存在了，两个出参只留下项目这一种。
+   * skipOpen：别让 setNav 顺手重画主列表（下面还有 renderProjectList / paintGroupDetail 要跑）。
    * 顺序要紧：setNav 会把 S.route 清掉，所以必须在 setRoute 之前。
    */
-  setNav(fromProject ? 'projects' : 'contacts', { skipOpen: true });
-  if (fromProject) {
-    S.projectList = true;
-    setRoute('projGroup', { id: groupId });
-  } else {
-    setRoute('group', { id: groupId });
-  }
+  setNav('projects', { skipOpen: true });
+  S.projectList = true;
+  setRoute('projGroup', { id: groupId });
   let d;
   try {
     d = await api('/api/groups/' + encodeURIComponent(groupId));
   } catch (err) {
     // 刷新后残留的旧路由 / 另一个窗口刚解散的群：别卡在一个空白详情页上
     toastConvErr(err);
-    setNav('messages');
+    setNav('projects');
     return;
   }
   // 先把抽屉清空：两边都渲染同一批 id（drawerSearch 等），同时存在必然打架
   closeDrawer();
   /*
-   * 左栏要**指着这个群**（2026-12-05 用户："应该跳转到通讯录对应的群"）：
-   *   · 群段默认可能是收起的（左栏只剩一行「▸ 群聊 1」）→ 进来先展开；
-   *   · 群行的 active 判据是 `S.groupThreadId === g.id`（contacts.mjs 的 groupRowHTML），
-   *     而它在 paintGroupDetail 里才赋值 —— 这里 renderList 跑在它前面，不先写就画不出高亮。
-   * 两件事都必须在下面 renderList() 之前做完。
+   * 左栏要**指着这个群**（2026-12-05 用户："应该跳转到项目里对应的群"）：
+   * 群行的 active 判据是 `S.groupThreadId === g.id`，而它在 paintGroupDetail 里才赋值 ——
+   * 这里 renderProjectList 跑在它前面，不先写就画不出高亮。
    */
-  S.secCollapsed = S.secCollapsed ?? {};
-  if (S.secCollapsed.group) {
-    S.secCollapsed.group = false;
-    saveCollapsed();
-  }
   S.groupThreadId = groupId;
   S.memberQuery = '';
   S.removeMode = false;
   S.membersExpanded = false;
   showView('group');
-  if (fromProject) {
-    // 左栏保持项目树，并把它所属的那个组展开 / 选中。
-    S.projSel = d.group.projectId ?? null;
-    if (!(S.projects ?? []).length) {
-      try { S.projects = (await api('/api/projects')).projects ?? []; } catch { /* 画不出来也不拦群设置 */ }
-    }
-    const { renderProjectList, pjExpand } = await import('./projects.mjs');
-    pjExpand(d.group.projectId);
-    renderProjectList();
-  } else {
-    renderList();
+  // 左栏保持项目树，并把它所属的那个组展开 / 选中。
+  S.projSel = d.group.projectId ?? null;
+  if (!(S.projects ?? []).length) {
+    try { S.projects = (await api('/api/projects')).projects ?? []; } catch { /* 画不出来也不拦群设置 */ }
   }
+  const { renderProjectList, pjExpand } = await import('./projects.mjs');
+  pjExpand(d.group.projectId);
+  renderProjectList();
   paintGroupDetail(d.group);
 }
 

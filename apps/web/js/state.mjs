@@ -121,20 +121,21 @@ export async function load(opts = {}) {
 
 
 
+/**
+ * 一级栏（rail）的**全部合法取值**，唯一一份。
+ *
+ * 消息 / 通讯录两个栏目 2026-12-10 下线后，nav 只剩这几个；workflows / experts 没有独立
+ * 按钮（高亮落在「工作台」）。收敛成一张表的目的：**不认识的名字一律落项目页** ——
+ * 以前逐个写 `if (nav === 'messages') …`，删了栏目就得回来补一条，漏一个就画出一页
+ * rail 上根本没有按钮的界面（用户实报过两次）。
+ */
+export const NAVS = new Set(['inbox', 'tasks', 'projects', 'plugins', 'workflows', 'experts', 'settings', 'me']);
+
+
+
 export function setNav(nav, opts = {}) {
-  /*
-   * 2026-12-10：消息一级栏已经下线。历史位置记录、旧深链、以及内部还留着的
-   * setNav('messages') 一律当项目页处理 —— 否则 rail 上没有按钮，却会画出一个
-   * 「消息」列表（用户实报：重启后还是出现）。
-   */
-  if (nav === 'messages') nav = 'projects';
-  /*
-   * 通讯录一级入口同样下线（2026-12-10）。还有两条路会把它画回来，必须一起收口：
-   *   · 老位置记录 `persona`（员工详情）恢复时会先 setNav('contacts')；
-   *   · 解聘/删除员工收尾时内部还留着 setNav('contacts')。
-   * 这些一律当项目页处理 —— rail 上没有按钮，却画出一页「通讯录」是用户实报的问题。
-   */
-  if (nav === 'contacts') nav = 'projects';
+  // 历史位置记录 / 旧深链 / 拼错的栏名：统一落项目页（见 NAVS 的说明）
+  if (!NAVS.has(nav)) nav = 'projects';
   const prevNav = S.nav;
   S.nav = nav;
   // 一级栏只是兜底：具体页面的入口函数会在摆好后调 setRoute 覆盖成更具体的那个
@@ -148,7 +149,7 @@ export function setNav(nav, opts = {}) {
   if (lf) lf.innerHTML = '';
   // 离开工作台那一栏 = 离开项目列表 / 项目看板 / 全局面板 —— 顺手清掉。
   // 不清的话它们会一直挂着：位置记里留着一个"在看板"（刷新时那条路会被优先捡起来），
-  // 而从看板点会话卡会切到消息页（那时看板状态就该结束）。这些标志只对工作台那一栏有意义。
+  // 而从看板点会话卡会切到项目页（那时看板状态就该结束）。这些标志只对这两栏有意义。
   // 2026-12-05：项目升成一级栏（nav = 'projects'），这两个栏都得留着这些标志。
   if (nav !== 'plugins' && nav !== 'projects') {
     S.projectList = false;
@@ -165,9 +166,7 @@ export function setNav(nav, opts = {}) {
   // 工作流编排的入口搬到**工作台**里了（rail 上不再单列一项）。
   // 它仍是一级栏的一种状态（左栏归属、位置记忆都靠它），所以高亮落在「工作台」上 ——
   // 否则看着像"哪儿都没选中"。
-  // 专家库同理（2026-12-05）：rail 上那颗撤了，改成从通讯录 ＋ ›「添加员工」进去 ——
-  // 它现在**是通讯录的子页**，高亮跟着落在「通讯录」上；否则整条 rail 一个都不亮。
-  // 专家库的入口 2026-12-10 从通讯录挪到工作台（通讯录一级入口已收掉），高亮跟着落在「工作台」
+  // 专家库同理（2026-12-10）：入口在工作台宫格的磁贴里，高亮跟着落在「工作台」。
   const hl = nav === 'workflows' || nav === 'experts' ? 'plugins' : nav;
   document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.nav === hl));
   setListTitle(

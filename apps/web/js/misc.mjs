@@ -1,6 +1,8 @@
-/* misc.mjs —— 新建群、换群助手、绑定、列表项右键菜单（绑定）、版本提醒。
+/* misc.mjs —— 换群助手、绑定、列表项右键菜单（绑定）、版本提醒。
  * 2026-10-22 由 app.js（15537 行单文件）拆出，原生 ESM、无打包器；逻辑逐字搬运。
- * 2026-11-11 起「新建员工」整段撤掉（用户拍板：不保留自建员工，岗位固定、只能从专家库雇佣）。 */
+ * 2026-11-11 起「新建员工」整段撤掉（用户拍板：不保留自建员工，岗位固定、只能从专家库雇佣）。
+ * 2026-12-11 起「新建群」整段撤掉：群 = 项目，建群跟着建项目走（入口在项目页的 ＋），
+ *             独立的「建一个空群」入口既没有宿主也不再是产品形态。 */
 import { esc, restorePlace, roleNameOf, toast } from './shell.mjs';
 import { api } from './ui.mjs';
 import { load } from './state.mjs';
@@ -35,16 +37,6 @@ export function sandboxItems(runtime) {
   // 名字自己说得清，括号里的补充是噪音；全站统一（主聊天框、员工详情、流程对话栏都走这儿）。
   const list = runtime?.sandboxes ?? ['danger-full-access'];
   return list.map((s) => ({ id: s, label: SANDBOX_LABEL[s] ?? s }));
-}
-
-
-
-/* ---------------------------------------------------------------- 新建群 */
-
-export function openGroupDialog() {
-  if (!S.personas.length) return toast('先建至少一个数字员工，群里只能放数字员工');
-  $('gTitle').value = '';
-  $('groupDlg').showModal();
 }
 
 

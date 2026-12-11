@@ -238,9 +238,10 @@ export async function openConversationSafe(id) {
     closeDrawer();                 // 抽屉里那行已经不存在了（没开就是空操作）
     resetChatPane();               // 右边回空态、收输入区
     await load().catch(() => {});  // 列表刷成**真的**（文案说"已刷新"，界面就得真是新的）
-    // 回列表；顺带把 S.route 清掉（setNav 会置 null），否则刷新时 restorePlace
-    // 还会照着这个死 id 再撞一次 —— 用户会以为"刷新都修不好"
-    setNav('messages');
+    // 回项目页（消息栏 2026-12-10 下线，会话都住在项目页里）；顺带把 S.route 清掉
+    // （setNav 会置 null），否则刷新时 restorePlace 还会照着这个死 id 再撞一次 ——
+    // 用户会以为"刷新都修不好"
+    setNav('projects');
     toastConvErr(err);
   }
 }

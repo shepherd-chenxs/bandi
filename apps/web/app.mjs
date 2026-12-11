@@ -36,12 +36,12 @@ import { archiveFlowTemplate, deleteFlowTemplate, newTemplateDialog } from './js
 import { kbRepaint, kbRepaintRows, projectDialog } from './js/projects.mjs';
 import { doStartFlow, flowStart, openFlowStart, syncFlowTitle } from './js/flowpages.mjs';
 import { importPicked, openSkill, refreshSkillCard, renderSkAssignList, renderGitRepos, scanImport, skAssignPicked, skAssignSkill } from './js/skills.mjs';
-import { addAtts, closeMentionPop, insertMention, linkPersonaId, linkPicked, mentionPop, openConversation, openDetail, renderLinkList, searchRefreshDetail, send, setBusy, setComposer, stopChatRun, updateMentionPop } from './js/chat.mjs';
+import { addAtts, closeMentionPop, insertMention, linkPersonaId, linkPicked, mentionPop, renderLinkList, searchRefreshDetail, send, setBusy, setComposer, stopChatRun, updateMentionPop } from './js/chat.mjs';
 import { consumeMemberCandidates, deleteSessionFromLog, memberCandidates, memberPicked, renderMemberCandidates } from './js/groups.mjs';
 import { applyFormDefaults, closeDrawer, pluginMust, refreshGroup, rerenderPanel, runFormFollow } from './js/experts.mjs';
 import { startEvents } from './js/events.mjs';
 import { $, S } from './js/core.mjs';
-import { boot, openGroupDialog, openPluginAdd, startVersionWatch } from './js/misc.mjs';
+import { boot, openPluginAdd, startVersionWatch } from './js/misc.mjs';
 import { initTitlebar } from './js/titlebar.mjs';
 
 
@@ -400,32 +400,6 @@ $('mOk').onclick = async (e) => {
 
 
 
-// 发起群聊只填群名，群助手默认贺韬；建好后可在群设置里更换。
-
-$('gOk').onclick = async (e) => {
-  e.preventDefault();
-  /*
-   * 群名**本地先拦**（2026-10-20 用户截图：空名点创建，弹「E1006：服务异常」）。
-   * 空名根本不用发请求 —— 服务端对空标题回的是通用错误码，界面上就成了
-   * "服务异常"，人只会以为系统坏了。这里是单纯的表单没填完。
-   */
-  const title = $('gTitle').value.trim();
-  if (!title) {
-    toast('先给群起个名字');
-    $('gTitle').focus();
-    return;
-  }
-  try {
-    const d = await post('/api/groups', { title, assistantPersonaId: 'p-expert-hetao' });
-    $('groupDlg').close();
-    await load();
-    setNav('messages');
-    await openConversation(d.conversation.id);
-  } catch (err) { toast(err.message, 'error'); }
-};
-
-
-
 $('aOk').onclick = async (e) => {
   e.preventDefault();
   const threadId = $('assistantDlg').dataset.thread;
@@ -688,17 +662,19 @@ document.addEventListener('keydown', (e) => {
 });
 
 
-$('listAction').onclick = () =>
+$('listAction').onclick = () => {
   // 代码托管（2026-10-26 三改主从版式）：＋ = 添加仓库（从 GitHub 挑 / 手动接入）。
   // 必须按 route 认，抢在 plugins 分支前面 —— 否则会掉进 openPluginAdd()（那是插件 manifest 的添加表单）。
-  S.route?.view === 'codeRepos' ? openAddMenu(gitAddRepoItems(() => renderGitRepos($('pluginView'))))
+  if (S.route?.view === 'codeRepos') return openAddMenu(gitAddRepoItems(() => renderGitRepos($('pluginView'))));
   // 工作台：项目页的 ＋ = 新建项目；插件页的 ＋ = 插件 manifest 里的添加表单
-  : S.nav === 'plugins' ? (S.projectList ? projectDialog() : openPluginAdd())
+  if (S.nav === 'plugins') return S.projectList ? projectDialog() : openPluginAdd();
   // 项目（2026-12-05 升成一级栏）：列表态 = 新建项目；看板态（no-list）那颗 ＋ 是隐藏的
-  : S.nav === 'projects' ? projectDialog()
+  if (S.nav === 'projects') return projectDialog();
   // 工作流两种模式：编排模板（＋ = 新建模板）/ 看发起记录（＋ = 发起一条）
-  : S.nav === 'workflows' ? (S.flowMode === 'run' ? openFlowStart(S.flowTemplate) : newTemplateDialog())
-  : openGroupDialog();
+  if (S.nav === 'workflows') return S.flowMode === 'run' ? openFlowStart(S.flowTemplate) : newTemplateDialog();
+  // 其余栏目（信箱 / 任务 / 设置 / 我的 / 专家库）那颗 ＋ 一律收起来了（见 state.mjs 的 hidden），
+  // 点不到的按钮不配默认动作 —— 这里原来兜底开「新建群」，而群=项目后已经没有这个动作了。
+};
 
 
 // 2026-11-11 Phase 2：新建员工整段撤掉（岗位固定、只能从专家库雇佣），

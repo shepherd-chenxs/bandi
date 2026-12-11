@@ -204,8 +204,9 @@ async function flowDirectLeave() {
   try {
     await openRoute(dest);
   } catch {
-    // 上一层画不出来也不能把人困在实例页：退回工作台
-    try { setNav('workbench'); } catch { /* 再不行就停在这儿 */ }
+    // 上一层画不出来也不能把人困在实例页：退回工作台宫格
+    // （原来写的 'workbench' 不是合法的栏名，靠 setNav 的兜底落到项目页 —— 2026-12-11 改正）
+    try { setNav('plugins'); } catch { /* 再不行就停在这儿 */ }
   } finally {
     document.body.classList.remove('flow-direct-open');
     // mb-chat 是来路是会话时留下的（聊天页渲染时打上的），去看板不摘会歪

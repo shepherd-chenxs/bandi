@@ -2265,8 +2265,12 @@ export async function dissolveGroup(thread) {
      * 用户刚才读到哪儿还在哪儿。只有从通讯录群详情页解散、手上没有这段会话时，才回消息列表。
      */
     const stillHere = S.conversation?.groupId === groupId ? S.conversation.id : null;
-    setNav('messages'); // 内部会重画左栏列表（群行还在，副标题变成「已解散」）
+    /* 消息栏已下线（2026-12-10）：解散后回项目页。
+       顺序要紧 —— 先 skipOpen 摆一级栏，再自己决定画哪一页；不 skipOpen 的话
+       setNav 会把项目页开一遍，等它 await 回来又把刚打开的聊天盖掉（两边抢渲染）。 */
+    setNav('projects', { skipOpen: true });
     if (stillHere) await openConversationSafe(stillHere); // 重画成只读
+    else await openProjectsPage();
   } catch (err) {
     toast(err.message, 'error');
   }

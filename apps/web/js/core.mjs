@@ -15,7 +15,13 @@ export const LOCAL_BASE = '/api/local';
 
 
 export const S = {
-  nav: 'messages',          // messages | contacts | skills | settings
+  /*
+   * 一级栏（rail）取值只有这几个（见 state.mjs 的 NAVS 与 index.html 的 .nav-btn）：
+   *   inbox | tasks | projects | plugins | workflows | experts | settings | me
+   * workflows / experts 没有自己的 buttons，高亮落在「工作台」上。
+   * 默认落项目页 —— 消息 / 通讯录两个栏目 2026-12-10 已下线。
+   */
+  nav: 'projects',
   /*
    * 状态字典（2026-11-12）：**状态只有码**，中文名是码的 label，由服务端 `/api/state`
    * 的 `statusDict` 下发（唯一一份在 `apps/server/src/store/status.mjs`）。
@@ -65,11 +71,6 @@ export const S = {
   taskPoll: null,           // 「有活在做就自己刷」的定时器（见 scheduleTaskPoll）
   groupThreadId: null,      // 正在看的群详情页（通讯录里点群进来）—— 存的是**群 id**，不是会话 id
   groupThread: null,        // 群身份行（groups 表那条：id/title/assistantPersonaId/members）
-  /*
-   * 消息模块的「已归档」子视图（2026-10-20）：左栏换成归档列表，右边照常是对话面板。
-   * 它不是一级栏、也不是路由 —— 就是个开关：离开消息/正常调 setNav 都会清掉。
-   */
-  archivedView: false,
   /*
    * 被「不显示」收走的会话（2026-10-20 去掉会话归档后）。
    * `conversations` 是列表用的（不含隐藏的）；这一份**只给聊天记录抽屉**用 ——

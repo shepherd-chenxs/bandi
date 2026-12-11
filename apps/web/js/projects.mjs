@@ -308,7 +308,7 @@ function wirePjTree() {
       const r = btn.getBoundingClientRect();
       const group = (S.groups ?? []).find((g) => g.projectId === p.id && !g.dissolvedAt);
       openCtxMenu(r.left, r.bottom + 4, [
-        ...(group ? [{ label: '项目群设置', run: () => openGroupDetail(group.id, { fromProject: true }) }] : []),
+        ...(group ? [{ label: '项目群设置', run: () => openGroupDetail(group.id) }] : []),
         { label: '项目概览', run: () => openProjOverview(p) },
         { label: '任务看板', run: () => openProjectDetail(p.id, { fullBoard: true }) },
         { label: '编辑项目', run: () => editProjectDialog(p) },
@@ -822,8 +822,7 @@ export async function renderProjDetail(p) {
         const { openRunBrowser } = await import('./flowpages.mjs');
         await openRunBrowser({ projectId: p.id, projectName: p.name });
       } else if (all.dataset.pjAll === 'group') {
-        // 从项目页进群设置：留在项目栏（通讯录入口已收掉，别再跳回看不见的通讯录）
-        if (pjGroup) await openGroupDetail(pjGroup.id, { fromProject: true });
+        if (pjGroup) await openGroupDetail(pjGroup.id);
       } else if (all.dataset.pjAll === 'schedules') {
         // skills.mjs 静态 import 了本模块（打开建卡弹窗要用），这里静态引会成环期炸
         const { openSchedules } = await import('./skills.mjs');

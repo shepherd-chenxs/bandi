@@ -210,8 +210,8 @@ export const ROUTES = {
   projConv: ({ id } = {}) => {
     return openProjConversation(id);
   },
-  // 项目群设置：刷新后仍回项目树里的群详情，不回通讯录。
-  projGroup: ({ id } = {}) => openGroupDetail(id, { fromProject: true }),
+  // 项目群设置：刷新后仍回项目树里的群详情。
+  projGroup: ({ id } = {}) => openGroupDetail(id),
   project: ({ id } = {}) => {
     return openProjectDetail(id);
   },
@@ -244,9 +244,9 @@ export const ROUTES = {
 /**
  * **旧入口 → 现在的落点**（2026-12-11 收敛成一张表）。
  *
- * 消息 / 通讯录两个一级栏 2026-12-10 下线，但它们还活在两处：
- *   · 用户浏览器里存着的老位置记录（`bandi.place` 的 route.view）；
- *   · 老深链和内部还留着的调用（`setNav('messages' | 'contacts')`）。
+ * 消息 / 通讯录两个一级栏 2026-12-10 下线，现在它们只剩一个来源：用户浏览器里存着的
+ * **老位置记录**（`bandi.place` 的 route.view —— F5 时 restorePlace 会照它重建页面）。
+ * 代码里的调用点 2026-12-11 已全部改成显式落点（项目和群设置都在「项目」栏下）。
  * 以前这几条和正式页面挤在 ROUTES 里、各写各的重定向（还互相 `openRoute` 递归），
  * 现在统一在这儿收口：**一个旧名字只有一行**，正式页面表不再混进历史包袱。
  *
