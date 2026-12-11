@@ -564,6 +564,10 @@ button.gr-pr-check:hover { background: var(--side); }
 .row.me .btime { left: auto; right: 42px; }
 .bubble .step.text { color: var(--text); font-size: 14px; white-space: normal; }
 .bubble .step.bad { color: var(--bad); }
+/* 原生画法（2026-12-11）：工具按原生 CLI 的样子落成 $ 行 —— 等宽、灰、可折行。
+   不画进度胶囊、不报用时；也不挂 title 悬浮提示。 */
+.bubble .step.native-tool { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+                            font-size: 12px; color: var(--dim); opacity: .85; }
 /* 停止生成（2026-10-29 用户实报「点停止生成，对方的消息完全消失」）：
    · 回话掐在半句上的，气泡底部补一行「已停止生成」—— 别让隔天翻记录的人
      以为他就说了这么多；用中性灰 + 虚分隔线，停止不是失败，不用红色；
@@ -587,6 +591,29 @@ button.gr-pr-check:hover { background: var(--side); }
                 font-size: 12px; line-height: 1.2; color: var(--dim); user-select: none; }
 /* hidden 默认会被 .working-line 的 display:flex 顶掉（作者样式压过 UA），显式补一刀 */
 .working-line[hidden] { display: none; }
+.working-line .working-text { display: inline-flex; align-items: baseline; gap: 7px; }
+/* 原生模式：三点一行、「正在工作 + 用时」一行（2026-12-11 用户实拍：别挤在同一行）。
+   班底模式保持原来的一行，不动既有观感。 */
+.working-line.is-native { flex-direction: column; align-items: flex-start; gap: 3px; }
+.working-line.is-native .working-text { gap: 6px; }
+/* 原生模式去掉三点，改成「正在工作」文字扫光（2026-12-11 用户："三点去掉，正在工作加扫光效果"）。
+   底色是 dim，亮带用 text 色从右往左扫；background-clip:text 让渐变只从字里透出来。
+   班底模式仍用三点呼吸灯，不动。 */
+.working-label.is-sweep {
+  background-image: linear-gradient(90deg,
+    var(--dim) 0%, var(--dim) 42%, var(--text) 50%, var(--dim) 58%, var(--dim) 100%);
+  background-size: 200% 100%;
+  background-repeat: repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: working-sweep 1.8s linear infinite;
+}
+@keyframes working-sweep {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
 .working-line .typing { height: 12px; }
 .working-time { font-variant-numeric: tabular-nums; }
 

@@ -7,7 +7,7 @@
  *
  * 这里只负责"派出去"，不负责 HTTP：状态码由调用方按 err.code 映射。
  */
-import { repoRoot, replyStyle, REPLY_STYLES } from './config.mjs';
+import { repoRoot, replyStyle, REPLY_STYLES, replyMode } from './config.mjs';
 import * as store from './store.mjs';
 import * as runs from './runs.mjs';
 import * as skills from './skills.mjs';
@@ -415,6 +415,12 @@ export function isSimpleChatTrigger({ text, card = null, taskId = null, projectI
 function startMemberRun(thread, member, opts, trigger) {
   const threadId = thread.id;
   /*
+   * 回复模式（2026-12-11 实验）：`native` 只发身份 + 原话，不注入"交什么"的模板。
+   * 每次派活现读，设置里切完下一轮就生效（见 config.replyMode 的注释）。
+   * 为什么在**拼 prompt 的入口**判：模板全在这一段拼，散到各块里判迟早漏一处。
+   */
+  const nativeReply = replyMode() === 'native';
+  /*
    * 会话级模型覆盖优先（2026-12-10 用户：群聊也要能统一选模型）：
    * 群聊的成员来自 thread.members（每人只带自己绑的 model），不像 1:1 的
    * directMember 已经做过 `thread.model ?? personaModel` —— 这里兜住群聊。
@@ -600,8 +606,11 @@ function startMemberRun(thread, member, opts, trigger) {
    */
   const criteria = criteriaFor(p?.roleKey ?? member.roleKey ?? '');
   // 统筹职责（2026-11-11）：只给有建卡权限的岗位（项目经理）——每轮都注入，见 pmDispatchBlock；
-  // 轻量轮次（问时间 / 打招呼）用不上派卡口径，跳过。
-  const pmBlock = p && can(p, 'card.create') && !simpleChat ? pmDispatchBlock({ persona: p, thread, project }) : '';
+  // 轻量轮次（问时间 / 打招呼）用不上派卡口径，跳过；原生回复模式也跳过（它是行为模板，不是事实）。
+  const pmBlock =
+    !nativeReply && p && can(p, 'card.create') && !simpleChat
+      ? pmDispatchBlock({ persona: p, thread, project })
+      : '';
   /*
    * **不变量拆分**（2026-11-15，借鉴 Cumora 的 out-of-band standing prompt）：
    * 平台契约 + PM 统筹块是**每轮一模一样**的不变量，却一直混在任务文本里 ——
@@ -620,8 +629,19 @@ function startMemberRun(thread, member, opts, trigger) {
    * 轻量轮次跳过；"仓库 / git / 分支"这类词命中时 simpleChat 已为 false，不会误伤。
    */
   const gitState = simpleChat ? '' : gitStateBlock(member.cwd || repoRoot);
-  const standing = [platformContractBlock(), repoBrief, gitState, pmBlock].filter(Boolean).join('\n\n');
-  const contractBlock = taskContractBlock({ card: opts.card, workflow: workflowTask, project, tasks: myTasks, criteria });
+  /*
+   * 原生回复模式（2026-12-11 实验）只砍"交什么"的模板：
+   *   · 平台契约（业务红线 / [完成] / @群主）与本轮任务合同（交付形态 / 验收 / 台账）不注入；
+   *   · 仓库地图、git 状态、群名单这些**事实**照旧给 —— 它们不决定回复长什么样，
+   *     砍掉只会让员工从零摸仓库，对照实验就变成"看谁更能瞎猜"了。
+   * 想彻底裸跑（连事实都不给），把这里再加一档就行，别直接改默认。
+   */
+  const standing = nativeReply
+    ? [repoBrief, gitState].filter(Boolean).join('\n\n')
+    : [platformContractBlock(), repoBrief, gitState, pmBlock].filter(Boolean).join('\n\n');
+  const contractBlock = nativeReply
+    ? ''
+    : taskContractBlock({ card: opts.card, workflow: workflowTask, project, tasks: myTasks, criteria });
   /*
    * 2026-12-06 砍技能内联与长期记忆召回：运行时原生就能自主规划，平台按任务文本匹配注入
    * 方法论 / 记忆反而烧 token，还容易劫持运行时的思路。matchText、skillInline 与那个
@@ -631,6 +651,10 @@ function startMemberRun(thread, member, opts, trigger) {
   const fullTask = [cardBlock, task, attBlock, stylePrefBlock(), contractBlock]
     .filter(Boolean)
     .join('\n\n');
+  // 留一行账：切换后从日志就能看出这一轮到底走没走原生（别靠猜界面开关有没有生效）
+  if (nativeReply) {
+    console.log(`[回复模式] ${member.name ?? member.personaId}：原生（不注入平台契约与任务合同）`);
+  }
 
   const run = runs.startRun({
     thread,

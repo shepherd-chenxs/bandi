@@ -155,6 +155,54 @@ export function replyStyle() {
   return 'concise';
 }
 
+/*
+ * 回复模式（2026-12-11 实验，用户："想看看原生的回复是啥样的"）。
+ *
+ *   · `bandi`（默认）—— 每轮注入平台契约 + 本轮任务合同：业务红线、[完成] 标记、
+ *     第一行结论、按形态验收。这是员工"交什么"的模板。
+ *   · `native` —— 回复模板（业务红线 / 本轮任务合同 / [完成]）不注入，只发身份设定 +
+ *     用户原话；仓库地图、git 状态、群名单这些**事实**仍给。看运行时自己怎么答。
+ *     副作用是**看板同步、@群主、[完成] 都不再要求**，所以它只适合拿来对照，
+ *     不该是长期默认。
+ *
+ * 真源在数据目录 `config.json` 的 `replyMode`；`BANDI_REPLY_MODE` 可显式钉住（测试 / 排障）。
+ * **每次现读**：在设置里切完，下一轮派活就生效，不用重启服务。
+ */
+export const REPLY_MODES = ['bandi', 'native'];
+
+export function replyMode() {
+  const env = String(process.env.BANDI_REPLY_MODE ?? '').trim().toLowerCase();
+  if (REPLY_MODES.includes(env)) return env;
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(dataDir, 'config.json'), 'utf8'));
+    const v = String(j?.replyMode ?? '').trim().toLowerCase();
+    return REPLY_MODES.includes(v) ? v : 'bandi';
+  } catch {
+    return 'bandi';
+  }
+}
+
+/** 是不是被环境变量钉住了（钉住时界面上的开关不该假装能改） */
+export function replyModePinned() {
+  return REPLY_MODES.includes(String(process.env.BANDI_REPLY_MODE ?? '').trim().toLowerCase());
+}
+
+/** 写回复模式；只认 REPLY_MODES 里的两个值（写错直接抛，别悄悄回落到默认） */
+export function writeReplyMode(v) {
+  const mode = String(v ?? '').trim().toLowerCase();
+  if (!REPLY_MODES.includes(mode)) {
+    throw new Error(`回复模式只认 ${REPLY_MODES.join(' / ')}：${v}`);
+  }
+  const cfgPath = path.join(dataDir, 'config.json');
+  let cur = {};
+  try { cur = JSON.parse(fs.readFileSync(cfgPath, 'utf8')); } catch { /* 还没有这个文件 */ }
+  if (!cur || typeof cur !== 'object' || Array.isArray(cur)) cur = {};
+  cur.replyMode = mode;
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(cfgPath, JSON.stringify(cur, null, 2), 'utf8');
+  return cur.replyMode;
+}
+
 
 /*
  * 「国内镜像优先」（2026-12-01 用户："加一个国内镜像的开启按钮"）。

@@ -116,10 +116,10 @@ export const ROUTES = [
   { id: 'workflows.list', m: ['GET'], path: p('/api/workflows'), auth: 'session' },
   { id: 'projects.list', m: ['GET'], path: p('/api/projects'), auth: 'session', run: true, call: 'GET /api/projects', note: '运行钥匙可读（PM brief：拿项目 id / 目录；秘书台账）' },
   { id: 'tasks.list', m: ['GET'], path: p('/api/tasks'), auth: 'session', run: true, call: 'GET /api/tasks', note: '运行钥匙可读（秘书台账：全部任务卡）' },
-  { id: 'prefs.read', m: ['GET'], path: p('/api/prefs'), auth: 'session', note: '平台偏好读（国内镜像）：设备也放行（手机设置页要画）' },
+  { id: 'prefs.read', m: ['GET'], path: p('/api/prefs'), auth: 'session', note: '平台偏好读（国内镜像 / 回复模式）：设备也放行（手机设置页要画）' },
   // 2026-11-04 补登（用户实报 E4090）：当时设置 › 偏好还有「言简意赅」开关，PUT 漏登
-  // 会一点就 404 E4090。2026-12-05 回复风格撤掉（全员固定言简意赅），PUT 现在只剩
-  // 国内镜像一颗开关，路径语义不变：改**这台机器**的偏好，登录用户可改、设备不给。
+  // 会一点就 404 E4090。2026-12-05 回复风格撤掉（全员固定言简意赅）；2026-12-11 加了
+  // 「回复模式」实验开关。路径语义不变：改**这台机器**的偏好，登录用户可改、设备不给。
   { id: 'prefs.write', m: ['PUT'], path: p('/api/prefs'), auth: 'session' },
   { id: 'events.sse', m: ['GET'], path: p('/api/events'), auth: 'session', note: '全局 SSE；panel 禁（只许单运行流）' },
   { id: 'runtimes.list', m: ['GET'], path: p('/api/runtimes'), auth: 'session', run: true, call: 'GET /api/runtimes', note: '分机模式页要机器名/版本；运行钥匙可读（值班手册：CLI 配没配好）' },

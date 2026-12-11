@@ -62,6 +62,9 @@ export const S = {
   // 岗位与权限（/api/state 下发；roles.mjs 是唯一事实源）
   roles: [],
   permissions: {},
+  // 回复模式（2026-12-11，/api/state 下发）：bandi = 进度胶囊 + 收尾落正文；
+  // native = 原生画法（工具 $ 行 + 正文即时追加，无胶囊/计时）。服务端 config.json 是真源。
+  replyMode: 'bandi',
   pluginTab: 'installed',   // installed | catalog | personal
   connectors: [],
   catalog: [],

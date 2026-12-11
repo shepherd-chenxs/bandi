@@ -5714,10 +5714,15 @@ export async function paintTaskCardPage(taskId, opts = {}) {
     liveEl = document.getElementById(id); // 记住这块气泡：讨论区每次重画都要靠它挂回去
     scrollThreads();
     const body = document.querySelector('#' + id + ' .tc-cmt-text');
+    /*
+     * 原生画法（2026-12-11）：跟聊天页同一个开关（S.replyMode）—— 不建进度卡、
+     * 不挂每秒计时；工具 $ 行与正文即时落进这块，见 run-live.mjs。
+     */
+    const nativeUi = S.replyMode === 'native';
     // 进度卡和对话页同一套；打断统一走「执行」键（跑着时原地变「停止生成」，见 abortRun）
     // lastEventAt：打开时正好在跑的那条路（见下面 attach 的调用方），空闲时长按服务端记的算
-    const card = createProgressCard({ startedAt, lastEventAt });
-    body?.appendChild(card.el);
+    const card = nativeUi ? null : createProgressCard({ startedAt, lastEventAt });
+    if (card) body?.appendChild(card.el);
     /*
      * 直播回话状态机跟聊天页**共用一份**（run-live.mjs，2026-11-09 英文运行实报收口）：
      * 讨论区以前把每个 text 事件当正文一段段 add 进来 —— 英文 agent 每调一次工具"解说"一句，
@@ -5729,6 +5734,7 @@ export async function paintTaskCardPage(taskId, opts = {}) {
       card,
       host: body,
       render: renderMarkdown,
+      native: nativeUi,
       onScroll: scrollThreads,
     });
     scrollThreads();
@@ -5755,17 +5761,17 @@ export async function paintTaskCardPage(taskId, opts = {}) {
         .then((d) => { if (d?.task) { task = d.task; refreshHeader(); } })
         .catch(() => { /* 取不到就等下次刷新 */ });
     };
-    liveTick = setInterval(() => card.paint(), 1000);
+    if (card) liveTick = setInterval(() => card.paint(), 1000);
     stream = streamRun(runId, {
       // 每个原始事件喂给进度卡：走到哪一步、多久没动静、是不是卡住了，全靠它
-      onEvent: (evt) => { live.applyEvent(evt); card.applyEvent(evt); },
+      onEvent: (evt) => { live.applyEvent(evt); card?.applyEvent(evt); },
       onText: (chunk) => live.pushText(chunk),
-      onRunError: (msg) => { live.enterAnswer(); add('bad', '· ' + firstMeaningfulLine(msg)); card.paint(); },
+      onRunError: (msg) => { live.enterAnswer(); add('bad', '· ' + firstMeaningfulLine(msg)); card?.paint(); },
       onDone: (evt) => {
         // 真正的回复先落进这一块（顶掉日志行），随后 refreshThread 从库里重画
         live.flushPending();
         // 先把"完成/停止/失败 + 总用时"定格一帧，再由 refreshThread 从库里重画
-        card.finish(evt.status);
+        card?.finish(evt.status);
         finishUp();
       },
       onReconnect: () => refreshThread(),
