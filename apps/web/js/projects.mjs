@@ -22,6 +22,8 @@ import { registerLayer, registerUp } from './navstack.mjs';
 // 项目主页的「群」分区直接开群聊（groups.mjs 不反过来依赖本模块，静态引是安全的）
 // gidOf：项目页改版（2026-12-10）按项目归会话时，群会话要拿群 id 去 groups 里查关联项目
 import { gidOf, openGroupDetail } from './groups.mjs';
+// 点左栏员工该开哪一段会话（2026-12-11 实报「点张坤开出空白」后抽出的纯函数，见模块头注释）
+import { pickEmployeeConversation } from './project-employee.mjs';
 
 
 
@@ -301,25 +303,6 @@ function pjLooseEmployees() {
   return pjPeopleFromConvs(null);
 }
 
-/** 这个人最新的一段**有内容**的直聊（没有就 null）。
- *  空会话（`messageCount=0`，比如"和 李俊"只建了没聊）不算"最新会话"——
- *  点员工时应该新建/复用他当前项目下的一段，而不是把他带到另一个项目里一个空对话。
- */
-function pjLatestDirect(personaId) {
-  return (S.conversations ?? [])
-    .filter((c) => c.kind === 'direct' && !c.hiddenAt && c.personaId === personaId
-      && ((c.messageCount ?? 0) > 0 || c.status === 'running'))
-    .sort(pjNewer)[0] ?? null;
-}
-
-/** 这个项目下、这个人的空直聊（点了可以直接复用，不再重复建空壳） */
-function pjEmptyDirect(projectId, personaId) {
-  return (S.conversations ?? [])
-    .filter((c) => c.kind === 'direct' && !c.hiddenAt && c.personaId === personaId
-      && (c.projectId ?? null) === (projectId ?? null) && (c.messageCount ?? 0) === 0)
-    .sort(pjNewer)[0] ?? null;
-}
-
 /** 这个项目的最新团队会话（没有就 null） */
 function pjLatestGroup(p) {
   const pid = p?.id ?? null;
@@ -328,15 +311,16 @@ function pjLatestGroup(p) {
     .sort(pjNewer)[0] ?? null;
 }
 
-/** 点员工：开他最新的一段**有内容**的直聊（不按挂没挂项目筛）；
- *  这个项目下有现成空壳先复用；一段都没有才新建并挂到点中的项目下。
+/** 点员工：开他最近一段**有内容**的直聊（不按挂没挂项目筛）；
+ *  一段都没聊过才复用这个项目下的空壳；空壳也没有才新建并挂到点中的项目下。
  *  高亮以"点中的那一行"为准（S.projEmpSel），不跟会话的 projectId 串到别的项目。
+ *
+ *  2026-12-11 实报（点张坤却开出一段空白）：判定顺序见 `project-employee.mjs` ——
+ *  空壳只在"这个人一段都没聊过"时才是复用目标，不能盖过最近那段真会话。
  */
 async function openProjectEmployee(projectId, personaId) {
   S.projEmpSel = { projectId: projectId || null, personaId };
-  const empty = pjEmptyDirect(projectId, personaId);
-  if (empty) return openProjConversation(empty.id, { fromEmployee: true });
-  const conv = pjLatestDirect(personaId);
+  const conv = pickEmployeeConversation(S.conversations, { projectId, personaId });
   if (conv) return openProjConversation(conv.id, { fromEmployee: true });
   try {
     const persona = pjPersona(personaId);

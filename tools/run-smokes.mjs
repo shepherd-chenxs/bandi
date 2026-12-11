@@ -210,6 +210,9 @@ const RUN = [
   'tools/smoke-web-imports.mjs',
   'tools/smoke-web-progress.mjs',
   'tools/smoke-web-link.mjs',
+  // 点左栏员工开哪段会话（2026-12-11 实报「点张坤开出一段空白」）：空壳不许盖过最近那段
+  // 真会话，只有"一段都没聊过"时才复用空壳。纯函数（project-employee.mjs 无 DOM），几十毫秒。
+  'tools/smoke-project-employee.mjs',
 ];
 
 /** 不跑的：写明原因（要真实 CLI / 模型，会烧 token） */
