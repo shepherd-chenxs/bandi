@@ -124,8 +124,7 @@ async function deleteProject(p) {
  *
  * 会话怎么归到项目：
  *   · 1:1 / 工单会话看 `conversations.projectId`（工单自带；1:1 是这次改版新建时写进去的）；
- *   · 群会话自己没有 projectId 列（关联是群级属性，见 store/groups.mjs 的注释），
- *     按群 id 去 `groups` 里取；
+ *   · 团队会话的 `projectId` **就是它的团队（项目）**（2026-12-11 起群并入项目，不再有第二次跳转）；
  *   · 两边都取不到的老会话语归「未归属」一组 —— 不能因为没挂项目就从界面上消失。
  *
  * 手机端**不动**：那边是「列表 → 详情页」的单列形态（一级页不该同时塞两栏），
@@ -176,7 +175,7 @@ function pjConvProject(c) {
   if (!c) return null;
   if (c.projectId) return c.projectId;
   if (c.kind !== 'group') return null;
-  const g = (S.groups ?? []).find((x) => x.id === gidOf(c));
+  const g = (S.teams ?? []).find((x) => x.id === gidOf(c));
   return g?.projectId || null;
 }
 
@@ -243,7 +242,7 @@ function pjSessHtml(c) {
    * 会话行前面的圆形头像（2026-12-10 用户：「这两个前面也加上头像圆形的」）：
    *   群会话用群名首字（`grp` 配色），1:1 用员工自己的头像；员工被删了退回首字。
    */
-  const group = c.kind === 'group' ? (S.groups ?? []).find((g) => g.id === gidOf(c)) : null;
+  const group = c.kind === 'group' ? (S.teams ?? []).find((g) => g.id === gidOf(c)) : null;
   const persona = c.personaId ? (S.personas ?? []).find((p) => p.id === c.personaId) : null;
   const ava = personaAvatar(c.kind === 'group' ? null : persona, c.kind === 'group' ? 'grp' : '', title);
   return `<div class="pj-sess${on ? ' active' : ''}" data-conv="${esc(c.id)}" title="${esc(title)}">
@@ -306,9 +305,9 @@ function wirePjTree() {
       const p = (S.projects ?? []).find((x) => x.id === btn.dataset.pjMore);
       if (!p) return;
       const r = btn.getBoundingClientRect();
-      const group = (S.groups ?? []).find((g) => g.projectId === p.id && !g.dissolvedAt);
+      const group = (S.teams ?? []).find((g) => g.projectId === p.id && !g.dissolvedAt);
       openCtxMenu(r.left, r.bottom + 4, [
-        ...(group ? [{ label: '项目群设置', run: () => openGroupDetail(group.id) }] : []),
+        ...(group ? [{ label: '项目团队设置', run: () => openGroupDetail(group.id) }] : []),
         { label: '项目概览', run: () => openProjOverview(p) },
         { label: '任务看板', run: () => openProjectDetail(p.id, { fullBoard: true }) },
         { label: '编辑项目', run: () => editProjectDialog(p) },
@@ -780,9 +779,9 @@ export async function renderProjDetail(p) {
             <span class="pj-card-go" aria-hidden="true">›</span>
           </div>
 
-          <!-- 群：没建群就没有去处，这张卡不可点（不画 ›、hover 也不亮） -->
+          <!-- 团队：没有团队（项目刚建/异常）就没有去处，这张卡不可点（不画 ›、hover 也不亮） -->
           <div class="pj-card${pjGroup ? '' : ' is-dead'}" role="button" tabindex="0"${pjGroup ? ' data-pj-all="group"' : ''}>
-            <span class="pj-card-k">群</span>
+            <span class="pj-card-k">团队</span>
             <span class="pj-card-n${pjGroup ? '' : ' is-zero'}">${pjGroup ? pjGroup.memberCount : 0}<i class="pj-card-u">人</i></span>
             <span class="pj-card-s">${esc(groupHint)}</span>
             ${pjGroup ? '<span class="pj-card-go" aria-hidden="true">›</span>' : ''}
@@ -2020,10 +2019,10 @@ function openKbNewPage({ project = null, isAll = false } = {}) {
  * 后端建卡/派发还会再校验一次。
  */
 function teamGroupItems() {
-  return (S.groups ?? [])
-    .map((g) => ({ g, a: (S.personas ?? []).find((p) => p.id === g.assistantPersonaId) }))
+  return (S.teams ?? [])
+    .map((g) => ({ g, a: (S.personas ?? []).find((p) => p.id === (g.coordinatorPersonaId ?? g.assistantPersonaId)) }))
     .filter(({ a }) => a && personaCan(a, 'team.coordinate'))
-    .map(({ g, a }) => ({ id: `g:${g.id}`, label: `团队协作 · ${g.title}（群助手 ${a.name}）` }));
+    .map(({ g, a }) => ({ id: `g:${g.id}`, label: `团队协作 · ${g.title}（协调人 ${a.name}）` }));
 }
 
 /** 团队协作的群名回显（清单 id 已带 `g:` 前缀） */
@@ -2088,9 +2087,9 @@ function kbStartState(st) {
     return {
       can: picked && !idea,
       lockOn: false,
-      why: !picked ? '先选一个群 —— 群助手是项目经理的群才能接团队协作的活'
+      why: !picked ? '先选一个项目团队 —— 协调人是项目经理的团队才能接团队协作的活'
         : idea ? '「想法」先不派活，想做的时候拖到「进行中」'
-          : '建好就派进群，由群助手（项目经理）承接、拆子卡',
+          : '建好就派进团队，由协调人（项目经理）承接、拆子卡',
     };
   }
   if (isUser) return { can: false, lockOn: false, why: '真人执行：卡挂在他名下，不开会话、不派活' };
@@ -2236,7 +2235,7 @@ function kbNewPick(which) {
       title: '执行方式',
       items: [
         { id: 'person', label: KB_NEW_MODE_LABEL.person, sub: '发到他的会话里去做，进展在那条会话里看' },
-        { id: 'group', label: KB_NEW_MODE_LABEL.group, sub: groups.length ? '派进群聊里执行，群助手（PM）拆子卡盯进度' : '还没有群助手是项目经理的群' },
+        { id: 'group', label: KB_NEW_MODE_LABEL.group, sub: groups.length ? '派进项目团队里执行，协调人（PM）拆子卡盯进度' : '还没有协调人是项目经理的项目团队' },
         { id: 'flow', label: KB_NEW_MODE_LABEL.flow, sub: published.length ? '卡跟着流程走，按步骤办' : '还没有已发布的流程' },
       ],
       value: st.mode,
@@ -2286,7 +2285,7 @@ function kbNewPick(which) {
       value: st.groupId,
       search: true,
       searchPlaceholder: '搜群名…',
-      note: teamGroupItems().length ? '' : '还没有群助手是项目经理的群',
+      note: teamGroupItems().length ? '' : '还没有协调人是项目经理的项目团队',
       onPick: (v) => { st.groupId = v; paintKbNew(); },
     });
     return;
@@ -2349,7 +2348,7 @@ async function kbNewSubmit() {
   }
   const groupMode = st.mode === 'group';
   if (groupMode && !st.groupId) {
-    toast('先选一个群 —— 群助手是项目经理的群才能接团队协作的活');
+    toast('先选一个项目团队 —— 协调人是项目经理的团队才能接团队协作的活');
     kbNewEl?.querySelector('[data-kb-pick="target"]')?.focus();
     return;
   }
@@ -2380,7 +2379,7 @@ async function kbNewSubmit() {
         ...(flow
           ? { flowTemplateId: st.flowId }
           : groupMode
-            ? { assigneeGroupId: String(st.groupId).slice(2) }
+            ? { assigneeProjectId: String(st.groupId).slice(2) }
             : isUser
               ? { assigneeUserId: whoVal.slice(2) }
               : { personaId: whoVal || null }),
@@ -3731,7 +3730,7 @@ export async function paintTaskCardPage(taskId, opts = {}) {
      下发自己）—— 兜底接服务端 detail 拼好的 assigneeUserName（昵称优先，手机号打码）。 */
   let whoName = conv?.conversation?.personaName ?? assignee?.name
     ?? task.assigneeUserName
-    ?? (task.assigneeGroupId ? `团队协作 · ${(S.groups ?? []).find((g) => g.id === task.assigneeGroupId)?.title ?? '群'}` : '执行人');
+    ?? (task.assigneeProjectId ? `团队协作 · ${(S.teams ?? []).find((g) => g.id === task.assigneeProjectId)?.title ?? '团队'}` : '执行人');
 
   /**
    * 评论区（2026-10-18）：**一条顶层评论 = 一个议题**，回复挂在它下面。
@@ -4108,7 +4107,7 @@ export async function paintTaskCardPage(taskId, opts = {}) {
   const mbTC = !dlg && document.body.classList.contains('mb-narrow');
   const stKey = task.status ?? 'other';
   // 团队协作（2026-11-09）：群**单独一行**，不再混进「执行人」（2026-11-09 用户：「群聊混在指派人里」）
-  const groupAssignee = task.assigneeGroupId ? (S.groups ?? []).find((g) => g.id === task.assigneeGroupId) : null;
+  const groupAssignee = task.assigneeProjectId ? (S.teams ?? []).find((g) => g.id === task.assigneeProjectId) : null;
   /* 执行人回显（2026-11-21 独立操作平台）：名册只下发自己，派给**别的真人**的卡在前端
      查不到名字 —— 服务端在 detail 里补好了 assigneeUserName（昵称优先，手机号打码），
      这里兜底接住。 */
@@ -4747,7 +4746,7 @@ export async function paintTaskCardPage(taskId, opts = {}) {
     const isGroup = String(id).startsWith('g:');
     const p = isUser || isGroup ? null : (S.personas ?? []).find((x) => x.id === id) ?? null;
     const u = isUser ? (S.users ?? []).find((x) => x.id === id.slice(2)) : null;
-    const g = isGroup ? (S.groups ?? []).find((x) => x.id === id.slice(2)) : null;
+    const g = isGroup ? (S.teams ?? []).find((x) => x.id === id.slice(2)) : null;
     if (p || u || g) whoName = p?.name ?? userLabel(u) ?? `团队协作 · ${g.title}`;
     targetText();
     syncComposer();
@@ -4755,7 +4754,7 @@ export async function paintTaskCardPage(taskId, opts = {}) {
   };
   // 换群 / 清群（服务端会把人那维清掉，回包后 refreshHeader 再对齐）
   const onGroupChange = (id) => {
-    const g = String(id).startsWith('g:') ? (S.groups ?? []).find((x) => x.id === String(id).slice(2)) : null;
+    const g = String(id).startsWith('g:') ? (S.teams ?? []).find((x) => x.id === String(id).slice(2)) : null;
     if (g) whoName = `团队协作 · ${g.title}`;
     targetText();
     scheduleSave(0); // 「待办」+群同样自动开工（派进群，服务端同一套）
@@ -4767,7 +4766,7 @@ export async function paintTaskCardPage(taskId, opts = {}) {
     if (!el) return;
     if ((howCombo?.value() ?? 'person') === 'group') {
       const g = String(groupCombo?.value() ?? '').startsWith('g:')
-        ? (S.groups ?? []).find((x) => x.id === String(groupCombo.value()).slice(2)) : null;
+        ? (S.teams ?? []).find((x) => x.id === String(groupCombo.value()).slice(2)) : null;
       el.textContent = g ? `团队协作 · ${g.title}` : '未选择';
       return;
     }
@@ -4809,7 +4808,7 @@ export async function paintTaskCardPage(taskId, opts = {}) {
       });
   /*
    * 团队协作的群清单（2026-11-09）：只列群助手是项目经理的群（teamGroupItems 已滤），
-   * `g:` 前缀提交时换成 assigneeGroupId。服务端把"人/群同时给"当 400 挡，
+   * `g:` 前缀提交时换成 assigneeProjectId。服务端把"人/群同时给"当 400 挡，
    * 所以提交只发**变了的**那一维（见 snapshot 的 assigneePatch）。
    */
   const groupCombo = flowOnly
@@ -4818,7 +4817,7 @@ export async function paintTaskCardPage(taskId, opts = {}) {
         mount: $('tcGroupMount'),
         // 「不派群」= 清掉团队协作那维（服务端只清群、不动人）—— 群卡想退回未分配走这里
         items: [{ id: '', label: '不派群' }, ...teamGroupItems()],
-        value: task.assigneeGroupId ? `g:${task.assigneeGroupId}` : '',
+        value: task.assigneeProjectId ? `g:${task.assigneeProjectId}` : '',
         search: true,
         placeholder: '搜群名…',
         blank: '未选择',
@@ -4834,7 +4833,7 @@ export async function paintTaskCardPage(taskId, opts = {}) {
     : createCombo({
         mount: $('tcHowMount'),
         items: [{ id: 'person', label: '派给人' }, { id: 'group', label: '团队协作' }],
-        value: task.assigneeGroupId ? 'group' : 'person',
+        value: task.assigneeProjectId ? 'group' : 'person',
         onChange: () => syncHowTarget(),
       });
   syncHowTarget();
@@ -4915,7 +4914,7 @@ export async function paintTaskCardPage(taskId, opts = {}) {
     const wv = String(whoCombo?.value() ?? '');
     const gv = String(groupCombo?.value() ?? '');
     const wantGroup = gv ? gv.slice(2) : null;
-    if (wantGroup !== (task.assigneeGroupId ?? null)) return { assigneeGroupId: wantGroup };
+    if (wantGroup !== (task.assigneeProjectId ?? null)) return { assigneeProjectId: wantGroup };
     const wantUser = wv.startsWith('u:') ? wv.slice(2) : null;
     if (wantUser !== (task.assigneeUserId ?? null)) return { assigneeUserId: wantUser };
     const wantPersona = wv && !wv.startsWith('u:') ? wv : null;
@@ -4958,13 +4957,13 @@ export async function paintTaskCardPage(taskId, opts = {}) {
     const wv = task.assigneePersonaId || (task.assigneeUserId ? `u:${task.assigneeUserId}` : '');
     whoCombo?.setValue(wv);
     // 执行方式 / 执行对象跟着服务端现值对齐（改派给群/改回给人的回包都会走到这）
-    groupCombo?.setValue(task.assigneeGroupId ? `g:${task.assigneeGroupId}` : '');
-    howCombo?.setValue(task.assigneeGroupId ? 'group' : 'person');
+    groupCombo?.setValue(task.assigneeProjectId ? `g:${task.assigneeProjectId}` : '');
+    howCombo?.setValue(task.assigneeProjectId ? 'group' : 'person');
     syncHowTarget();
     // 手机行上的回显跟着刷（combo.setValue 不走 onChange，行不会自己动）
     if (mbTC) {
       const ht = $('tcHowText');
-      if (ht) ht.textContent = task.assigneeGroupId ? '团队协作' : '派给人';
+      if (ht) ht.textContent = task.assigneeProjectId ? '团队协作' : '派给人';
     }
     if (document.activeElement !== descHost) {
       descVal = task.description || '';
@@ -5295,7 +5294,7 @@ export async function paintTaskCardPage(taskId, opts = {}) {
     if (!mount) return;
     mount.innerHTML = '';
     const persona = (S.personas ?? []).find((p) => p.id === task.assigneePersonaId);
-    if (!persona || task.assigneeGroupId || task.flowTemplateId || task.flowRunId) return;
+    if (!persona || task.assigneeProjectId || task.flowTemplateId || task.flowRunId) return;
     const rt = (S.runtimes ?? []).find((x) => x.id === persona.runtime) ?? null;
     let items = [{ id: '', label: '跟随员工默认' }, ...sandboxItems(rt)];
     // 员工默认那档的**中文名**（运行时清单里没有它时退回全站动词表，别再吐裸 id）
@@ -5362,7 +5361,7 @@ export async function paintTaskCardPage(taskId, opts = {}) {
     if (!mount) return;
     mount.innerHTML = '';
     const persona = (S.personas ?? []).find((p) => p.id === task.assigneePersonaId);
-    if (!persona || task.assigneeGroupId || task.flowTemplateId || task.flowRunId) return;
+    if (!persona || task.assigneeProjectId || task.flowTemplateId || task.flowRunId) return;
     const FOLLOW = '跟随默认';
     let items = [{ id: '', label: FOLLOW }];
     let cliDefault = null;
@@ -5801,7 +5800,7 @@ export async function paintTaskCardPage(taskId, opts = {}) {
     // 团队协作的卡（2026-11-09 两行分开展示后 whoCombo 上不再有群）：评论区走不通，
     // 直说别让服务端代言 —— 也别把空 personaId 落库（那会把群那维一并清掉）。
     if (!whoVal && groupCombo?.value()) {
-      toast('这张卡是团队协作（派给群）—— 往来在群里跟群助手说；卡评论区只留给指定了执行人的卡');
+      toast('这张卡是团队协作（派给项目团队）—— 往来在团队会话里跟协调人说；卡评论区只留给指定了执行人的卡');
       return;
     }
     let sent = false;   // 真发出去了没有：决定收尾是"收键盘"还是"留着改"
@@ -6086,7 +6085,7 @@ export function taskDialog(project, colKey, opts = {}) {
           <span id="tkGroupMount" hidden></span>
           <span id="tkFlowMount" hidden></span>
           <div class="dim" id="tkFlowEmpty" style="font-size:12px" hidden>还没有已发布的流程 —— 先去「工作台 › 流程编排」里发布一条</div>
-          <div class="dim" id="tkGroupEmpty" style="font-size:12px" hidden>还没有群助手是项目经理的群 —— 团队协作的活得由群助手（PM）承接</div>
+          <div class="dim" id="tkGroupEmpty" style="font-size:12px" hidden>还没有协调人是项目经理的项目团队 —— 团队协作的活得由协调人（PM）承接</div>
           ${pick}
           <div class="dim" id="tkLockHint" style="font-size:12px" hidden>这张卡由流程执行 —— 状态和执行方式跟着流程走（去流程实例里推进 / 终止）；标题和描述可以改。</div>
           <div class="dim" id="tkFilterHint" style="font-size:12px" hidden></div>
@@ -6201,7 +6200,7 @@ export function taskDialog(project, colKey, opts = {}) {
   const modeCombo = createCombo({
     mount: $('tkModeMount'),
     items: modeItems,
-    value: curFlow ? 'flow' : editing && task.assigneeGroupId ? 'group' : 'person',
+    value: curFlow ? 'flow' : editing && task.assigneeProjectId ? 'group' : 'person',
     onChange: () => syncMode(),
   });
   const flowMode = () => modeCombo.value() === 'flow';
@@ -6224,19 +6223,19 @@ export function taskDialog(project, colKey, opts = {}) {
   });
   /*
    * 团队协作那格（mode = 'group'）：清单就是 teamGroupItems（id 自带 `g:` 前缀，
-   * 提交时去掉前缀换 assigneeGroupId）。跟执行人下拉一样给搜索 —— 群一多翻不动。
+   * 提交时去掉前缀换 assigneeProjectId）。跟执行人下拉一样给搜索 —— 团队一多翻不动。
    */
   const groupItems = teamGroupItems();
-  const curGroupVal = editing && task.assigneeGroupId && groupItems.some((it) => it.id === `g:${task.assigneeGroupId}`)
-    ? `g:${task.assigneeGroupId}`
+  const curGroupVal = editing && task.assigneeProjectId && groupItems.some((it) => it.id === `g:${task.assigneeProjectId}`)
+    ? `g:${task.assigneeProjectId}`
     : ''; // 群已经散了（不在合规清单里）：别让按钮上裸奔一个 g-xxx 的 id
   const groupCombo = createCombo({
     mount: $('tkGroupMount'),
     items: groupItems,
     value: curGroupVal,
     search: true,
-    placeholder: '搜群名…',
-    empty: '没有匹配的群',
+    placeholder: '搜项目团队…',
+    empty: '没有匹配的项目团队',
     onChange: () => {
       syncStart();
       syncFilterHint();
@@ -6289,10 +6288,10 @@ export function taskDialog(project, colKey, opts = {}) {
       if (!on) box.checked = false;
       wrap.style.opacity = on ? '1' : '.5';
       text.textContent = !picked
-        ? '创建后立即派进群（先选一个群）'
+        ? '创建后立即派进团队（先选一个项目团队）'
         : idea
           ? '先不派 —— 状态是「想法」；拖到「进行中」才派进群'
-          : '创建后立即派进群（由群助手承接、拆子卡）';
+          : '创建后立即派进团队（由协调人承接、拆子卡）';
       wrap.title = !picked ? '先选一个群' : idea ? '「想法」是还没决定要不要做，先不派活' : '';
       return;
     }
@@ -6417,8 +6416,8 @@ export function taskDialog(project, colKey, opts = {}) {
         // 执行方式：跟新建同一份口径（`u:` = 真人；群 = 团队协作；否则员工）；流程档锁着不给改
         if (groupMode()) {
           const gid = String(groupCombo.value()).slice(2);
-          if (!gid) return toast('先选一个群 —— 群助手是项目经理的群才能接团队协作的活');
-          body.assigneeGroupId = gid;
+          if (!gid) return toast('先选一个项目团队 —— 协调人是项目经理的团队才能接团队协作的活');
+          body.assigneeProjectId = gid;
         } else {
           const whoVal = String(whoCombo.value());
           if (whoVal.startsWith('u:')) body.assigneeUserId = whoVal.slice(2);
@@ -6452,7 +6451,7 @@ export function taskDialog(project, colKey, opts = {}) {
     }
     const groupVal = String(groupCombo.value());
     if (groupMode() && !groupVal) {
-      return toast('先选一个群 —— 群助手是项目经理的群才能接团队协作的活');
+      return toast('先选一个项目团队 —— 协调人是项目经理的团队才能接团队协作的活');
     }
     const st = statusCombo.value();
     // 提交形态跟执行方式走：`u:` 前缀 = 真人（assigneeUserId，绝不 startNow），否则 = 员工
@@ -6471,7 +6470,7 @@ export function taskDialog(project, colKey, opts = {}) {
             ? { flowTemplateId: flowId }
             : groupMode()
               // 团队协作（2026-11-09）：派给群 → 执行时现读群助手（PM）承接
-              ? { assigneeGroupId: groupVal.slice(2) }
+              ? { assigneeProjectId: groupVal.slice(2) }
               : isUser
                 ? { assigneeUserId: whoVal.slice(2) }
                 : { personaId: whoVal || null }),

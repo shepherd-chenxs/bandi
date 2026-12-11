@@ -23,9 +23,9 @@ export function createProjectTask({
   // 人手建卡的是哪位真人（2026-10-31；员工经接口建的卡是 null）
   createdByUserId = null,
   creatorConvId = null,
-  // 团队协作（2026-11-09）：派给哪个群办（与 assigneePersonaId / assigneeUserId / flow 互斥）；
-  // 卡上不记协调人 —— 群助手每次现读 group.assistantPersonaId
-  assigneeGroupId = null,
+  // 团队协作（2026-11-09，2026-12-11 改名）：派给哪个**项目的团队**办（与 assigneePersonaId /
+  // assigneeUserId / flow 互斥）；卡上不记协调人 —— 每次现读 projects.coordinatorPersonaId
+  assigneeProjectId = null,
   // 协作子卡：挂在哪个主卡下（只允许一层）
   parentTaskId = null,
   // 这张卡是哪条定时任务到点建的（2026-12-04）：只做来源显示，见 store/projects.mjs 的注释
@@ -56,7 +56,7 @@ export function createProjectTask({
     // 建卡那次运行所在的会话（PM 在哪个群里建的卡，回执就送回哪儿；人手建是 null）
     creatorConvId,
     // 团队协作 / 协作子卡（2026-11-09，见 store/projects.mjs 的 ensureColumn 注释）
-    assigneeGroupId,
+    assigneeProjectId,
     parentTaskId,
     scheduleId,
     createdAt: ts,
@@ -64,7 +64,7 @@ export function createProjectTask({
   };
   db.prepare(
     `INSERT INTO project_tasks
-       (id, projectId, title, description, status, assigneePersonaId, assigneeUserId, conversationId, runId, source, externalKey, sourceKey, sourceRunId, flowTemplateId, flowRunId, createdBy, createdByUserId, creatorConvId, assigneeGroupId, parentTaskId, scheduleId, createdAt, updatedAt)
+       (id, projectId, title, description, status, assigneePersonaId, assigneeUserId, conversationId, runId, source, externalKey, sourceKey, sourceRunId, flowTemplateId, flowRunId, createdBy, createdByUserId, creatorConvId, assigneeProjectId, parentTaskId, scheduleId, createdAt, updatedAt)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     row.id,
@@ -85,7 +85,7 @@ export function createProjectTask({
     row.createdBy,
     row.createdByUserId,
     row.creatorConvId,
-    row.assigneeGroupId,
+    row.assigneeProjectId,
     row.parentTaskId,
     row.scheduleId,
     row.createdAt,
@@ -156,7 +156,7 @@ export function listProjectTasks(projectId) {
  *
  * 口径：
  *   · 执行人 = 本人（`assigneePersonaId`）；
- *   · 或 本人当群助手的那张团队卡（`assigneeGroupId` ∈ 他当助手的群）；
+ *   · 或 本人当协调人的那张团队卡（`assigneeProjectId` ∈ 他当协调人的项目）；
  *   · 排除已完成 / 已取消（"还在办"的才值得每轮注入）；
  *   · 最近更新的在前，最多 N 张 —— 台账是提示，不是把看板搬进 prompt。
  */
@@ -168,7 +168,7 @@ export function listMyOpenTasks(personaId, limit = 5) {
       `SELECT id, title, status, projectId, updatedAt FROM project_tasks
         WHERE status NOT IN ('done', 'cancelled')
           AND (assigneePersonaId = ?
-               OR assigneeGroupId IN (SELECT id FROM groups WHERE assistantPersonaId = ?))
+               OR assigneeProjectId IN (SELECT id FROM projects WHERE coordinatorPersonaId = ?))
         ORDER BY updatedAt DESC LIMIT ?`,
     )
     .all(personaId, personaId, n);
@@ -212,7 +212,7 @@ export function updateProjectTask(id, fields) {
             prCheckedAt = ?, prCiState = ?, prCiFailed = ?, prCiAt = ?, queuedAt = ?, sourceKey = ?, sourceRunId = ?,
             flowTemplateId = ?, flowRunId = ?,
             creatorConvId = ?, notifiedFor = ?,
-            assigneeGroupId = ?, parentTaskId = ?,
+            assigneeProjectId = ?, parentTaskId = ?,
             statusByUserId = ?, statusAt = ?, updatedAt = ?
       WHERE id = ?`,
   ).run(
@@ -241,7 +241,7 @@ export function updateProjectTask(id, fields) {
     next.creatorConvId ?? null,
     next.notifiedFor ?? null,
     // 团队协作 / 协作子卡（2026-11-09）：同 sourceKey 那两条一样，老行是 NULL，写回 null 幂等
-    next.assigneeGroupId ?? null,
+    next.assigneeProjectId ?? null,
     next.parentTaskId ?? null,
     // 「状态改动」归因（2026-11-03）：store 层只透传，谁写进来由 project-tasks.mjs 那层
     // （人走的路）带；系统动作（跑完收状态等）不传这两列 —— `next` 是 cur 的浅拷贝，

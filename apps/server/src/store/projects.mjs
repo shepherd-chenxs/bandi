@@ -6,7 +6,7 @@ import path from 'node:path';
 import { db, dropColumn, ensureColumn, newId, nowIso } from './db.mjs';
 import { getConversation } from './conversations.mjs';
 import { getWorkflowRun } from './workflows.mjs';
-import { createGroupInTx, getGroup } from './groups.mjs';
+import { createTeamSessionInTx, dissolveProjectTeam, getProjectTeam } from './projectTeam.mjs';
 
 function ensureProjects() {
   db.exec(`
@@ -33,6 +33,20 @@ function ensureProjects() {
   ensureColumn('projects', 'summary', 'summary TEXT');
   ensureColumn('projects', 'startedAt', 'startedAt TEXT');
   ensureColumn('projects', 'endedAt', 'endedAt TEXT');
+
+  /*
+   * **协调人**（2026-12-11）：「群助手」并入项目 —— 项目就是团队，协调人是项目的一等属性。
+   * 成员名单在 `project_members`（**实时真源**，不再是每段会话的快照）。
+   */
+  ensureColumn('projects', 'coordinatorPersonaId', 'coordinatorPersonaId TEXT');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS project_members (
+      projectId TEXT NOT NULL,
+      personaId TEXT NOT NULL,
+      joinedAt  TEXT NOT NULL,
+      PRIMARY KEY (projectId, personaId)
+    );
+  `);
 
   /*
    * **「项目经理 / 成员」两列删除（2026-12-11 Phase 3 数据模型收敛）**。
@@ -109,13 +123,13 @@ ensureColumn('project_tasks', 'queuedAt', 'queuedAt TEXT');
 ensureColumn('project_tasks', 'createdBy', 'createdBy TEXT');
 
 /*
- * 团队协作模式（2026-11-09）：
- *   · `assigneeGroupId`：这张卡派给**哪个群**办（与 assigneePersonaId / assigneeUserId /
+ * 团队协作模式（2026-11-09，2026-12-11 改名）：
+ *   · `assigneeProjectId`：这张卡派给**哪个项目的团队**办（与 assigneePersonaId / assigneeUserId /
  *     flowTemplateId 互斥）。卡上**不记协调人** —— 执行/派发/子卡授权/回执每次都现读
- *     群上的 `assistantPersonaId`（群助手），换人自动跟随，不会出现"卡上写的协调人早退群了"。
+ *     项目的 `coordinatorPersonaId`（协调人），换人自动跟随，不会出现"卡上写的协调人早退群了"。
  *   · `parentTaskId`：协作子卡挂在哪个主卡下（只允许一层，子卡不能再拆）。
  */
-ensureColumn('project_tasks', 'assigneeGroupId', 'assigneeGroupId TEXT');
+ensureColumn('project_tasks', 'assigneeProjectId', 'assigneeProjectId TEXT');
 ensureColumn('project_tasks', 'parentTaskId', 'parentTaskId TEXT');
 
 /*
@@ -290,31 +304,29 @@ export function createProject({ name, root, extraRoots = [], summary = null }) {
 }
 
 /**
- * 建项目 = 同时建它的群（2026-12-10 用户拍板）。
+ * 建项目 = 同时把**团队**（成员 + 协调人）和第一段团队会话落库（2026-12-10 用户拍板，2026-12-11 收敛）。
  *
- * 群名跟项目同名，群助手由调用方选好（接口层默认选项目经理 / 第一位 PM 员工），
- * 群成员默认包含群助手。项目与群、群与第一段会话在**同一个事务**里落库：
- * 群失败项目也跟着回滚，绝不能出现「列表里有项目、点进去没有群」的半截状态。
+ * 项目就是团队：协调人由调用方选好（接口层默认选项目经理岗 / 第一位员工），
+ * 成员默认包含协调人。三者必须在**同一个事务**里落库：任一步失败都回滚，
+ * 绝不能出现「列表里有项目、点进去没有会话」的半截状态。
  *
- * 返回项目、群、第一段群会话三样，前端建完直接进这段会话。
+ * 返回项目、团队、第一段团队会话三样，前端建完直接进这段会话。
  */
-export function createProjectWithGroup({
+export function createProjectWithTeam({
   name, root, extraRoots = [], summary = null,
-  assistantPersonaId, memberIds = [],
+  coordinatorPersonaId, memberIds = [],
 }) {
-  if (!assistantPersonaId) throw new Error('createProjectWithGroup: assistantPersonaId required');
+  if (!coordinatorPersonaId) throw new Error('createProjectWithTeam: coordinatorPersonaId required');
   db.exec('BEGIN');
   try {
     const project = createProject({ name, root, extraRoots, summary });
-    const conversation = createGroupInTx({
-      title: project.name,
-      assistantPersonaId,
-      memberIds,
-      projectId: project.id,
-    });
-    const group = getGroup(conversation.groupId);
+    db.prepare('UPDATE projects SET coordinatorPersonaId = ? WHERE id = ?').run(coordinatorPersonaId, project.id);
+    const ts = nowIso();
+    const ins = db.prepare('INSERT OR IGNORE INTO project_members (projectId, personaId, joinedAt) VALUES (?, ?, ?)');
+    for (const pid of new Set([coordinatorPersonaId, ...memberIds].filter(Boolean))) ins.run(project.id, pid, ts);
+    const conversation = createTeamSessionInTx(project.id);
     db.exec('COMMIT');
-    return { project: getProject(project.id), group, conversation };
+    return { project: getProject(project.id), team: getProjectTeam(project.id), conversation };
   } catch (e) {
     db.exec('ROLLBACK');
     throw e;
@@ -353,6 +365,11 @@ export function updateProject(id, fields) {
     next.name, next.root, next.extraRoots,
     next.summary, next.startedAt, next.endedAt, nowIso(), id,
   );
+  // 项目就是团队：改了项目名，团队会话的标题跟着改（列表/聊天头部读的是会话上的标题）
+  if (cur.name !== next.name) {
+    db.prepare("UPDATE conversations SET title = ?, updatedAt = ? WHERE projectId = ? AND kind = 'group'")
+      .run(next.name, nowIso(), id);
+  }
   return getProject(id);
 }
 /** 删项目**不动会话**：把绑在它上面的会话解绑（回到员工默认工作目录） */
@@ -362,10 +379,18 @@ export function deleteProject(id) {
   if (!cur) return false;
   // 内置的不能删：删了就没有兜底的地方了。要换地方就改它的目录，或者另建一个
   if (cur.builtIn) return false;
+  /*
+   * 项目就是团队：删项目 = 团队结束。团队会话**不物理删**，只打 dissolvedAt 变只读
+   * （跟以前「解散群」同一个原则：记录留着，入口消失）。
+   */
+  dissolveProjectTeam(id);
   db.exec('BEGIN');
   try {
-    db.prepare('UPDATE conversations SET projectId = NULL WHERE projectId = ?').run(id);
+    // 普通会话解绑（回到员工默认工作目录）；团队会话**保留 projectId** ——
+    // 它已经是只读历史，「同一团队的这几段」还要靠它归集（删除并清空聊天记录一次清完）
+    db.prepare("UPDATE conversations SET projectId = NULL WHERE projectId = ? AND kind <> 'group'").run(id);
     db.prepare('UPDATE workflow_runs SET projectId = NULL WHERE projectId = ?').run(id);
+    db.prepare('DELETE FROM project_members WHERE projectId = ?').run(id);
     // 手工任务是"这个项目的活"，项目没了它们也没了归属 —— 一起删（跟上面两处"解绑"不同：
     // 会话和流程实例是独立的东西，手工任务不是，它的全部意义就是挂在某个项目上）
     db.prepare('DELETE FROM project_tasks WHERE projectId = ?').run(id);
@@ -438,3 +463,136 @@ ensureColumn('project_tasks', 'prCiFailed', 'prCiFailed TEXT');
 ensureColumn('project_tasks', 'prCiAt', 'prCiAt TEXT');
 
 /** 所有关联了 PR 的卡（批量刷新用） */
+
+/* ============================================================================
+ * 2026-12-11（Phase 3）：**群并入项目**
+ *
+ * 用户口径：「群和项目其实是一个概念，群只是项目成员集体会话的一个体现」。
+ * 这段迁移把旧结构一次性搬进新结构，然后把旧表旧列拆掉（幂等：搬完下次启动直接跳过）。
+ *
+ *   ① 每个群 → 一个项目（已有关联项目就用那个；没有就补建一个，id 沿用群 id，
+ *      这样已有引用 —— 比如派给群的任务卡 —— 不用改）；
+ *   ② 群助手 → `projects.coordinatorPersonaId`；群成员 → `project_members`；
+ *   ③ 群会话 → `conversations.projectId`（团队会话 = kind='group' + projectId）；
+ *   ④ 已解散的群 → 会话补 `dissolvedAt`（只读历史）；
+ *   ⑤ `project_tasks.assigneeGroupId` 改成指向项目，列名换成 `assigneeProjectId`；
+ *   ⑥ 最后 drop 掉 groups / group_members / thread_members 与两列镜像字段。
+ *
+ * 为什么放在文件最后：必须在 projects / project_tasks 的建表与补列**全部完成之后**跑，
+ * 否则老库上会出现「表还没建就查列」。
+ * ========================================================================== */
+
+function hasTable(name) {
+  return !!db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
+}
+
+function hasColumn(table, column) {
+  return db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column);
+}
+
+function migrateGroupsIntoProjects() {
+  const hasGroups = hasTable('groups');
+  const hasGroupMembers = hasTable('group_members');
+  const hasThreadMembers = hasTable('thread_members');
+  const convHasGroupId = hasColumn('conversations', 'groupId');
+  const convHasAssistant = hasColumn('conversations', 'assistantPersonaId');
+  const ptHasOldAssignee = hasColumn('project_tasks', 'assigneeGroupId');
+  if (!hasGroups && !hasGroupMembers && !hasThreadMembers && !convHasGroupId && !convHasAssistant && !ptHasOldAssignee) {
+    return; // 已经迁完
+  }
+
+  const ts = nowIso();
+  const groupHasProjectId = hasGroups && hasColumn('groups', 'projectId');
+  const groups = hasGroups ? db.prepare('SELECT * FROM groups').all() : [];
+  const projectTake = db.prepare('SELECT id FROM projects WHERE id = ?');
+  const insertProject = db.prepare(
+    `INSERT OR IGNORE INTO projects (id, name, root, extraRoots, createdAt, updatedAt, builtIn, coordinatorPersonaId)
+     VALUES (?, ?, ?, '[]', ?, ?, 0, ?)`,
+  );
+  const insertMember = db.prepare('INSERT OR IGNORE INTO project_members (projectId, personaId, joinedAt) VALUES (?, ?, ?)');
+
+  db.exec('BEGIN');
+  try {
+    for (const g of groups) {
+      // ① 这个群对应哪个项目
+      let pid = groupHasProjectId && g.projectId && projectTake.get(g.projectId) ? g.projectId : null;
+      if (!pid && !g.dissolvedAt) {
+        // 有活群没项目：补建（群名 = 项目名，id 沿用群 id）
+        insertProject.run(g.id, g.title, defaultProjectRoot(), g.createdAt ?? ts, g.updatedAt ?? ts, g.assistantPersonaId ?? null);
+        pid = g.id;
+      }
+      if (!pid) {
+        // 已解散且没关联项目：不复活项目行，但 projectId 仍指向群 id（悬空），
+        // 让「删除并清空聊天记录」还能按团队归集同一批历史
+        pid = g.id;
+      }
+      // ② 协调人（原群助手）
+      if (g.assistantPersonaId) {
+        db.prepare('UPDATE projects SET coordinatorPersonaId = COALESCE(coordinatorPersonaId, ?) WHERE id = ?')
+          .run(g.assistantPersonaId, pid);
+        insertMember.run(pid, g.assistantPersonaId, g.createdAt ?? ts);
+      }
+      // ③ 成员名单
+      if (hasGroupMembers) {
+        db.prepare(
+          `INSERT OR IGNORE INTO project_members (projectId, personaId, joinedAt)
+           SELECT ?, personaId, joinedAt FROM group_members WHERE groupId = ?`,
+        ).run(pid, g.id);
+      }
+      // ④ 团队会话挂到项目上
+      if (convHasGroupId) {
+        db.prepare('UPDATE conversations SET projectId = ? WHERE groupId = ?').run(pid, g.id);
+      } else if (convHasAssistant && g.id) {
+        // 极老库：还没有 groupId 这一代，用「会话 id = 群 id」的老约定兜
+        db.prepare("UPDATE conversations SET projectId = ? WHERE kind = 'group' AND id = ?").run(pid, g.id);
+      }
+      if (g.dissolvedAt) {
+        db.prepare("UPDATE conversations SET dissolvedAt = COALESCE(dissolvedAt, ?) WHERE projectId = ? AND kind = 'group'")
+          .run(g.dissolvedAt, pid);
+      }
+      // ⑤ 派给这个群的卡 → 派给这个项目的团队
+      if (ptHasOldAssignee && pid !== g.id) {
+        db.prepare('UPDATE project_tasks SET assigneeGroupId = ? WHERE assigneeGroupId = ?').run(pid, g.id);
+      }
+    }
+
+    // ⑥ 兜底：还有 kind='group' 却没挂项目的会话 → 一段补一个项目（极老库/异常数据）
+    const orphans = db
+      .prepare("SELECT id, title, dissolvedAt, createdAt, updatedAt FROM conversations WHERE kind = 'group' AND (projectId IS NULL OR projectId = '')")
+      .all();
+    for (const c of orphans) {
+      if (!c.dissolvedAt) {
+        insertProject.run(c.id, c.title, defaultProjectRoot(), c.createdAt ?? ts, c.updatedAt ?? ts, null);
+      }
+      db.prepare('UPDATE conversations SET projectId = ? WHERE id = ?').run(c.id, c.id);
+    }
+
+    // ⑦ 任务卡的列名跟着概念一起改
+    if (ptHasOldAssignee) {
+      if (!hasColumn('project_tasks', 'assigneeProjectId')) {
+        db.exec('ALTER TABLE project_tasks RENAME COLUMN assigneeGroupId TO assigneeProjectId');
+      } else {
+        db.exec('UPDATE project_tasks SET assigneeProjectId = assigneeGroupId WHERE assigneeGroupId IS NOT NULL');
+        db.exec('ALTER TABLE project_tasks DROP COLUMN assigneeGroupId');
+      }
+    }
+
+    // ⑧ 拆掉旧结构
+    db.exec('DROP TABLE IF EXISTS thread_members');
+    db.exec('DROP TABLE IF EXISTS group_members');
+    db.exec('DROP TABLE IF EXISTS groups');
+    dropColumn('conversations', 'groupId');
+    dropColumn('conversations', 'assistantPersonaId');
+
+    db.exec('COMMIT');
+    if (groups.length || orphans.length) {
+      console.log(`[迁移] 群并入项目：处理了 ${groups.length} 个群、${orphans.length} 段无主团队会话`);
+    }
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+migrateGroupsIntoProjects();
+

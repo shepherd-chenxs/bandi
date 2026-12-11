@@ -267,7 +267,7 @@ export async function handleConversation(req, res, url) {
     const conversation = store.getConversation(id);
     if (!conversation) return fail(res, 404, 'E2047', '这段会话已经不在了（可能刚被删过）');
     const personaId =
-      conversation.kind === 'group' ? conversation.assistantPersonaId : conversation.personaId;
+      conversation.kind === 'group' ? conversation.coordinatorPersonaId : conversation.personaId;
     if (!personaId) return sendJson(res, 200, { target: null, budget: SESSION_BUDGET });
     const ms = store.getMemberSession(id, personaId, ''); // 手动聊天的默认作用域（dispatch 的 sessionScopeOf('')）
     const recent = store.listRecentRunUsage(id, personaId, 2);
@@ -344,10 +344,10 @@ export async function handleConversation(req, res, url) {
     if (!text && !atts) return fail(res, 400, 'E1010', '说点什么');
 
     /*
-     * 已解散的群：**只读**（2026-10-20 用户定：解散后消息留在消息列表里，但不能再聊）。
-     * 前端已经把输入框置灰了，这里再拦一次 —— 接口能被直接调，而且"解散后 thread_members 空了"
+     * 已解散的团队：**只读**（2026-10-20 用户定：解散后消息留在消息列表里，但不能再聊）。
+     * 前端已经把输入框置灰了，这里再拦一次 —— 接口能被直接调，而且"人都不在项目里了"
      * 会让 dispatcher 找不到人、表现成"点了没反应"（比报错更难查）。
-     * 用 E2049（与「群已解散，不能再开会话」同一个概念：这个群结束了）。
+     * 用 E2049（与「团队结束了，不能再开会话」同一个概念）。
      */
     const conv0 = store.getConversation(id);
     if (conv0?.dissolvedAt) {

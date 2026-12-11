@@ -282,7 +282,7 @@ export async function openConversation(id) {
   renderStickyMention();
   // 换到别的会话时，抽屉里那套群成员设置就不再适用了。
   // 但**同一个群换一段会话**不该关：群设置是群级的，抽屉里看的就是这个群。
-  if (S.drawerOpen && S.drawerThreadId !== id && S.drawerThreadId !== d.conversation.groupId) closeDrawer();
+  if (S.drawerOpen && S.drawerThreadId !== id && S.drawerThreadId !== d.conversation.projectId) closeDrawer();
   // 进了对话就不算"在看群详情页"了（左侧列表高亮要跟着走）
   S.groupThreadId = null;
 
@@ -433,14 +433,14 @@ export async function openConversation(id) {
 /**
  * 聊天页头「新会话」（2026-10-24）：另起一段全新的，旧段留在聊天记录里不删。
  *   · 单聊 → POST /api/conversations（服务端对单聊**总是新建**，复用是前端「回到聊天」自己的逻辑）；
- *   · 群   → POST /api/groups/:id/sessions（群本来就是"一次任务一段"）。
+ *   · 团队 → POST /api/projects/:id/sessions（团队本来就是"一次任务一段"）。
  * 新段对员工是全新上下文：身份与技能会重新注入，他不记得上一段聊过什么 —— 这正是"新会话"的意义。
  * 口径：点列表/回到聊天 = 续旧；这颗按钮 = 起新。
  */
 async function startFreshConversation(c) {
   try {
     const conv = c.kind === 'group'
-      ? (await post('/api/groups/' + encodeURIComponent(c.groupId) + '/sessions', {})).conversation
+      ? (await post('/api/projects/' + encodeURIComponent(c.projectId) + '/sessions', {})).conversation
       : (await post('/api/conversations', {
           personaId: c.personaId,
           title: '和 ' + ((S.personas ?? []).find((p) => p.id === c.personaId)?.name ?? convDisplayName(c)),
@@ -1584,7 +1584,7 @@ export function updateMentionPop() {
     <div class="mp-head"><span>选择提醒的人</span><span>↑↓ 选择 · Enter 确认</span></div>
     <div class="mp-list">${matches
       .map((m, i) => {
-        const isAssistant = S.conversation?.assistantPersonaId === m.personaId;
+        const isAssistant = (S.conversation?.coordinatorPersonaId ?? S.conversation?.assistantPersonaId) === m.personaId;
         /*
          * 头像（2026-10-23 用户实报「@ 选人弹层还是字母头像」）：按 personaId 从
          * S.personas 查头像文件，有图就把图铺在字母上面 —— 跟群成员磁贴（groups.mjs）
@@ -1599,7 +1599,7 @@ export function updateMentionPop() {
         return `<div class="mp-item${i === mentionPop.index ? ' active' : ''}" data-i="${i}">
           <div class="mp-avatar">${esc(initial(m.name))}${img}</div>
           <div class="mp-name">${esc(m.name)}${roleNameOf(p) ? `<span class="mp-role">${esc(roleNameOf(p))}</span>` : ''}</div>
-          ${isAssistant ? '<span class="mp-tag">群助手</span>' : ''}
+          ${isAssistant ? '<span class="mp-tag">协调人</span>' : ''}
         </div>`;
       })
       .join('')}</div>`;
@@ -3560,7 +3560,7 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
 
   /**
    * 删员工。**破坏性**，所以先把要发生的事说清楚，再问。
-   * 服务端还会拦一道：他是某个群的群助手就删不掉（得先换人）。
+   * 服务端还会拦一道：他是某个项目的协调人就删不掉（得先换人）。
    *
    * 正文三行是 2026-10-20 用户逐字定稿的（原话「整段改成：…」），别再自己加/减：
    *   · 只说结果，不罗列"他的 N 段对话"—— 段数会变，数字一变文案就显得在哄人；
@@ -3572,7 +3572,7 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
     const ok = await confirmDo(
       `该操作将清空其配置、技能、群关联。\n` +
         `已有对话仅可读，不能继续聊天；会话可后续删除或归档。\n` +
-        `（当其作为群助手时无法直接删除，需先更换群助手。）`,
+        `（当其作为项目协调人时无法直接删除，需先在项目设置里更换协调人。）`,
       { title: `删掉数字员工「${persona.name}」？` },
     );
     if (!ok) return;

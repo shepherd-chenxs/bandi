@@ -23,7 +23,7 @@ export * from './store/personas.mjs';
 export * from './store/personaSkills.mjs';
 export * from './store/conversations.mjs';
 export * from './store/messages.mjs';
-export * from './store/groups.mjs';
+export * from './store/projectTeam.mjs';
 export * from './store/runs.mjs';
 export * from './store/projects.mjs';
 export * from './store/projectTasks.mjs';

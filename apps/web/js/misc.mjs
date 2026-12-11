@@ -47,7 +47,7 @@ export function openAssistantDialog(thread) {
   /*
    * 说明行换搜索框（2026-11-15 用户实报）：「群助手是…」那句删掉，成员多时直接打字找人。
    * 口径与抽屉的「搜索群成员」一致：只按名字过滤（「拉人进群」的 #mSearch 已扩到姓名 + 岗位，2026-11-19）。
-   * 搜索只重画 #aList —— radio 选中态由 assistantPersonaId 现算，重画不丢；
+   * 搜索只重画 #aList —— radio 选中态由协调人现算，重画不丢；
    * 选中的人被滤走也没关系，:checked 不在 DOM 里，提交时「没选 = 取消」的口径不变。
    */
   const paint = () => {
@@ -58,7 +58,7 @@ export function openAssistantDialog(thread) {
           .map(
             (m) => `<label class="member">
               <input type="radio" name="assistant" value="${m.personaId}"
-                     ${m.personaId === thread.assistantPersonaId ? 'checked' : ''} />
+                     ${m.personaId === (thread.coordinatorPersonaId ?? thread.assistantPersonaId) ? 'checked' : ''} />
               <span>${esc(m.name)}</span><em>${esc(roleNameOf(m) || '—')}</em>
             </label>`,
           )
@@ -79,12 +79,12 @@ export function openAssistantDialog(thread) {
     if (!picked) return; // 没选就点 = 取消
     const threadId = $('assistantDlg').dataset.thread;
     try {
-      await api('/api/groups/' + encodeURIComponent(threadId), {
-        method: 'PATCH',
+      await api('/api/projects/' + encodeURIComponent(threadId), {
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ assistantPersonaId: picked }),
+        body: JSON.stringify({ coordinatorPersonaId: picked }),
       });
-      await refreshGroup(threadId); // load + 重画抽屉 / 群详情，群助手行跟着变
+      await refreshGroup(threadId); // load + 重画抽屉 / 团队页，协调人行跟着变
     } catch (err) {
       toast(err.message, 'error');
     }

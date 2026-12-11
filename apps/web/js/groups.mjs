@@ -31,7 +31,7 @@ export function memberGridHTML(thread) {
   const pById = new Map((S.personas ?? []).map((p) => [p.id, p]));
   const tiles = shown
     .map((m) => {
-      const isAssistant = m.personaId === thread.assistantPersonaId;
+      const isAssistant = m.personaId === (thread.coordinatorPersonaId ?? thread.assistantPersonaId);
       const removable = S.removeMode && !isAssistant;
       const p = pById.get(m.personaId);
       const img =
@@ -44,7 +44,7 @@ export function memberGridHTML(thread) {
         <div class="mavatar">
           ${esc(initial(m.name))}
           ${img}
-          ${isAssistant ? '<span class="mbadge">群助手</span>' : ''}
+          ${isAssistant ? '<span class="mbadge">协调人</span>' : ''}
           ${removable ? '<span class="mx">×</span>' : ''}
         </div>
         <div class="mname">${esc(m.name)}</div>
@@ -89,47 +89,17 @@ export const MEMBER_TILE_LIMIT = 12;
 
 
 /**
- * 群的身份。
+ * 团队的身份（2026-12-11：团队 = 项目）。
  *
- * 群和群会话是**两张表**（2026-10-20 拆开：一个群可以有多段会话）：
- *   · 群对象（通讯录详情 / 群设置）→ `id` 就是群 id
- *   · 群会话（消息列表右键 / 聊天头部）→ `id` 是会话 id，群 id 在 `groupId` 上
- * 所有 `/api/groups/...` 都是群级接口，一律从这里取，**别直接写 thread.id**。
+ * 团队不再是独立实体：一段团队会话的 `projectId` 就是它的团队（项目）id，
+ * 团队视图对象（`/api/projects/:id/team`）的 `id` 也是项目 id。
+ * 所以这里统一返回项目 id —— 服务端 `/api/projects/:id/...` 一组接口都吃它。
  */
-export const gidOf = (t) => t?.groupId || t?.id;
+export const gidOf = (t) => t?.projectId || t?.id;
 
 
 
 /* ------------------------------------------------------- 群的项目（工作区） */
-
-/**
- * 这个群挂在哪个项目上（2026-11-11「一项目一群 + 可空可换」）。
- *
- * 取数顺序：**先 `S.groups`（列表，最新）**，再用对象自带的 `projectId` 兜底。
- * 反过来是不行的：聊天头部拿到的只有**会话**（会话上没有这一列），
- * 而抽屉里的群对象可能是改项目之前抓的那一份 —— 列表永远比某一份快照新。
- *
- * 不缓存，也别缓存：改完项目 `refreshGroup()` 会 `load()`，群头跟着重画。
- *
- * @returns {null | {id: string, name: string, root?: string}}
- */
-export function groupProjectOf(thread) {
-  const gid = gidOf(thread);
-  const pid = (S.groups ?? []).find((g) => g.id === gid)?.projectId ?? thread?.projectId ?? '';
-  if (!pid) return null;
-  return (S.projects ?? []).find((p) => p.id === pid) ?? { id: pid, name: pid };
-}
-
-
-
-/**
- * 项目被哪个**别的**群占着（一项目一群的判据；已解散的群不在 S.groups 里，天然释放）。
- * @returns {null | {id: string, title: string}}
- */
-function projectOwner(pid, selfGid) {
-  if (!pid) return null;
-  return (S.groups ?? []).find((g) => g.projectId === pid && g.id !== selfGid) ?? null;
-}
 
 
 
@@ -151,7 +121,8 @@ export function openGroupDrawer(thread) {
   S.drawerThread = {
     id: groupId,
     title: thread.title,
-    assistantPersonaId: thread.assistantPersonaId,
+    // 团队视图对象上叫 assistantPersonaId（沿用旧形状），会话上是 coordinatorPersonaId
+    assistantPersonaId: thread.coordinatorPersonaId ?? thread.assistantPersonaId,
     members: thread.members ?? [],
   };
   S.removeMode = false;
@@ -160,11 +131,11 @@ export function openGroupDrawer(thread) {
   paintDrawer();
   $('drawer').classList.add('open');
   $('scrim').classList.add('open');
-  // 群级真源（成员名单可能在别处改过：通讯录加的、另一个窗口踢的）
-  api('/api/groups/' + encodeURIComponent(groupId))
+  // 团队真源（成员名单可能在别处改过：项目设置加的、另一个窗口踢的）
+  api('/api/projects/' + encodeURIComponent(groupId) + '/team')
     .then((d) => {
       if (S.drawerKind !== 'group' || S.drawerThreadId !== groupId) return; // 已经关了/换了
-      S.drawerThread = d.group;
+      S.drawerThread = d.team;
       paintDrawer();
     })
     .catch(toastConvErr);
@@ -173,14 +144,15 @@ export function openGroupDrawer(thread) {
 
 
 /**
- * 群设置的正文（成员宫格 + 信息行）。
- * **抽屉和群详情页共用这一份** —— 写两份迟早走样：改了抽屉忘了页面，两边行为就不一致了。
+ * 项目团队的正文（成员宫格 + 信息行）。
+ * **抽屉和团队页共用这一份** —— 写两份迟早走样：改了抽屉忘了页面，两边行为就不一致了。
  *
- * 2026-12-10 起**不再提供「解散群聊」**（用户拍板）：项目即群，删项目时由服务端
- * 先解散群，群本身没有独立的生死。抽屉和详情页都不再画这一区。
+ * 2026-12-11：团队 = 项目，没有「解散团队」这个独立动作 —— 结束一次团队协作就是删项目。
  */
 export function groupSettingsHTML(thread) {
-  const assistant = thread.members.find((m) => m.personaId === thread.assistantPersonaId);
+  const assistant = thread.members.find(
+    (m) => m.personaId === (thread.coordinatorPersonaId ?? thread.assistantPersonaId),
+  );
   /*
    * 群助手能不能承接团队协作卡（2026-11-11 Phase 2）：**只提示、不拦**（用户拍板选 A）——
    * 接话与承接团队卡是两件事：谁都能接话，团队卡要有「承接团队卡」权限（目前是项目经理岗）。
@@ -198,29 +170,27 @@ export function groupSettingsHTML(thread) {
 
   return `
     <div class="dcard">
-      <h4>群成员 <span class="count">${thread.members.length}</span></h4>
-      <input id="drawerSearch" class="dcard-search" placeholder="搜索群成员" value="${esc(S.memberQuery)}" />
-      ${S.removeMode ? '<div class="rm-hint">点成员头像上的 × 把他移出群</div>' : ''}
+      <h4>项目成员 <span class="count">${thread.members.length}</span></h4>
+      <input id="drawerSearch" class="dcard-search" placeholder="搜索项目成员" value="${esc(S.memberQuery)}" />
+      ${S.removeMode ? '<div class="rm-hint">点成员头像上的 × 把他移出项目</div>' : ''}
       ${memberGridHTML(thread)}
       ${overflow && !S.membersExpanded
-        ? `<div class="more-row" id="drawerMore"><span>查看全部群成员（${visible.length}）</span><span>›</span></div>`
+        ? `<div class="more-row" id="drawerMore"><span>查看全部成员（${visible.length}）</span><span>›</span></div>`
         : ''}
       ${overflow && S.membersExpanded
         ? '<div class="more-row" id="drawerLess"><span>收起</span><span>‹</span></div>'
         : ''}
-      <div class="hint-line">新成员入群可查看最近 20 条聊天记录</div>
+      <div class="hint-line">新成员进团队可查看最近 20 条聊天记录</div>
     </div>
 
     <div class="dcard">
       <!-- 「群名称」行 2026-12-10 撤掉（用户：「这个也去掉，因为不需要改群名」「群和项目是同一个」）：
-           群名跟随项目名，改名走项目那边，群设置里不再提供改群名入口。 -->
-      <!-- 「关联项目」行 2026-12-10 撤掉（用户：「现在群和项目默认绑定，不用更换」）：
-           新建项目时群与项目一次性绑定，群设置里不再提供换绑入口。 -->
+           团队名跟随项目名，改名走项目那边，这里不再提供改名字入口。 -->
       <div class="info-row clickable" id="rowAssistant">
-        <span>群助手</span><b>${esc(assistant?.name ?? '还没选')}</b><span class="chev">›</span>
+        <span>协调人</span><b>${esc(assistant?.name ?? '还没选')}</b><span class="chev">›</span>
       </div>
-      ${assistant && !assistantCanTeam ? '<div class="hint-line warn-line">这个群助手不能承接团队协作卡 —— 派给这个群的团队卡会被拒；换一个有「承接团队卡」权限的人（目前是项目经理岗）。</div>' : ''}
-      <div class="info-row"><span>群主</span><b>${esc(meLabel)}（创建人）</b></div>
+      ${assistant && !assistantCanTeam ? '<div class="hint-line warn-line">这个协调人不能承接团队协作卡 —— 派给这个团队的卡会被拒；换一个有「承接团队卡」权限的人（目前是项目经理岗）。</div>' : ''}
+      <div class="info-row"><span>创建人</span><b>${esc(meLabel)}</b></div>
     </div>`;
 }
 
@@ -262,82 +232,11 @@ export function wireGroupSettings(thread, repaint, root) {
 
 
 
-/**
- * 选择「这个群挂在哪个项目上」（2026-11-11 用户拍板：一项目一群 + 可空可换）。
- *
- * 手感跟 keeperDlg（选管理员）/ assistantDlg（换群助手）一套：**点哪行选哪行、选完即关**，
- * 没有确认按钮 —— 选错再点一次就行。
- *
- * 三件事必须在这儿说清（后端也有对应的闸，前端只是别让人白点）：
- *   ① **一项目一群**：已被别的群占着的项目**置灰并写出占用群**，不给"顶掉" ——
- *      顶掉意味着另一个群的工作区被静默夺走，而那边毫不知情；
- *   ② **可空**：「不关联」是正经选项，选中 = 解除，群里派活回落到成员各自的目录；
- *   ③ 数据要新鲜：打开前 `load()` 一次，否则占用信息还是上一拍的（同聊天记录抽屉的做法）。
+/*
+ * 「关联项目」整块已撤（2026-12-11）：团队就是项目，没有"把群挂到某个项目上"这个动作了。
+ * 原来这里是 openProjectLinkDialog（桌面弹窗）与 openProjectPickerPhone（手机选择页）。
  */
-export async function openProjectLinkDialog(thread) {
-  const gid = gidOf(thread);
-  try { await load(); } catch { /* 拉不动就用现有快照，别挡着人看 */ }
 
-  const cur = (S.groups ?? []).find((g) => g.id === gid)?.projectId ?? thread?.projectId ?? '';
-  const projects = S.projects ?? [];
-
-  /*
-   * 提示词撤了，换**搜索框**（2026-11-15）：项目一多，滚动找不如打两个字。
-   * 过滤只看项目名；已点选的 radio 在重画时不丢（pickedNow 跟着 change 走）；
-   * 「不关联」是特殊选项，永远固定在列表末尾，不参与过滤。
-   */
-  let pickedNow = cur;
-  const paintList = (q) => {
-    const query = String(q ?? '').trim().toLowerCase();
-    const hits = projects.filter((p) => !query || String(p.name || p.id).toLowerCase().includes(query));
-    const rows = hits
-      .map((p) => {
-        const owner = projectOwner(p.id, gid);
-        const note = owner ? `已被「${owner.title}」关联` : p.root ?? '';
-        return `<label class="member${owner ? ' off' : ''}">
-          <input type="radio" name="proj" value="${esc(p.id)}" ${p.id === pickedNow ? 'checked' : ''} ${owner ? 'disabled' : ''} />
-          <span>${esc(p.name || p.id)}</span><em>${esc(note)}</em>
-        </label>`;
-      })
-      .join('');
-    $('pList').innerHTML =
-      (rows || '<div class="dim" style="padding:10px 2px">没有名字带这个的项目</div>') +
-      '<label class="member"><input type="radio" name="proj" value="" /><span>不关联</span><em>群里派活用成员各自的目录</em></label>';
-  };
-  paintList('');
-
-  // 选择跟着 change 走：搜索重画时不丢已点中的那个
-  $('pList').addEventListener('change', (e) => {
-    if (e.target.name === 'proj') pickedNow = e.target.value;
-  });
-  $('projSearch').oninput = (e) => paintList(e.target.value);
-
-  /*
-   * **提交接线**（2026-11-15，改造成与换群助手同一套手感）：radio 选、「就它了」提交 ——
-   * 以前是点行即关，但 k-row 一条 CSS 都没有，弹窗里就是一列裸文本（用户实报"美化一下"）。
-   * 被占用的项目 disabled 不可选（占用群写在行说明里）。
-   */
-  $('pOk').onclick = async () => {
-    const pid = $('pList').querySelector('input[name="proj"]:checked')?.value ?? '';
-    $('projLinkDlg').close();
-    if (pid === cur) return; // 点的就是当前这项：关掉即可，别白跑一次请求
-    try {
-      await api('/api/groups/' + encodeURIComponent(gid), {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ projectId: pid }),
-      });
-      // 改完统一走 refreshGroup：它会 load()、重画抽屉/群详情，正在看这段群会话时连群头一起重画
-      await refreshGroup(gid);
-      const p = projects.find((x) => x.id === pid);
-      toast(pid ? `已关联「${p?.name ?? pid}」` : '已解除关联');
-    } catch (err) {
-      toast(err.message, 'error');
-    }
-  };
-  $('projLinkDlg').showModal();
-  $('projSearch').focus(); // 打开就落在搜索框 —— 项目多的时候直接打字，不用先滚
-}
 
 
 
@@ -355,63 +254,19 @@ export async function openProjectLinkDialog(thread) {
  */
 const isPhoneGroup = () => window.matchMedia('(max-width: 900px)').matches;
 
-/** 手机端「关联项目」选择页（口径同 openProjectLinkDialog：一项目一群、可空） */
-async function openProjectPickerPhone(thread) {
-  const { mbOpenPicker } = await import('./chat.mjs');
-  const gid = gidOf(thread);
-  try { await load(); } catch { /* 拉不动就用现有快照，别挡着人看 */ }
-  const cur = (S.groups ?? []).find((g) => g.id === gid)?.projectId ?? thread?.projectId ?? '';
-  const items = (S.projects ?? []).map((p) => {
-    const owner = projectOwner(p.id, gid);
-    return {
-      id: p.id,
-      label: p.name || p.id,
-      // 占用说明写在副标题里：行灰掉但不藏 —— 看得见才知道为什么点不动
-      sub: owner ? `已被「${owner.title}」关联` : p.root ?? '',
-      disabled: !!owner,
-    };
-  });
-  items.push({ id: '', label: '不关联', sub: '群里派活用成员各自的目录' });
-  mbOpenPicker({
-    title: '关联项目',
-    note: '一个项目只能挂一个群；已被别的群占用的项目不可选',
-    items,
-    value: cur,
-    search: true,
-    searchPlaceholder: '搜项目名…',
-    onPick: async (pid) => {
-      const next = pid ?? '';
-      if (next === cur) return; // 点的就是当前这项：不白跑一次请求
-      try {
-        await api('/api/groups/' + encodeURIComponent(gid), {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ projectId: next }),
-        });
-        // 改完统一走 refreshGroup：它会 load()、重画抽屉/群详情
-        await refreshGroup(gid);
-        const p = items.find((x) => x.id === next);
-        toast(next ? `已关联「${p?.label ?? next}」` : '已解除关联');
-      } catch (err) {
-        toast(err.message, 'error');
-      }
-    },
-  });
-}
-
-/** 手机端「群助手」选择页（候选 = 群成员，口径同 openAssistantDialog） */
+/** 手机端「协调人」选择页（候选 = 项目成员，口径同 openAssistantDialog） */
 async function openAssistantPickerPhone(thread) {
   const { mbOpenPicker } = await import('./chat.mjs');
   const gid = gidOf(thread);
-  const cur = thread.assistantPersonaId ?? '';
+  const cur = thread.coordinatorPersonaId ?? thread.assistantPersonaId ?? '';
   const items = thread.members.map((m) => ({
     id: m.personaId,
     label: m.name,
     sub: roleNameOf(m) || '',
   }));
   mbOpenPicker({
-    title: '群助手',
-    note: '从群成员里选一位接话的人',
+    title: '协调人',
+    note: '从项目成员里选一位接话的人',
     items,
     value: cur,
     search: true,
@@ -419,13 +274,13 @@ async function openAssistantPickerPhone(thread) {
     onPick: async (pid) => {
       if (!pid || pid === cur) return; // 没选 / 选的就是现任：不动
       try {
-        await api('/api/groups/' + encodeURIComponent(gid), {
-          method: 'PATCH',
+        await api('/api/projects/' + encodeURIComponent(gid), {
+          method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ assistantPersonaId: pid }),
+          body: JSON.stringify({ coordinatorPersonaId: pid }),
         });
-        await refreshGroup(gid); // load + 重画群详情，群助手行跟着变
-        toast('已更换群助手');
+        await refreshGroup(gid); // load + 重画团队页，协调人行跟着变
+        toast('已更换协调人');
       } catch (err) {
         toast(err.message, 'error');
       }
@@ -523,7 +378,7 @@ export async function openChatLogDrawer(conv) {
   S.drawerOpen = true;
   S.drawerThreadId = conv.id; // 沿用"换会话就关抽屉"的判断，同时用来标「当前」
   S.logPersonaId = isGroup ? null : conv.personaId;
-  S.logGroupId = isGroup ? conv.groupId || conv.id : null;
+  S.logGroupId = isGroup ? (conv.projectId || conv.id) : null;
   S.logGroupTitle = isGroup ? conv.title ?? null : null;
   S.logLoading = true;
   paintDrawer();              // 先画「正在拉…」
@@ -587,7 +442,7 @@ export function paintChatLogDrawer() {
   const rows0 = [...(S.conversations ?? []), ...(S.hiddenConversations ?? [])]
     .filter((c) =>
       (isGroupTarget
-        ? (c.groupId || c.id) === S.logGroupId && c.kind === 'group'
+        ? (c.projectId || c.id) === S.logGroupId && c.kind === 'group'
         : c.kind === 'direct' && c.personaId === S.logPersonaId) && hasAnyMessage(c),
     )
     .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
@@ -704,7 +559,7 @@ export async function deleteSessionFromLog(c) {
     // 清档：右边停在**这一档里的任何一段**都得复位（全没了）
     const hitting =
       wipe === 'group'
-        ? S.conversation?.groupId === gidOf(c)
+        ? S.conversation?.projectId === gidOf(c)
         : wipe === 'persona'
           ? S.conversation?.kind === 'direct' && S.conversation?.personaId === c.personaId
           : S.conversation?.id === c.id;
@@ -713,7 +568,7 @@ export async function deleteSessionFromLog(c) {
       // 抽屉当前盯着谁（人 / 群），看它还剩不剩段 —— 剩就重画，不剩就关
       const all = [...(S.conversations ?? []), ...(S.hiddenConversations ?? [])].filter(hasAnyMessage);
       const left = S.logGroupId
-        ? all.filter((x) => x.kind === 'group' && (x.groupId || x.id) === S.logGroupId)
+        ? all.filter((x) => x.kind === 'group' && (x.projectId || x.id) === S.logGroupId)
         : all.filter((x) => x.kind === 'direct' && x.personaId === S.logPersonaId);
       if (left.length) paintDrawer();
       else closeDrawer();
@@ -743,18 +598,19 @@ export async function deleteSessionFromLog(c) {
 
 
 
-/* -------------------------------------------------------------- 群详情页 */
+/* -------------------------------------------------------------- 项目团队页 */
 
 /**
- * 通讯录里点群聊进来的页面：跟员工详情一个套路，要聊再点「发消息」。
+ * 项目团队页：团队就是项目，所以这一页显示的就是「这个项目的成员、协调人和团队会话」。
+ * 要聊再点「发消息」（开一段新的团队会话）。
  *
- * 入参是**群**（groups 表那一行：id / title / assistantPersonaId / members），
- * 不是会话 —— 一个群下面有多段会话，群名、群助手、成员都属于群本身。
+ * 入参是**团队视图**（`/api/projects/:id/team`：id=项目 id / title / assistantPersonaId=协调人 / members），
+ * 不是某一段会话 —— 一个项目下面有多段团队会话。
  */
 export function paintGroupDetail(group) {
   S.groupThread = group;
   S.groupThreadId = group.id;
-  // 项目群从项目页进来时，左栏仍是项目树；其余入口（深链/旧位置）也回落到项目
+  // 团队页从项目树进来时，左栏仍是项目树
   if (S.nav === 'projects') setListTitle([{ label: '项目' }, { label: group.title }]);
   else setListTitle('项目');
 
@@ -762,13 +618,10 @@ export function paintGroupDetail(group) {
     <div class="detail-body">
       <div class="hero">
         <div class="avatar grp big">${esc(initial(group.title))}</div>
-        <!-- 「群助手：X · N 人」去掉（2026-11-15 用户实报，与群设置抽屉同一条口径）：
-             助手和人数在下面的「群成员 N」「群助手」行里都有，纯重复。 -->
+        <!-- 「协调人：X · N 人」去掉（2026-11-15 用户实报）：助手和人数在下面的行里都有，纯重复。 -->
         <div>
           <h2>${esc(group.title)}</h2>
         </div>
-        <!-- 「解散群聊」2026-12-10 撤掉（用户：「这个解散按钮去掉」）：项目即群，
-             生杀跟着项目走，群详情不再提供独立的解散入口。 -->
         <div class="hero-actions">
           <button class="primary" id="gMsg">发消息</button>
         </div>
@@ -784,28 +637,17 @@ export function paintGroupDetail(group) {
 
 
 /**
- * 群详情「发消息」= **开一段新的群会话**（2026-10-20 用户要求：群也像单聊那样一次任务一段）。
+ * 团队页「发消息」= **开一段新的团队会话**（一次任务一段）。
  *
- * 为什么不能直接 `openConversation(groupId)`：群 id 和会话 id 是两套 id，
- * 拿群 id 去开会话是 404（拆表前它们恰好相同，所以这条错误很隐蔽）。
- * 所以要么复用当前空会话，要么让服务端落一段新的（`POST /api/groups/:id/sessions`）。
+ * 为什么不能直接 `openConversation(projectId)`：项目 id 和会话 id 是两套 id，
+ * 拿项目 id 去开会话是 404。所以要么复用当前空会话，要么让服务端落一段新的
+ * （`POST /api/projects/:id/sessions`，服务端顺手把整个团队的「不显示」撤掉）。
  *
- * 连点保护跟单聊（toMessages）同一个口径：当前就停在这个群一段**一条消息都没有**的会话上
- * → 直接复用，别堆空壳。判据是 `S.convEmpty`，由 openConversation 按服务端 messages 写。
- */
-/**
- * 群详情「发消息」= **开一段新的群会话**（2026-10-20 用户要求：群也像单聊那样一次任务一段）。
- *
- * 为什么不能直接 `openConversation(groupId)`：群 id 和会话 id 是两套 id，
- * 拿群 id 去开会话是 404（拆表前它们恰好相同，所以这条错误很隐蔽）。
- * 所以要么复用当前空会话，要么让服务端落一段新的（`POST /api/groups/:id/sessions`，
- * 服务端顺手把整群的「不显示」撤掉 —— 发起 = 明确要用这个群，列表得回来）。
- *
- * 连点保护跟单聊（toMessages）同一个口径：当前就停在这个群一段**一条消息都没有**的会话上
+ * 连点保护跟单聊（toMessages）同一个口径：当前就停在这个团队一段**一条消息都没有**的会话上
  * → 直接复用，别堆空壳。判据是 `S.convEmpty`，由 openConversation 按服务端 messages 写。
  *
- * ⚠️ 复用有个例外（用户实报「发起群聊会话列表里没有」）：那段空会话**正被「不显示」收着**
- * 的时候不能复用 —— 复用既不建新段也不发消息，群就永远没有回列表的机会。
+ * ⚠️ 复用有个例外（用户实报「发起团队会话列表里没有」）：那段空会话**正被「不显示」收着**
+ * 的时候不能复用 —— 复用既不建新段也不发消息，团队就永远没有回列表的机会。
  * 所以被收着的空会话一律走新建，让服务端的"发起即回列表"接手。
  */
 export async function toGroupMessages(group) {
@@ -813,15 +655,15 @@ export async function toGroupMessages(group) {
   const reuse =
     !!cur &&
     cur.kind === 'group' &&
-    cur.groupId === group.id &&
+    cur.projectId === group.id &&
     S.convEmpty &&
     // 正被「不显示」收着的空会话不复用（visible = 这段还在消息列表的数据源里）
     (S.conversations ?? []).some((c) => c.id === cur.id);
   try {
     const convId = reuse
       ? cur.id
-      : (await post(`/api/groups/${encodeURIComponent(group.id)}/sessions`)).conversation.id;
-    // 消息入口收掉后，群聊也从项目树进；没挂项目的老群会落在「未归属」组。
+      : (await post(`/api/projects/${encodeURIComponent(group.id)}/sessions`)).conversation.id;
+    // 团队会话从项目树进
     const { openProjConversation } = await import('./projects.mjs');
     await openProjConversation(convId);
     if (S.conversation?.id !== convId) return;
@@ -834,9 +676,7 @@ export async function toGroupMessages(group) {
 
 export async function openGroupDetail(groupId) {
   /*
-   * 群设置 = **项目的群设置**（2026-12-10 改版：消息 / 通讯录一级入口收掉后，
-   * 群就是项目，唯一入口在项目树里）。以前还带一个 `fromProject` 分支决定"回消息页
-   * 还是回项目页"，那条老路已经不存在了，两个出参只留下项目这一种。
+   * 团队页 = **项目团队页**（2026-12-11：群就是项目，团队是项目的一部分）。
    * skipOpen：别让 setNav 顺手重画主列表（下面还有 renderProjectList / paintGroupDetail 要跑）。
    * 顺序要紧：setNav 会把 S.route 清掉，所以必须在 setRoute 之前。
    */
@@ -845,9 +685,9 @@ export async function openGroupDetail(groupId) {
   setRoute('projGroup', { id: groupId });
   let d;
   try {
-    d = await api('/api/groups/' + encodeURIComponent(groupId));
+    d = await api('/api/projects/' + encodeURIComponent(groupId) + '/team');
   } catch (err) {
-    // 刷新后残留的旧路由 / 另一个窗口刚解散的群：别卡在一个空白详情页上
+    // 刷新后残留的旧路由 / 另一个窗口刚删掉的项目：别卡在一个空白详情页上
     toastConvErr(err);
     setNav('projects');
     return;
@@ -864,15 +704,15 @@ export async function openGroupDetail(groupId) {
   S.removeMode = false;
   S.membersExpanded = false;
   showView('group');
-  // 左栏保持项目树，并把它所属的那个组展开 / 选中。
-  S.projSel = d.group.projectId ?? null;
+  // 左栏保持项目树，并把它所属的那个项目展开 / 选中。
+  S.projSel = d.team.projectId ?? null;
   if (!(S.projects ?? []).length) {
-    try { S.projects = (await api('/api/projects')).projects ?? []; } catch { /* 画不出来也不拦群设置 */ }
+    try { S.projects = (await api('/api/projects')).projects ?? []; } catch { /* 画不出来也不拦团队页 */ }
   }
   const { renderProjectList, pjExpand } = await import('./projects.mjs');
-  pjExpand(d.group.projectId);
+  pjExpand(d.team.projectId);
   renderProjectList();
-  paintGroupDetail(d.group);
+  paintGroupDetail(d.team);
 }
 
 

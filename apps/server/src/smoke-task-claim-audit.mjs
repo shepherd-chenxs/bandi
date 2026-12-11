@@ -133,8 +133,11 @@ check('换人签名后仍命中（按 createdBy 判）', pt.findRecentSameTitle(
 
 console.log('\n⑥ 上下文更新闸：同事的新发言落在回复期间 → 简报提醒');
 const freshMod = await import('./freshness.mjs');
-// createGroup 直接返回第一段群会话（带 kind='group' / members）
-const groupConv = store.createGroup({ title: '核对用群', assistantPersonaId: persona.id, memberIds: [other.id] });
+// createProjectWithTeam 直接返回第一段团队会话（带 kind='group' / members），团队 id 就是项目 id
+const groupConv = store.createProjectWithTeam({
+  name: '核对用团队', root: tmp,
+  coordinatorPersonaId: persona.id, memberIds: [other.id],
+}).conversation;
 const groupConvId = groupConv.id;
 const runG = { conversationId: groupConvId, personaId: persona.id, watermark: 0 };
 const peerMsg = store.addMessage({ conversationId: groupConvId, role: 'assistant', personaId: other.id, text: '元仓的数据来源我定了：本地记录，不走后端。' });

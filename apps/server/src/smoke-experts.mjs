@@ -212,30 +212,30 @@ try {
     const afterFire = (await req('/api/state')).b.personas;
     check('通讯录清空（贺韬也可解聘，不自动加回）', afterFire.length === 0, afterFire.map((p) => p.id).join(','));
 
-    /* ------------------------------- ⑨ 群助手保护：还是群助手时不许解聘 */
-    console.log('\n⑨ 群助手保护：解聘被 409 E2053 拦下、人还在；群解散后畅通');
+    /* ------------------------------- ⑨ 协调人保护：还是项目协调人时不许解聘 */
+    console.log('\n⑨ 协调人保护：解聘被 409 E2053 拦下、人还在；项目删掉后畅通');
     await req('/api/experts/jiahui/hire', { method: 'POST' });
-    // 走建群的正路：建群时直接指定他当群助手（前端「发起群聊」就是这个接口）
-    const grp = await req('/api/groups', {
+    // 走建项目的正路：建项目时直接指定他当协调人（前端「新建项目」就是这个接口）
+    const grp = await req('/api/projects', {
       method: 'POST',
-      body: JSON.stringify({ title: '开发群', assistantPersonaId: 'p-expert-jiahui' }),
+      body: JSON.stringify({ name: '开发项目', root: tmp, coordinatorPersonaId: 'p-expert-jiahui' }),
     });
-    check('建群 + 指定他为群助手 → 201', grp.status === 201, JSON.stringify(grp.b?.code));
-    const gid = grp.b?.group?.id ?? grp.b?.group?.groupId;
+    check('建项目 + 指定他为协调人 → 201', grp.status === 201, JSON.stringify(grp.b?.code));
+    const gid = grp.b?.project?.id ?? grp.b?.team?.id;
 
     const blocked = await req('/api/experts/jiahui/fire', { method: 'POST' });
-    check('还是群助手就解聘 → 409（不是 500）', blocked.status === 409, `${blocked.status} ${blocked.b?.code ?? ''}`);
+    check('还是协调人就解聘 → 409（不是 500）', blocked.status === 409, `${blocked.status} ${blocked.b?.code ?? ''}`);
     check('错误码 E2053（E2051/E2052 之后顺位，全仓无撞号）', blocked.b?.code === 'E2053', blocked.b?.code);
-    check('提示说清了要先换掉群助手', String(blocked.b?.error ?? '').includes('群助手'), blocked.b?.error);
-    check('带回群名单（控制台/详情用）', Array.isArray(blocked.b?.groups) && blocked.b.groups.some((g) => g.id === gid), JSON.stringify(blocked.b?.groups));
+    check('提示说清了要先换掉协调人', String(blocked.b?.error ?? '').includes('群助手'), blocked.b?.error);
+    check('带回团队名单（控制台/详情用）', Array.isArray(blocked.b?.groups) && blocked.b.groups.some((g) => g.id === gid), JSON.stringify(blocked.b?.groups));
     check('人还在通讯录（没被删半截）', (await req('/api/state')).b.personas.some((p) => p.id === 'p-expert-jiahui'));
     check('目录里他还是 hired:true', (await req('/api/experts')).b.experts.find((x) => x.key === 'jiahui')?.hired === true);
 
-    // 出路二选一：解散群（不抹记录）。解散后再来解聘，畅通
-    const dz = await req(`/api/groups/${encodeURIComponent(gid)}`, { method: 'DELETE' });
-    check('解散群 → 200', dz.status === 200, String(dz.status));
+    // 出路二选一：删项目（团队结束、记录保留）。删完再来解聘，畅通
+    const dz = await req(`/api/projects/${encodeURIComponent(gid)}`, { method: 'DELETE' });
+    check('删项目 → 200', dz.status === 200, String(dz.status));
     const f4 = await req('/api/experts/jiahui/fire', { method: 'POST' });
-    check('群没了 → 解聘畅通（removed:true）', f4.status === 200 && f4.b?.removed === true, JSON.stringify(f4.b));
+    check('项目没了 → 解聘畅通（removed:true）', f4.status === 200 && f4.b?.removed === true, JSON.stringify(f4.b));
     check('这次人真的从通讯录没了', !(await req('/api/state')).b.personas.some((p) => p.id === 'p-expert-jiahui'));
     check('目录退回 hired:false', (await req('/api/experts')).b.experts.find((x) => x.key === 'jiahui')?.hired === false);
   }

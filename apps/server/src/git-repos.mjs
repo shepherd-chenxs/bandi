@@ -1906,6 +1906,68 @@ export function assertBranchName(name) {
 }
 
 /**
+ * 标签名（2026-12-11）：和分支名同一套引用规则 —— GitHub 上标签和分支共用一个命名空间，
+ * 允许的字符、保留名、`..` / `.lock` 这些雷完全一样，只是报错要说「标签名」。
+ */
+export function assertTagName(name) {
+  const t = String(name ?? '').trim();
+  if (!t) throw new Error('标签名是空的');
+  if (t.length > 100) throw new Error(`标签名太长（${t.length} 个字符，上限 100）`);
+  if (/[\s~^:?*[\\\u0000-\u001f\u007f]/.test(t)) throw new Error('标签名不能有空格和 ~ ^ : ? * [ ] \\ 这些字符');
+  if (t.startsWith('/') || t.endsWith('/') || t.includes('//')) throw new Error('标签名不能以 / 开头或结尾，也不能有连续的 //');
+  if (t.startsWith('.') || t.endsWith('.') || t.includes('..')) throw new Error('标签名不能以 . 开头/结尾，也不能有 ..');
+  if (t.includes('@{')) throw new Error('标签名不能含 @{（git 保留）');
+  if (t.endsWith('.lock')) throw new Error('标签名不能以 .lock 结尾（git 保留）');
+  if (/^(HEAD|FETCH_HEAD|ORIG_HEAD|MERGE_HEAD|refs)$/i.test(t)) throw new Error(`标签名不能叫 ${t}（git 保留）`);
+  return t;
+}
+
+/**
+ * 打标签并推到远端（2026-12-11）。
+ *
+ * **annotated tag**（带说明），不打轻量标签：`git tag -n` 能看到"谁、为什么"，
+ * 也符合"发布点是人工决定"的口径 —— 轻量标签在日志里和分支指针分不清。
+ * 默认打在**当前 HEAD**：合并后 `settleAfterMerge` 已经把工作区切回 base 并拉过，
+ * 这时 HEAD 就是刚合进去的那个提交（不打远端分支名，避免本地远程引用过期）。
+ *
+ * 幂等：同名标签**已经指向同一个提交**时返回 `already: true`（推成功但收尾挂了，
+ * 引擎重试这一步不该报"标签已存在"）；指向别的提交则是明确的冲突，让人换名字。
+ */
+export async function createTag(row, { name, message = null, ref = null } = {}) {
+  if (!row?.localPath || !isGitRepo(row.localPath)) {
+    throw new Error(`本地目录不是 git 仓库（没有 .git）：${row?.localPath ?? ''}`);
+  }
+  const tag = assertTagName(name);
+  const at = String(ref ?? 'HEAD').trim() || 'HEAD';
+  const cwd = row.localPath;
+  const st = await workState(row);
+  if (!st.hasRemote) throw new Error('这个目录没有 origin（手动接入的本地克隆要先把 origin 指回 GitHub）—— 标签推不上去');
+
+  const exist = await gitIn(cwd, ['rev-parse', '-q', '--verify', `refs/tags/${tag}^{commit}`]);
+  if (exist.code === 0) {
+    const target = await gitIn(cwd, ['rev-parse', '-q', '--verify', `${at}^{commit}`]);
+    if (target.code === 0 && target.out.trim() === exist.out.trim()) {
+      return { tag, ref: at, sha: exist.out.trim(), pushed: false, already: true };
+    }
+    throw new Error(`标签 ${tag} 已经存在，且不指向 ${at} —— 换一个名字，或先删掉旧标签`);
+  }
+
+  const made = await gitIn(cwd, ['tag', '-a', tag, '-m', String(message ?? '').trim() || `bandi: ${tag}`, at]);
+  if (made.code !== 0) {
+    throw new Error(`打标签失败：${String(made.out ?? made.err ?? '').split('\n').slice(-3).join(' ')}`);
+  }
+  const sha = (await gitIn(cwd, ['rev-parse', '--verify', `${tag}^{commit}`])).out.trim();
+  const push = await gitIn(cwd, [...gitAuthArgs(), 'push', 'origin', `refs/tags/${tag}`], { timeoutMs: GIT_PUSH_MS });
+  if (push.code !== 0) {
+    // 和 pushCurrent 同一张网络码表：先认"连不上"，再报原文尾巴
+    const net = gitNetworkFailure(push.out);
+    if (net) gitFail('E1204', net);
+    throw new Error(`标签 ${tag} 已在本地，但推到远端失败：${String(push.out ?? '').split('\n').slice(-3).join(' ')}`);
+  }
+  return { tag, ref: at, sha, pushed: true, already: false };
+}
+
+/**
  * 分支名的规矩（2026-10-30）：`<type>/v<版本>-<短描述>`，例 `fix/v1.4.1-pr-gate-smoke`。
  *
  * 老默认名是 `bandi/<标题的 ASCII 短串>-<时间戳>`，而"标题"常常是仓库名或纯中文 ——

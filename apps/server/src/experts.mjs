@@ -607,7 +607,7 @@ export function fireExpert(key) {
   }
   if (!store.getPersona(x.id)) return { removed: false };
 
-  const asAssistant = store.groupsWhereAssistant(x.id);
+  const asAssistant = store.projectsWhereCoordinator(x.id);
   if (asAssistant.length) {
     return {
       removed: false,

@@ -47,9 +47,11 @@ try {
   const pm = store.getPersona('p-expert-hetao');
   const projRoot = path.join(tmp, 'proj');
   fs.mkdirSync(projRoot, { recursive: true });
-  const project = store.createProject({ name: '信箱验收项目', root: projRoot });
-  const groupConv = store.createGroup({ title: '信箱验收群', assistantPersonaId: pm.id, memberIds: [] });
-  store.updateGroup(groupConv.groupId, { projectId: project.id });
+  const teamMade = store.createProjectWithTeam({
+    name: '信箱验收项目', root: projRoot,
+    coordinatorPersonaId: pm.id, memberIds: [],
+  });
+  const groupConv = teamMade.conversation;
   const run = store.createRun({ conversationId: groupConv.id, runtime: 'codex', personaId: pm.id });
   const token = auth.issueRunCredential(run.id, pm.id).token;
 

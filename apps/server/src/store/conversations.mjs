@@ -3,7 +3,7 @@
 import { db, newId, nowIso } from './db.mjs';
 import { activeRun } from './runs.mjs';
 import { getPersona, purgePersonaHistory } from './personas.mjs';
-import { listGroups, listMembers, purgeDissolvedGroup } from './groups.mjs';
+import { listConversationMembers, purgeTeamHistory } from './projectTeam.mjs';
 import { addMessage } from './messages.mjs';
 import { createWorkflowRun } from './workflows.mjs';
 import { detachConversationFromTasks } from './projectTasks.mjs';
@@ -113,7 +113,9 @@ export function listConversations() {
   return db
     .prepare(
       `SELECT c.*, p.name AS personaName, p.runtime AS runtime,
-              (SELECT COUNT(*) FROM thread_members tm WHERE tm.threadId = c.id) AS memberCount,
+              CASE WHEN c.kind = 'group'
+                   THEN (SELECT COUNT(*) FROM project_members pm WHERE pm.projectId = c.projectId)
+                   ELSE 0 END AS memberCount,
               (SELECT COUNT(*) FROM messages m WHERE m.conversationId = c.id) AS messageCount,
               (SELECT m.text FROM messages m WHERE m.conversationId = c.id
                 ORDER BY m.createdAt DESC, m.rowid DESC LIMIT 1) AS lastMessage
@@ -131,14 +133,17 @@ export function getConversation(id) {
       .prepare(
         `SELECT c.*, p.name AS personaName, p.instructions AS personaInstructions,
                 p.runtime AS runtime, p.sandbox AS personaSandbox, p.cwd AS personaCwd,
-                p.model AS personaModel, p.rootDirs AS personaRootDirs
+                p.model AS personaModel, p.rootDirs AS personaRootDirs,
+                CASE WHEN c.kind = 'group'
+                     THEN (SELECT pj.coordinatorPersonaId FROM projects pj WHERE pj.id = c.projectId)
+                     ELSE NULL END AS coordinatorPersonaId
            FROM conversations c LEFT JOIN personas p ON p.id = c.personaId
           WHERE c.id = ?`,
       )
       .get(id) ?? null;
   if (!row) return null;
-  // 群才有成员表；1:1 的"成员"就是对面那个人（personaId/personaName 已经带出来了）
-  row.members = row.kind === 'group' ? listMembers(id) : [];
+  // 团队会话的成员**实时读项目成员**（不再有会话级快照）；1:1 的"成员"就是对面那个人
+  row.members = row.kind === 'group' ? listConversationMembers(id) : [];
   return row;
 }
 
@@ -202,21 +207,21 @@ export function renameConversation(id, title) {
  */
 
 export function hideConversation(id) {
-  const conv = db.prepare('SELECT id, kind, groupId FROM conversations WHERE id = ?').get(id) ?? null;
+  const conv = db.prepare('SELECT id, kind, projectId FROM conversations WHERE id = ?').get(id) ?? null;
   if (!conv) return false;
   /*
-   * 群会话「不显示」= **把这个群的所有会话一起收起来**（2026-10-20 拆表后必须这样）。
+   * 团队会话「不显示」= **把这个团队的所有会话一起收起来**。
    *
-   * 只写这一段的话，消息列表（一个群一行、取这个群最新那段）会立刻把上一段顶上来 ——
-   * 用户看到的是"点了不显示，群还在列表里"，像是没生效。
-   * 而群的语义本来就是"这个群先别占我的列表位置"，不是"藏掉某一次对话"。
+   * 只写这一段的话，消息列表（一个团队一行、取最新那段）会立刻把上一段顶上来 ——
+   * 用户看到的是"点了不显示，它还在列表里"，像是没生效。
+   * 而团队会话的语义本来就是"这个团队先别占我的列表位置"，不是"藏掉某一次对话"。
    *
-   * 之后群里再来新消息 → addMessage 清掉那一段的 hiddenAt → 整行自己回来。
+   * 之后团队里再来新消息 → addMessage 清掉那一段的 hiddenAt → 整行自己回来。
    */
   const ts = nowIso();
   if (conv.kind === 'group') {
-    const gid = conv.groupId || conv.id;
-    return db.prepare("UPDATE conversations SET hiddenAt = ? WHERE groupId = ? AND kind = 'group'").run(ts, gid)
+    if (!conv.projectId) return db.prepare('UPDATE conversations SET hiddenAt = ? WHERE id = ?').run(ts, id).changes > 0;
+    return db.prepare("UPDATE conversations SET hiddenAt = ? WHERE projectId = ? AND kind = 'group'").run(ts, conv.projectId)
       .changes > 0;
   }
   return db.prepare('UPDATE conversations SET hiddenAt = ? WHERE id = ?').run(ts, id).changes > 0;
@@ -253,27 +258,25 @@ export function purgeConversation(id) {
   // ③ 会话自己的从属行
   db.prepare('DELETE FROM messages WHERE conversationId = ?').run(id);
   db.prepare('DELETE FROM member_sessions WHERE threadId = ?').run(id);
-  db.prepare('DELETE FROM thread_members WHERE threadId = ?').run(id);
 
   // ④ 最后删会话本身
   return db.prepare('DELETE FROM conversations WHERE id = ?').run(id).changes;
 }
 
 /**
- * 清掉一个**已解散**的群：所有段的消息、群行、成员名单一起抹（不可恢复）。
+ * 删一段会话（「删除并清空聊天记录」也走这里）。
  *
- * 2026-10-20 用户定的收尾设计：解散后的群行代表的是"这个群的**全部历史**"，
- * 右键「删除并清空聊天记录」删的就是这一坨 —— 一段一段删没有意义（不会再有新段，
- * 群也不在通讯录里，删到最后一段留下的空群没有任何入口）。
+ * 三种分派：
+ *   · **已解散的团队会话** → 删的是"这个团队的全部历史"（`purgeTeamHistory`，一段段删没有意义）；
+ *   · **员工已删的单聊** → 删的是"这个人的全部历史"（`purgePersonaHistory`）；
+ *   · 其余 → 删这一段；团队会话删完把同项目其它段一起「不显示」（入口消失，记录还在抽屉里）。
  *
- * 只接受 `dissolvedAt` 非空的群（活群从 `deleteConversation` 的"删一段"路子走）；
- * 有任何一段还在跑就拒绝（父级还在干活就先别拆房子）。
+ * 还在跑的、工单会话（`exec`）一律拒绝 —— 前者比让用户多点一步更糟，后者删了会断掉追溯。
  */
-
 export function deleteConversation(id) {
   // ⚠️ dissolvedAt / personaId 必须一起取：它们决定"删这一段"还是"整档清空"（2026-10-20 真踩过：
   //    SELECT 里漏了 dissolvedAt → 分派分支永远不生效，"群行还在"的锅查了好一阵）
-  const conv = db.prepare('SELECT id, kind, groupId, personaId, dissolvedAt FROM conversations WHERE id = ?').get(id) ?? null;
+  const conv = db.prepare('SELECT id, kind, projectId, personaId, dissolvedAt FROM conversations WHERE id = ?').get(id) ?? null;
   if (!conv) return { ok: false, why: 'not-found', runId: null, changes: 0 };
   /*
    * 2026-10-20 用户要求：**群聊也能删**（和单聊同一套右键菜单）。
@@ -283,9 +286,21 @@ export function deleteConversation(id) {
   if (conv.kind !== 'direct' && conv.kind !== 'group') {
     return { ok: false, why: 'not-deletable', runId: null, changes: 0 };
   }
-  // 已解散的群：删的是"这个群的全部历史"（见 purgeDissolvedGroup 的注释）
+  // 已解散的团队：删的是"这个团队的全部历史"（见 purgeTeamHistory 的注释）
   if (conv.kind === 'group' && conv.dissolvedAt) {
-    return purgeDissolvedGroup(conv.groupId || conv.id);
+    if (conv.projectId) return purgeTeamHistory(conv.projectId);
+    // 极老数据：解散时还没迁出项目 id，认不出同团队的其它段 —— 清这一段自己
+    const running = activeRun(id);
+    if (running) return { ok: false, why: 'running', runId: running.id, changes: 0 };
+    db.exec('BEGIN');
+    try {
+      const changes = purgeConversation(id);
+      db.exec('COMMIT');
+      return { ok: true, why: null, runId: null, changes };
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
   }
   // 员工已删的单聊：删的是"这个人的全部历史"（见 purgePersonaHistory 的注释）
   if (conv.kind === 'direct' && conv.personaId && !db.prepare('SELECT id FROM personas WHERE id = ?').get(conv.personaId)) {
@@ -311,10 +326,9 @@ export function deleteConversation(id) {
      * 找回；群里再来新消息（新段 hiddenAt 为空）入口自己回来 —— 和 hideConversation
      * 的"新消息顶回来"是同一条路。
      */
-    if (conv.kind === 'group') {
-      const gid = conv.groupId || conv.id;
-      db.prepare("UPDATE conversations SET hiddenAt = ? WHERE groupId = ? AND kind = 'group' AND id != ?")
-        .run(nowIso(), gid, id);
+    if (conv.kind === 'group' && conv.projectId) {
+      db.prepare("UPDATE conversations SET hiddenAt = ? WHERE projectId = ? AND kind = 'group' AND id != ?")
+        .run(nowIso(), conv.projectId, id);
     }
     db.exec('COMMIT');
   } catch (e) {
@@ -325,22 +339,10 @@ export function deleteConversation(id) {
 }
 
 /**
- * 解散一个群（2026-10-20 起按**群**解散，参数是 groupId）。
+ * 「不显示」的会话（聊天记录抽屉用）。
  *
- * **不抹聊天记录** —— 跟这个仓库里其它破坏性操作同一个原则（删员工、删流程都不动别人的记录）。
- * 做的事：删群成员名单、给**每一段会话**清掉成员快照与会话状态、群本身打上 dissolvedAt。
- *
- * ⚠️ **不再把会话设成「不显示」**（2026-10-20 用户定：解散后消息仍然留在消息列表里，只读）。
- * 以前这里写 `hiddenAt = ts`，解散即从所有界面消失 —— 记录在库里却没有任何入口，
- * 等于"解散 = 删档"。现在会话留在原处（原本就被「不显示」的也不去动它），
- * 前端按 `dissolvedAt` 画成只读：输入框置灰、头部标「已解散」。
- * 通讯录的群列表（`listGroups`）仍然只看未解散的群 —— 那边是"还能用的群"，解散的不该占位。
- *
- * 为什么成员关系必须清（不是只藏起来）：
- *   · 「没 @ 就找群助手」这条规则靠 thread_members 撑着，人都不在了这规则就该失效；
- *   · 不清的话，点进老会话还能 @ 人派活 —— 那是个已经解散的群。
- *   · 群助手一并置空：否则删那个数字员工时会被一句"他是群「X」的群助手"挡住。
- *   · 后端的发消息接口也据此拒绝（路由层看 `dissolvedAt` 回 E2049）。
+ * 团队会话的「不显示」是**整个团队一起藏**（见 hideConversation），所以这里按会话列出时
+ * 一个团队只会看到最新那段；这是有意为之 —— 与消息列表"一个团队一行"保持同一口径。
  */
 
 export function listHiddenConversations() {
@@ -350,7 +352,9 @@ export function listHiddenConversations() {
       // 少了它隐藏会话在抽屉里就只剩"标题 / 还没聊过"，跟列表里的样子对不上
       `SELECT c.*, p.name AS personaName,
               (SELECT COUNT(*) FROM messages m WHERE m.conversationId = c.id) AS messageCount,
-              (SELECT COUNT(*) FROM thread_members tm WHERE tm.threadId = c.id) AS memberCount,
+              CASE WHEN c.kind = 'group'
+                   THEN (SELECT COUNT(*) FROM project_members pm WHERE pm.projectId = c.projectId)
+                   ELSE 0 END AS memberCount,
               (SELECT m.text FROM messages m WHERE m.conversationId = c.id
                 ORDER BY m.createdAt DESC, m.rowid DESC LIMIT 1) AS lastMessage
          FROM conversations c LEFT JOIN personas p ON p.id = c.personaId

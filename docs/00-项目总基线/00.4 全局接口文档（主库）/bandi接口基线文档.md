@@ -70,19 +70,18 @@
 | 10 | `workspace` | 工作区文件读取、系统打开 |
 | 11 | `status` | 控制面重启 |
 | 12 | `fs` | 目录列举（选工作目录） |
-| 13 | `group` | 群聊 |
-| 14 | `skill` | 技能包 |
-| 15 | `connector` | 连接器（MCP 之类） |
-| 16 | `runtime` | 运行时 / 模型清单 / 设备 |
-| 17 | `localTasks` | 本机安装任务 |
-| 18 | `plugin` | 插件动作 |
-| 19 | `ssh` | SSH 服务器与密钥 |
-| 20 | `workflow` | 流程模板与实例 |
-| 21 | `run` | 单次运行的流与收尾 |
-| 22 | `git` | 代码托管全链路 |
-| 23 | `schedules` | 定时任务 |
-| 24 | `prefs` | 界面偏好 |
-| 25 | `feishu` | 飞书（挂在 persona 路径下，单独成链） |
+| 13 | `skill` | 技能包 |
+| 14 | `connector` | 连接器（MCP 之类） |
+| 15 | `runtime` | 运行时 / 模型清单 / 设备 |
+| 16 | `localTasks` | 本机安装任务 |
+| 17 | `plugin` | 插件动作 |
+| 18 | `ssh` | SSH 服务器与密钥 |
+| 19 | `workflow` | 流程模板与实例 |
+| 20 | `run` | 单次运行的流与收尾 |
+| 21 | `git` | 代码托管全链路 |
+| 22 | `schedules` | 定时任务 |
+| 23 | `prefs` | 界面偏好 |
+| 24 | `feishu` | 飞书（挂在 persona 路径下，单独成链） |
 
 > 越宽的通配越要往后放。历史上 `/api/nodes/register` 被 `/api/nodes/:id` 抢走过，端点已删、教训保留。
 
@@ -154,7 +153,7 @@
 | GET / HEAD | `/api/ping` | 健康探测，返回 `{ok, platform, authRequired}` | 免鉴权 |
 | GET | `/api/hello` | 加入向导探测地址与版本 | 免令牌 |
 | GET | `/api/web-version` | 前端各模块 mtime+size 指纹，变了页面提示刷新 | |
-| GET | `/api/state` | 全站启动态：运行时、我是谁、员工（含忙闲）、会话、群、岗位、权限、状态字典、未读通知数 | |
+| GET | `/api/state` | 全站启动态：运行时、我是谁、员工（含忙闲）、会话、项目团队（`teams`）、岗位、权限、状态字典、未读通知数 | |
 | GET / PUT | `/api/prefs` | 界面偏好读写 | |
 | POST | `/api/control-plane/restart` | 重启控制面（会打断正在跑的活） | |
 
@@ -195,16 +194,23 @@
 
 > 技能正文是文件（`skills/`），接口只处理**挂载关系**与正文的读写；内置技能正文不下发给前端。
 
-### 4.4 群
+### 4.4 项目团队（原「群」）
+
+2026-12-11 起**群并入项目**：项目就是唯一的容器，「群」只是项目成员的集体会话。
+成员在 `project_members`（实时真源），协调人（原「群助手」）在 `projects.coordinatorPersonaId`，
+团队会话 = `conversations.kind='group'` 且带 `projectId` 的会话。**路径参数都是项目 id**，没有第二套群 id。
 
 | 方法 | 路径 | 用途 |
 | :--- | :--- | :--- |
-| POST | `/api/groups` | 建群 |
-| GET / PATCH / PUT | `/api/groups/:id` | 群详情 / 改名换助手挂项目 |
-| DELETE | `/api/groups/:id` | 解散群 |
-| POST | `/api/groups/:id/sessions` | 在这个群里开一段新会话 |
-| POST | `/api/groups/:id/members` | 加成员 |
-| DELETE | `/api/groups/:id/members/:pid` | 移成员 |
+| GET | `/api/projects/:id/team` | 团队详情（成员 ＋ 协调人） |
+| POST | `/api/projects/:id/sessions` | 在这个项目开一段新团队会话（有空会话则复用） |
+| POST | `/api/projects/:id/members` | 加成员（目录里还没落地的专家会自动实例化） |
+| DELETE | `/api/projects/:id/members/:pid` | 移成员（协调人不可移出，400 `E1015`） |
+
+> · 建团队 = 建项目（`POST /api/projects`，项目、成员、协调人与第一段团队会话同事务落库）；
+> · 换协调人 = `PUT /api/projects/:id` 的 `coordinatorPersonaId`（必须先是项目成员）；
+> · 结束团队 = 删项目（`DELETE /api/projects/:id`，团队会话打 `dissolvedAt` 变只读，聊天记录不删）。
+> · `POST /api/groups*` 已全部撤除。
 
 ### 4.5 技能与专家
 
@@ -227,7 +233,7 @@
 | :--- | :--- | :--- |
 | GET | `/api/projects` | 项目列表 |
 | POST | `/api/projects` | 新建项目 |
-| PUT / DELETE | `/api/projects/:id` | 改 / 删项目 |
+| PUT / DELETE | `/api/projects/:id` | 改（可带 `coordinatorPersonaId` 换协调人）/ 删（团队结束，会话变只读） |
 | GET | `/api/tasks` | 全量看板卡（跨项目） |
 | GET / POST | `/api/projects/:id/tasks` | 项目下的卡 / 建卡 |
 | GET | `/api/projects/tasks/:id` | 卡详情 |
@@ -287,6 +293,7 @@
 | POST | `/api/git/repos/:id/suggest-commit` | 生成提交说明（一次性短跑，不建 run） |
 | POST | `/api/git/repos/:id/suggest-pr` | 生成 PR 说明 |
 | POST | `/api/git/repos/:id/push` | 推送（保护规则挡下时返回 `E12xx`） |
+| POST | `/api/git/repos/:id/tags` | 打标签（当前 HEAD，annotated）并推送 |
 | POST | `/api/git/repos/:id/fetch` | 取远端 |
 | POST | `/api/git/repos/:id/sync` | 更新项目（pull） |
 | POST | `/api/git/repos/:id/back` | 回 base / 回 main（在网页上合完 PR 的兜底：切回默认分支 → pull --ff-only → 删本地分支） |

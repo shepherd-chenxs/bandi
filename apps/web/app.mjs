@@ -377,11 +377,11 @@ $('mOk').onclick = async (e) => {
   const personaIds = picked.map((p) => p.id);
   try {
     /*
-     * 2026-12-11 收敛：不再由前端两步走（先按目录 key 调 /hire，再拉进群）。
-     * 「群加人」接口对**目录里还没落地**的专家会自己建出来（服务端唯一入口
-     * experts.materializePersona）—— 客户端只说"把这些人拉进群"。
+     * 2026-12-11 收敛：不再由前端两步走（先按目录 key 调 /hire，再拉进团队）。
+     * 「项目加人」接口对**目录里还没落地**的专家会自己建出来（服务端唯一入口
+     * experts.materializePersona）—— 客户端只说"把这些人拉进这个项目"。
      */
-    await post(`/api/groups/${encodeURIComponent(threadId)}/members`, { personaIds });
+    await post(`/api/projects/${encodeURIComponent(threadId)}/members`, { personaIds });
     /*
      * 拉完成**不关弹窗**（2026-11-19 用户：「点击拉进来，窗口不要消失，要能继续拉人。
      * 要关闭有上面的关闭按钮」）：已入群的从候选里摘掉、勾选清空，列表原地刷新，
@@ -403,10 +403,10 @@ $('aOk').onclick = async (e) => {
   const picked = $('aList').querySelector('input[name="assistant"]:checked');
   if (!picked) return;
   try {
-    await api('/api/groups/' + encodeURIComponent(threadId), {
-      method: 'PATCH',
+    await api('/api/projects/' + encodeURIComponent(threadId), {
+      method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ assistantPersonaId: picked.value }),
+      body: JSON.stringify({ coordinatorPersonaId: picked.value }),
     });
     $('assistantDlg').close();
     await refreshGroup(threadId);

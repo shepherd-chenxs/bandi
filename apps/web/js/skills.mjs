@@ -857,6 +857,10 @@ export async function renderGitRepos(root = $('pluginView')) {
                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
                <span>新建分支…</span>
              </button>
+             <button type="button" class="gr-drop-act" id="grBranchTag" title="给当前提交打 annotated 标签并推到远端">
+               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41 11 3.83A2 2 0 0 0 9.59 3H5a2 2 0 0 0-2 2v4.59A2 2 0 0 0 3.59 11l9.58 9.59a2 2 0 0 0 2.83 0l4.59-4.59a2 2 0 0 0 0-2.83z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>
+               <span>打标签…</span>
+             </button>
            </div>
            <div class="gr-drop-sep"></div>
            <div id="grBranchList" class="gr-br-list"><div class="sk-blank">正在读分支…</div></div>
@@ -2396,6 +2400,8 @@ export async function renderGitRepos(root = $('pluginView')) {
 
     const nb = $('grBranchNew');
     if (nb) nb.onclick = () => openBranchNewDlg(repo);
+    const tb = $('grBranchTag');
+    if (tb) tb.onclick = () => openTagDlg(repo);
     const sb = $('grBranchSync');
     if (sb) sb.onclick = () => runOp('sync');
   }
@@ -2431,6 +2437,60 @@ export async function renderGitRepos(root = $('pluginView')) {
       try {
         const r = await post(`/api/git/repos/${encodeURIComponent(repo.id)}/branch`, { name });
         toast(`已建并切到 ${r.created}`);
+        dlg.close();
+        await refresh();
+      } catch (err) {
+        go.disabled = false;
+        toast(err.message, 'error');
+      }
+    };
+  }
+
+  /**
+   * 打标签（2026-12-11）：给**当前所在位置**打 annotated tag 并推到远端。
+   * 「提交/推送/建 PR」各有自己的入口，发布点也一样不该藏在流程里 —— 单独一个按钮。
+   * 合并之后打 tag：合并收尾会把工作区切回 base，这时当前提交就是刚合进去的那个。
+   */
+  function openTagDlg(repo) {
+    document.getElementById('grTagDlg')?.close();
+    const now = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    const suggest = `v${now.getFullYear()}.${p(now.getMonth() + 1)}.${p(now.getDate())}`;
+    const dlg = document.createElement('dialog');
+    dlg.id = 'grTagDlg';
+    dlg.innerHTML = `
+      <form method="dialog">
+        <b>打标签</b>
+        <label>标签名（打在当前所在位置）：<code>v&lt;版本&gt;</code></label>
+        <input id="grNewTagName" placeholder="例如：v1.9.13" value="${suggest}" autocomplete="off" />
+        <label>说明（可选，写进标签）</label>
+        <input id="grNewTagMsg" placeholder="例如：发布 1.9.13" autocomplete="off" />
+        <div class="gr-cb-hint">会推到远端。合并之后打 tag：先切回 base 分支（合并收尾会自动切回去）。</div>
+        <div class="dlg-actions">
+          <button type="button" value="cancel">取消</button>
+          <button class="primary" id="grNewTagGo">打标签并推送</button>
+        </div>
+      </form>`;
+    document.body.append(dlg);
+    wireDialogHead(dlg.querySelector('form'));
+    dlg.addEventListener('close', () => dlg.remove());
+    dlg.showModal();
+    const inp = $('grNewTagName');
+    inp.focus();
+    inp.select();
+    const msg = $('grNewTagMsg');
+    const go = $('grNewTagGo');
+    go.onclick = async (e) => {
+      e.preventDefault();
+      const name = (inp.value ?? '').trim();
+      if (!name) return toast('先起个标签名', 'error');
+      go.disabled = true;
+      try {
+        const r = await post(`/api/git/repos/${encodeURIComponent(repo.id)}/tags`, {
+          name,
+          message: (msg.value ?? '').trim() || null,
+        });
+        toast(r?.already ? `标签 ${r.tag} 已存在，不用重复打` : `已打标签 ${r?.tag ?? name} 并推送`);
         dlg.close();
         await refresh();
       } catch (err) {
@@ -3809,13 +3869,14 @@ export function schComboItems(f, repos, projects, personas, flows, groups) {
       : [{ id: '', label: '还没有已发布的流程' }];
   }
   if (f.type === 'group') {
-    const ok = (groups ?? [])
-      .map((g) => ({ g, a: (personas ?? []).find((p) => p.id === g.assistantPersonaId) }))
+    // 团队 = 项目（2026-12-11）：`S.teams` 里每一项的 id 就是项目 id，assistantPersonaId 是协调人
+    const ok = (teams ?? [])
+      .map((g) => ({ g, a: (personas ?? []).find((p) => p.id === (g.coordinatorPersonaId ?? g.assistantPersonaId)) }))
       .filter(({ g, a }) => a && personaCan(a, 'team.coordinate') && !g.dissolvedAt)
-      .map(({ g, a }) => ({ id: g.id, label: `${g.title}（群助手 ${a.name}）` }));
+      .map(({ g, a }) => ({ id: g.id, label: `${g.title}（协调人 ${a.name}）` }));
     return ok.length
-      ? [{ id: '', label: f.empty ?? '选一个群' }, ...ok]
-      : [{ id: '', label: '还没有群助手能承接团队协作的群' }];
+      ? [{ id: '', label: f.empty ?? '选一个项目团队' }, ...ok]
+      : [{ id: '', label: '还没有协调人能承接团队协作的项目' }];
   }
   return [{ id: '', label: f.empty ?? '选一个人' }, ...(personas ?? []).map((p) => ({ id: p.id, label: p.name }))];
 }
@@ -4798,13 +4859,13 @@ export async function scheduleDialog(job, opts = {}) {
     };
   }
 
-  // 参数区里的选择（仓库 / 项目 / 选人 / 选群 / 流程）：桌面是 .combo 下拉，手机是一行菜单 + 选择页。
+  // 参数区里的选择（仓库 / 项目 / 选人 / 选团队 / 流程）：桌面是 .combo 下拉，手机是一行菜单 + 选择页。
   // 两边都收在 Map<key, {value()}> 里 —— 读值那段（readSchConfig）不知道这一层差别。
-  const groups = S.groups ?? [];
+  const teams = S.teams ?? [];
   const mountFields = (action) =>
     phone
-      ? mountSchConfigPicks(action, cfg, repos, projects, S.personas ?? [], flows, groups, root)
-      : mountSchConfigCombos(action, cfg, repos, projects, S.personas ?? [], flows, groups);
+      ? mountSchConfigPicks(action, cfg, repos, projects, S.personas ?? [], flows, teams, root)
+      : mountSchConfigCombos(action, cfg, repos, projects, S.personas ?? [], flows, teams);
   let cfgCombos = mountFields(curAction);
   let repeatCombos = phone ? mountSchRepeatPicks(repeat0, job) : mountSchRepeatCombos(repeat0, job);
 

@@ -117,10 +117,11 @@ try {
   const machao = await mk('马超');
   const jiahui = await mk('嘉辉');
 
-  const g = await req('POST', '/api/groups', {
-    title: '接力验收群', assistantPersonaId: hetao.id, memberIds: [hetao.id, machao.id, jiahui.id],
+  const g = await req('POST', '/api/projects', {
+    name: '接力验收项目', root: workDir,
+    coordinatorPersonaId: hetao.id, memberPersonaIds: [machao.id, jiahui.id],
   });
-  check('建群拿到第一段会话', g.status === 201 && !!g.body.conversation?.id, `${g.status}`);
+  check('建项目团队拿到第一段会话', g.status === 201 && !!g.body.conversation?.id, `${g.status}`);
   const convId = g.body.conversation.id;
 
   console.log('\n① 成员回话里 @ 人 = 接力唤醒（这是这次报障的正题）');

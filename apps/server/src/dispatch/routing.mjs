@@ -80,6 +80,6 @@ export function resolveTarget(thread, members, text) {
   }
   const mentions = parseMentions(text, members);
   if (mentions.length) return { member: mentions[0], mentions };
-  const assistant = members.find((m) => m.personaId === thread.assistantPersonaId) ?? null;
+  const assistant = members.find((m) => m.personaId === thread.coordinatorPersonaId) ?? null;
   return { member: assistant, mentions: [] };
 }

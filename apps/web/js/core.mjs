@@ -69,8 +69,8 @@ export const S = {
   theme: 'system',          // light | dark | system
   rtScan: null,             // 「识别本机运行时」的扫描结果（null = 这轮还没扫过）
   taskPoll: null,           // 「有活在做就自己刷」的定时器（见 scheduleTaskPoll）
-  groupThreadId: null,      // 正在看的群详情页（通讯录里点群进来）—— 存的是**群 id**，不是会话 id
-  groupThread: null,        // 群身份行（groups 表那条：id/title/assistantPersonaId/members）
+  groupThreadId: null,      // 正在看的「项目团队」页（从项目树进来）—— 存的是**项目 id**（团队 = 项目）
+  groupThread: null,        // 团队视图（{id=projectId, title, assistantPersonaId=协调人, members}）
   /*
    * 被「不显示」收走的会话（2026-10-20 去掉会话归档后）。
    * `conversations` 是列表用的（不含隐藏的）；这一份**只给聊天记录抽屉**用 ——
@@ -78,11 +78,10 @@ export const S = {
    */
   hiddenConversations: [],
   /*
-   * 群的**容器列表**（`groups` 表，2026-10-20）：通讯录的「群聊」分段读它，不再从会话推。
-   * 为什么单列一份：群是容器（名字/成员/群助手），会话只是片段 —— 片段删光了群还在，
-   * 通讯录里不该凭空消失（用户实报过）。消息列表则继续只看 conversations。
+   * **项目团队列表**（2026-12-11）：群不再是独立实体 —— 团队就是项目（成员 + 协调人 + 团队会话）。
+   * 项目树、任务卡的团队选择器、聊天头部都读这一份；零成员的队伍也在（没人不代表项目不存在）。
    */
-  groups: [],
+  teams: [],
   /*
    * 专家库（2026-10-23 改版）：左侧一级栏「专家库」，整页分区卡片墙（GET /api/experts）。
    * null = 还没拉过 —— 第一次进专家库时补拉（openExperts 里触发），雇佣/解聘后整体重拉。

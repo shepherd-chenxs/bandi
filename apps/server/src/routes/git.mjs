@@ -882,6 +882,23 @@ export async function handleGit(req, res, url) {
     }
   }
 
+  /* 打标签（2026-12-11）：当前 HEAD → annotated tag → 推到远端。发布点是人的动作，不走流程也行。 */
+  const repoTags = /^\/api\/git\/repos\/([^/]+)\/tags$/.exec(url.pathname);
+  if (req.method === 'POST' && repoTags) {
+    const row = store.getGitRepo(decodeURIComponent(repoTags[1]));
+    if (!row) return fail(res, 404, 'E1076', '仓库不在清单里'), true;
+    const body = await readBody(req);
+    try {
+      return sendJson(res, 201, await git.createTag(row, {
+        name: String(body.name ?? ''),
+        message: body.message ? String(body.message) : null,
+        ref: body.ref ? String(body.ref) : null,
+      })), true;
+    } catch (e) {
+      return failWith(res, 'E1116', e), true;
+    }
+  }
+
   const repoFetch = /^\/api\/git\/repos\/([^/]+)\/fetch$/.exec(url.pathname);
   if (req.method === 'POST' && repoFetch) {
     const row = store.getGitRepo(decodeURIComponent(repoFetch[1]));

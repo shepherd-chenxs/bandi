@@ -11,6 +11,7 @@ import { projectTasks, allTasks, createProjectTask, updateProjectTask, startProj
 import * as schedules from '../schedules.mjs';
 import * as runs from '../runs.mjs';
 import * as git from '../git-repos.mjs';
+import * as experts from '../experts.mjs';
 import { verifyRunCredential } from '../agent-auth.mjs';
 // 岗位权限（2026-11-11）：运行钥匙能改哪些卡，除了归属还要看岗位有没有 card.advance
 import { can } from '../roles.mjs';
@@ -60,10 +61,10 @@ function projectOverview(p) {
     else if (rows.some((r) => r.flow_status === 'doing')) tally.doing += 1;
   }
 
-  // 一项目一群（见 store/groups.mjs getGroupByProject 的口径）
-  const g = store.getGroupByProject(p.id);
-  const group = g
-    ? { id: g.id, title: g.title, memberCount: store.listGroupMembers(g.id).length }
+  // 项目就是团队（2026-12-11）：成员/协调人直接从项目上读
+  const team = store.getProjectTeam(p.id);
+  const group = team
+    ? { id: team.id, title: team.title, memberCount: team.members.length, coordinatorPersonaId: team.assistantPersonaId }
     : null;
 
   /*
@@ -120,6 +121,11 @@ export async function handleProject(req, res, url) {
   const detail = /^\/api\/projects\/([^/]+)$/.exec(url.pathname);
   const overviewOf = /^\/api\/projects\/([^/]+)\/overview$/.exec(url.pathname);
   const tasksOf = /^\/api\/projects\/([^/]+)\/tasks$/.exec(url.pathname);
+  // 团队三件套（2026-12-11，原 /api/groups/* 并入）
+  const teamOf = /^\/api\/projects\/([^/]+)\/team$/.exec(url.pathname);
+  const membersOf = /^\/api\/projects\/([^/]+)\/members$/.exec(url.pathname);
+  const memberOne = /^\/api\/projects\/([^/]+)\/members\/([^/]+)$/.exec(url.pathname);
+  const sessionsOf = /^\/api\/projects\/([^/]+)\/sessions$/.exec(url.pathname);
 
   if (req.method === 'GET' && url.pathname === '/api/projects') {
     return sendJson(res, 200, { projects: store.listProjects() });
@@ -209,7 +215,7 @@ export async function handleProject(req, res, url) {
          * 团队协作（2026-11-09）：派给一个**群**办 —— 执行时现读群助手（必须是 PM 岗）承接。
          * 与上面三档互斥；群不存在 / 群助手不是 PM 会在 createProjectTask 里被 400 挡掉。
          */
-        assigneeGroupId: body.assigneeGroupId ?? null,
+        assigneeProjectId: body.assigneeProjectId ?? null,
         startNow: body.startNow === true,
         // 人手建卡也记是谁建的（2026-10-31）：登录用户是他自己，回环操作员是第一个用户
         createdByUserId: auth.actorUser(req)?.id ?? null,
@@ -256,11 +262,11 @@ export async function handleProject(req, res, url) {
       const runPersona = store.getPersona(who.personaId);
       const card = store.getProjectTask(id);
       if (card) {
-        const g = card.assigneeGroupId ? store.getGroup(card.assigneeGroupId) : null;
+        const team = card.assigneeProjectId ? store.getProjectTeam(card.assigneeProjectId) : null;
         const mine =
           !!runPersona &&
           can(runPersona, 'card.advance') &&
-          (card.createdBy === runPersona.id || g?.assistantPersonaId === runPersona.id);
+          (card.createdBy === runPersona.id || team?.assistantPersonaId === runPersona.id);
         if (!mine) {
           /*
            * **执行人「报状态」的窄门**（2026-11-21）。
@@ -386,7 +392,7 @@ export async function handleProject(req, res, url) {
     const id = decodeURIComponent(taskFiles[1]);
     const task = store.getProjectTask(id);
     if (!task) return fail(res, 404, 'E2039', '任务不存在');
-    if (task.assigneeGroupId) return fail(res, 400, 'E1061', '这张卡是团队协作（派给群）—— 往来在群里跟群助手说；卡评论区只留给指定了执行人的卡');
+    if (task.assigneeProjectId) return fail(res, 400, 'E1061', '这张卡是团队协作（派给项目团队）—— 往来在团队会话里跟协调人说；卡评论区只留给指定了执行人的卡');
     if (!task.assigneePersonaId) return fail(res, 400, 'E1061', '先指定执行人 —— 评论区是跟他讨论的');
     const persona = store.getPersona(task.assigneePersonaId);
     if (!persona) return fail(res, 400, 'E1062', '指定的执行人不在了');
@@ -438,7 +444,7 @@ export async function handleProject(req, res, url) {
      * 这里和建卡通道用同一个判据、同一个错误码（E2075），改法写在错误话里。
      */
     if (looksMangled(text)) return fail(res, 400, 'E2075', mangledMessage('评论', '发言'));
-    if (task.assigneeGroupId) return fail(res, 400, 'E1061', '这张卡是团队协作（派给群）—— 往来在群里跟群助手说；卡评论区只留给指定了执行人的卡');
+    if (task.assigneeProjectId) return fail(res, 400, 'E1061', '这张卡是团队协作（派给项目团队）—— 往来在团队会话里跟协调人说；卡评论区只留给指定了执行人的卡');
     if (!task.assigneePersonaId) return fail(res, 400, 'E1061', '先指定执行人 —— 评论区是跟他讨论的');
     const persona = store.getPersona(task.assigneePersonaId);
     if (!persona) return fail(res, 400, 'E1062', '指定的执行人不在了');
@@ -562,30 +568,28 @@ export async function handleProject(req, res, url) {
     if (!root) return fail(res, 400, 'E1026', '项目目录不能空 —— AI 要在这儿干活');
 
     /*
-     * 2026-12-10：一个项目就是一个群。建项目时一起把群和第一段群会话落库，
+     * 2026-12-10：一个项目就是一个团队。建项目时一起把成员、协调人和第一段团队会话落库，
      * 不再要求用户另走一次「建群 → 关联项目」。
      *
-     * 群助手的默认顺序：请求里显式指定的 `assistantPersonaId` → 第一位 PM 员工 → 第一位员工。
-     * （2026-12-11：以前这个入参叫 `pmPersonaId`，跟着项目档案的「项目经理」列一起删了；
-     * 项目就是群，群助手就是协调人，入参名跟群域对齐。）
+     * 协调人的默认顺序：请求里显式指定的 `coordinatorPersonaId` → 第一位 PM 员工 → 第一位员工。
      * 新建弹窗仍然只问名字和目录（用户 2026-10-18 定的分工），不把内部实现漏到 UI；
-     * 但一个群不能没有助手（否则没人接没 @ 的话），所以真的一位员工都没有时要当场说清。
+     * 但一个团队不能没有协调人（否则没人接没 @ 的话），所以真的一位员工都没有时要当场说清。
      */
     const personas = store.listPersonas();
-    const assistantFromBody = String(body.assistantPersonaId ?? '').trim();
-    const assistantPersonaId =
-      (assistantFromBody && store.getPersona(assistantFromBody) ? assistantFromBody : '') ||
+    const coordinatorFromBody = String(body.coordinatorPersonaId ?? body.assistantPersonaId ?? '').trim();
+    const coordinatorPersonaId =
+      (coordinatorFromBody && store.getPersona(coordinatorFromBody) ? coordinatorFromBody : '') ||
       (personas.find((p) => p.roleKey === 'pm')?.id ?? '') ||
       (personas[0]?.id ?? '');
-    if (!assistantPersonaId) {
+    if (!coordinatorPersonaId) {
       return fail(res, 400, 'E1009', '还没有数字员工 —— 先添加一位员工，再创建项目');
     }
     const rawMembers = Array.isArray(body.memberPersonaIds) ? body.memberPersonaIds.map(String) : [];
     const memberIds = rawMembers.filter((id) => id && store.getPersona(id));
 
-    const created = store.createProjectWithGroup({
+    const created = store.createProjectWithTeam({
       name, root, extraRoots: body.extraRoots ?? [],
-      assistantPersonaId, memberIds,
+      coordinatorPersonaId, memberIds,
     });
     return sendJson(res, 201, created);
   }
@@ -614,7 +618,6 @@ export async function handleProject(req, res, url) {
         return fail(res, 400, 'E1082', `${key === 'startedAt' ? '开始' : '结束'}时间写成 YYYY-MM-DD，例如 2026-10-23`);
       }
     }
-    const before = store.getProject(id);
     const p = store.updateProject(id, {
       name: body.name === undefined ? undefined : String(body.name).trim(),
       root: body.root === undefined ? undefined : String(body.root).trim(),
@@ -624,33 +627,94 @@ export async function handleProject(req, res, url) {
       endedAt: body.endedAt,
     });
     if (!p) return fail(res, 404, 'E2025', '项目不存在');
-    // 项目就是群：改了项目名，群名和它的历史会话标题跟着一起改（群设置里也看不到两个名字）。
-    const projectGroup = store.getGroupByProject(id);
-    if (projectGroup && before && p.name !== before.name) {
-      store.updateGroup(projectGroup.id, { title: p.name });
+    /*
+     * 协调人（2026-12-11）：项目就是团队，协调人是项目的一等属性 —— 跟名字/目录走同一张单。
+     * 传空串 = 明确清掉（与 summary 等档案字段同一口径）；换人必须先是项目成员。
+     */
+    if (Object.prototype.hasOwnProperty.call(body, 'coordinatorPersonaId')) {
+      const next = String(body.coordinatorPersonaId ?? '').trim();
+      if (next) {
+        if (!store.getPersona(next)) return fail(res, 400, 'E1012', '这个数字员工不存在');
+        const team0 = store.getProjectTeam(id);
+        if (!team0?.members.some((m) => m.personaId === next)) {
+          return fail(res, 400, 'E1013', '协调人得先是项目成员');
+        }
+      }
+      store.setProjectCoordinator(id, next || null);
     }
-    return sendJson(res, 200, { project: p, group: store.getGroupByProject(id) });
+    // 改名时项目名与团队会话标题一起改（store.updateProject 里同步）
+    return sendJson(res, 200, { project: store.getProject(id), team: store.getProjectTeam(id) });
   }
 
-  // 删项目**不动会话**：绑在它上面的会话自动解绑，回到员工默认工作目录
+  // 删项目：项目就是团队，删项目 = 团队结束（团队会话标记只读，聊天记录不抹）
   if (req.method === 'DELETE' && detail) {
     const id = decodeURIComponent(detail[1]);
     const p = store.getProject(id);
     if (!p) return fail(res, 404, 'E2026', '项目不存在');
     // 内置的删了就没有兜底的地方了 —— 要换地方就改它的目录
     if (p.builtIn) return fail(res, 400, 'E1027', '「默认项目」是内置的，不能删（可以改它的目录）');
-    // 项目就是这个群：删项目时先把它下面的群解散，别留一个还占着旧项目 id 的孤儿群。
-    // 聊天记录不抹，只标解散（跟用户手动解散群一个口径）。
-    const projectGroup = store.getGroupByProject(id);
-    if (projectGroup) {
-      for (const s of store.listGroupSessions(projectGroup.id)) {
-        const running = store.activeRun(s.id);
-        if (running) runs.requestStop(running.id);
-      }
-      store.dissolveGroup(projectGroup.id);
+    // 先把还在跑的团队会话掐掉，别让一个已经结束的团队还在后台说话
+    for (const s of store.listProjectSessions(id)) {
+      const running = store.activeRun(s.id);
+      if (running) runs.requestStop(running.id);
     }
     store.deleteProject(id);
     return sendJson(res, 200, { deleted: true });
+  }
+
+  /*
+   * **项目团队**（2026-12-11）：成员 / 协调人 / 团队会话都在项目上 ——
+   * 原来 `/api/groups/*` 那一组接口并入这里，路径参数就是项目 id，不再有第二套「群 id」。
+   */
+  if (req.method === 'GET' && teamOf) {
+    const team = store.getProjectTeam(decodeURIComponent(teamOf[1]));
+    if (!team) return fail(res, 404, 'E2011', '项目不存在');
+    return sendJson(res, 200, { team });
+  }
+
+  // 开一段新团队会话（项目页「发消息」）：已有空会话就直接复用
+  if (req.method === 'POST' && sessionsOf) {
+    const id = decodeURIComponent(sessionsOf[1]);
+    if (!store.getProject(id)) return fail(res, 404, 'E2048', '项目不存在');
+    const conv = store.ensureTeamConversation(id);
+    if (!conv) return fail(res, 404, 'E2048', '项目不存在');
+    return sendJson(res, 201, { conversation: conv, conversations: store.listConversations() });
+  }
+
+  // 项目加人（专家库里没雇佣的会先惰性实例化成员工）
+  if (req.method === 'POST' && membersOf) {
+    const id = decodeURIComponent(membersOf[1]);
+    const team = store.getProjectTeam(id);
+    if (!team) return fail(res, 404, 'E2013', '项目不存在');
+    const body = await readBody(req);
+    const wanted = Array.isArray(body.personaIds) ? body.personaIds.map(String) : [];
+    if (!wanted.length) return fail(res, 400, 'E1014', '没说要拉谁进来');
+    const already = new Set(team.members.map((m) => m.personaId));
+    const added = [];
+    const skipped = [];
+    for (const pid of wanted) {
+      if (!experts.materializePersona(pid)) { skipped.push(pid); continue; }
+      if (already.has(pid)) { skipped.push(pid); continue; }
+      added.push(pid);
+    }
+    if (added.length) store.addProjectMembers(id, added);
+    return sendJson(res, 200, { added, skipped, team: store.getProjectTeam(id) });
+  }
+
+  if (req.method === 'DELETE' && memberOne) {
+    const id = decodeURIComponent(memberOne[1]);
+    const personaId = decodeURIComponent(memberOne[2]);
+    const team = store.getProjectTeam(id);
+    if (!team) return fail(res, 404, 'E2014', '项目不存在');
+    // 协调人不能被移出：移了「没 @ 就找协调人」这条规则就断了
+    if (personaId === team.assistantPersonaId) {
+      return fail(res, 400, 'E1015', '协调人不能被移出项目。先把协调人换成别人，再移出他。');
+    }
+    if (!team.members.some((m) => m.personaId === personaId)) {
+      return fail(res, 404, 'E2015', '他不在这个项目里');
+    }
+    store.removeProjectMember(id, personaId);
+    return sendJson(res, 200, { removed: personaId, team: store.getProjectTeam(id) });
   }
 
   return false;

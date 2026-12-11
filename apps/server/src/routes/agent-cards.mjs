@@ -91,8 +91,7 @@ function projectOfRunConversation(convId) {
   if (!convId) return null;
   try {
     const conv = store.getConversation(convId);
-    const g = conv?.groupId ? store.getGroup(conv.groupId) : null;
-    return g?.projectId ? store.getProject(g.projectId) : null;
+    return conv?.kind === 'group' && conv.projectId ? store.getProject(conv.projectId) : null;
   } catch {
     return null;
   }
@@ -171,9 +170,9 @@ function normalizeCard(body, project, { allowBackfill = false } = {}) {
     status,
     assignee,
     // 团队协作（2026-11-09）：派给群 / 协作子卡挂主卡。互斥；详细校验在下面两个函数里
-    assigneeGroupId: body?.assigneeGroupId ? String(body.assigneeGroupId) : null,
+    assigneeProjectId: body?.assigneeProjectId ? String(body.assigneeProjectId) : null,
     parentTaskId: body?.parentTaskId ? String(body.parentTaskId) : null,
-    // 由流程执行（2026-11-13 自主交付）：与 assignee/assigneeGroupId 互斥（校验在 project-tasks assertRunnableFlow / createProjectTask）。
+    // 由流程执行（2026-11-13 自主交付）：与 assignee/assigneeProjectId 互斥（校验在 project-tasks assertRunnableFlow / createProjectTask）。
     // PM 用建卡通道立一张“由流程执行”的卡（带 flowTemplateId + status: todo），建完即发起一条流程实例，由节点点名的员工自动办理、自动流转。
     flowTemplateId: body?.flowTemplateId ? String(body.flowTemplateId) : null,
     // 补记（2026-11-11）：建最终状态、不自动派活（见 BACKFILL_STATUSES 的注释）
@@ -184,13 +183,13 @@ function normalizeCard(body, project, { allowBackfill = false } = {}) {
 
 /** 团队协作的**群里派卡**（2026-11-09）：群在、群助手在且是 PM 岗、群助手在群里 */
 function validateGroupCard(card) {
-  if (card.parentTaskId && card.assigneeGroupId) {
+  if (card.parentTaskId && card.assigneeProjectId) {
     throw Object.assign(new Error('子卡派给具体的人，不再派给群（二选一）'), { code: 'E2059' });
   }
-  if (!card.assigneeGroupId) return null;
+  if (!card.assigneeProjectId) return null;
   if (card.assignee) throw Object.assign(new Error('派给群的卡不再指定执行人（人在群里由群助手拆）'), { code: 'E2059' });
   try {
-    return assertTeamGroup(card.assigneeGroupId); // 与建卡/改派共用同一份预检（别各写一份）
+    return assertTeamGroup(card.assigneeProjectId); // 与建卡/改派共用同一份预检（别各写一份）
   } catch (e) {
     throw Object.assign(new Error(e.message), { code: 'E2059' });
   }
@@ -208,9 +207,9 @@ function requireSubCard({ persona, card }) {
   const parent = store.getProjectTask(card.parentTaskId);
   if (!parent) throw Object.assign(new Error('要挂的主卡不存在'), { code: 'E2059' });
   if (parent.projectId !== card.project.id) throw Object.assign(new Error('协作子卡必须和主卡在同一个项目'), { code: 'E2059' });
-  if (!parent.assigneeGroupId) throw Object.assign(new Error('这张主卡不是团队协作模式（没派给群），不能拆子卡'), { code: 'E2059' });
+  if (!parent.assigneeProjectId) throw Object.assign(new Error('这张主卡不是团队协作模式（没派给群），不能拆子卡'), { code: 'E2059' });
   if (parent.parentTaskId) throw Object.assign(new Error('子卡不能再拆子卡（只允许一层）'), { code: 'E2059' });
-  const group = store.getGroup(parent.assigneeGroupId);
+  const group = store.getProjectTeam(parent.assigneeProjectId);
   if (!group || group.dissolvedAt) throw Object.assign(new Error('主卡挂的群已经不在了'), { code: 'E2059' });
   if (!can(persona, 'card.split')) {
     throw Object.assign(new Error('拆子卡要「拆子卡」权限（现在只有项目经理岗位有）—— 团队协作的子卡由主卡执行群的群助手来拆'), { code: 'E2057' });
@@ -237,24 +236,25 @@ function requireSubCard({ persona, card }) {
  * 建卡 @ 了一个**不在群里**的嘉辉去提交 —— 卡票进了群，被派的人却看不见这场对话，
  * 雇主对着 5 人群的名单也对不出这个人，卡成了黑箱。子卡早有同款边界
  * （requireSubCard：「子卡的执行人不在主卡那个群里」），这里把同一条规矩补到**普通卡**上：
- * 发起会话是群 → 执行人必须在群。1:1 发起的卡不约束（没有"这个群"可依）；
- * 补记卡（backfill）不派活、只是补账，不拦 —— 干过活的人未必还在群里。
+ * 发起会话是团队会话 → 执行人必须在这个项目的团队里。1:1 发起的卡不约束（没有"这个团队"可依）；
+ * 补记卡（backfill）不派活、只是补账，不拦 —— 干过活的人未必还在团队里。
  */
 function requireAssigneeInOriginGroup({ convId, card }) {
   if (!convId || !card.assignee || card.backfill) return;
   const conv = store.getConversation(convId);
-  const gid = conv?.kind === 'group' ? conv.groupId || conv.id : null;
-  if (!gid) return;
-  const group = store.getGroup(gid);
-  if (!group || group.dissolvedAt) return;
+  // 团队会话的 `projectId` 就是团队（2026-12-11 起不再有 groupId 那一跳）
+  const teamProjectId = conv?.kind === 'group' ? conv.projectId || null : null;
+  if (!teamProjectId) return;
+  const group = store.getProjectTeam(teamProjectId);
+  if (!group) return;
   if (group.members.some((m) => m.personaId === card.assignee)) return;
   const name = store.getPersona(card.assignee)?.name ?? card.assignee;
   const roster = group.members.map((m) => store.getPersona(m.personaId)?.name ?? m.personaId).join('、');
   throw Object.assign(
     new Error(
-      `执行人「${name}」不在发起这场派活的群里（群成员：${roster}）—— 群里派活只能派给群成员` +
-        `（【统筹职责】"群里可用"名单就是全部可选）；这人确实该干，先请雇主在群设置里把他拉进群，` +
-        `或改派群里对应岗位的人；实在没人能干，按统筹职责 C 类直接汇报雇主。`,
+      `执行人「${name}」不在发起这场派活的项目团队里（项目成员：${roster}）—— 团队协作只能派给项目成员` +
+        `（【统筹职责】"团队里可用"名单就是全部可选）；这人确实该干，先请雇主在项目团队里把他拉进来，` +
+        `或改派团队里对应岗位的人；实在没人能干，按统筹职责 C 类直接汇报雇主。`,
     ),
     { code: 'E2059' },
   );
@@ -280,7 +280,7 @@ function assertNoSameTitle({ persona, card }) {
   );
 }
 
-function createOne({ cred, persona, convId, card, startNow = !card.backfill && card.status === 'todo' && !!(card.assignee || card.assigneeGroupId || card.flowTemplateId) }) {
+function createOne({ cred, persona, convId, card, startNow = !card.backfill && card.status === 'todo' && !!(card.assignee || card.assigneeProjectId || card.flowTemplateId) }) {
   const externalKey = externalKeyOf(cred, card.project, card);
   const existed = store.getProjectTaskByExternalKey(card.project.id, externalKey);
   if (existed) return { task: existed, deduped: true };
@@ -289,7 +289,7 @@ function createOne({ cred, persona, convId, card, startNow = !card.backfill && c
     description: card.description,
     status: card.status,
     personaId: card.assignee,
-    assigneeGroupId: card.assigneeGroupId,
+    assigneeProjectId: card.assigneeProjectId,
     parentTaskId: card.parentTaskId,
     startNow: card.backfill ? false : startNow,
     // 补记卡打来源戳：看板上能一眼分清"正常卡"和"事后补的账"（SOURCE_TEXT 里有「补记」）
@@ -299,7 +299,7 @@ function createOne({ cred, persona, convId, card, startNow = !card.backfill && c
     // 「失败」时往这里投一条回执并唤醒他 —— 他答应雇主"有产出我再回你"，得给他兑现承诺的通道。
     createdBy: persona.id,
     creatorConvId: convId,
-    // 由流程执行（2026-11-13 自主交付）：与 personaId/assigneeGroupId 互斥，校验在 createProjectTask。
+    // 由流程执行（2026-11-13 自主交付）：与 personaId/assigneeProjectId 互斥，校验在 createProjectTask。
     flowTemplateId: card.flowTemplateId ?? null,
     externalKey,
   });
@@ -347,7 +347,7 @@ function announceCard(convId, persona, task) {
 /** 一组卡里有没有"还没跑、但有执行方式"的卡 —— 批量口用它决定建完要不要开跑。
  *  「由流程执行」也算一种执行方式（2026-11-13）：不补这一项的话 PM 立的自主交付卡
  *  建完停在待办，永远不会起实例。 */
-const needsStart = (task) => task.status === 'todo' && !!(task.assigneePersonaId || task.assigneeGroupId || task.flowTemplateId);
+const needsStart = (task) => task.status === 'todo' && !!(task.assigneePersonaId || task.assigneeProjectId || task.flowTemplateId);
 
 /**
  * 建卡失败写「信箱」（2026-11-11 用户拍板：左栏一级「信箱」）。

@@ -2179,21 +2179,20 @@ export function closeDrawer() {
 
 
 /**
- * 群设置改完之后刷新（改名 / 换群助手 / 加人 / 踢人）。
+ * 项目团队改完之后刷新（换协调人 / 加人 / 踢人）。
  *
- * 群的数据在**三个地方**同时显示，改一处三处都得跟上，否则会出现
- * "详情里叫 A、聊天头部还叫 B"：
- *   ① 通讯录的群详情页（`S.groupThreadId === groupId`）
- *   ② 群设置抽屉（`S.drawerKind === 'group' && S.drawerThreadId === groupId`）
- *   ③ 正在聊的这段群会话（`S.conversation.groupId === groupId`）—— 标题/群助手在会话上是镜像字段
+ * 团队的数据在**三个地方**同时显示，改一处三处都得跟上：
+ *   ① 项目团队页（`S.groupThreadId === projectId`）
+ *   ② 团队设置抽屉（`S.drawerKind === 'group' && S.drawerThreadId === projectId`）
+ *   ③ 正在聊的这段团队会话（`S.conversation.projectId === projectId`）
  *
  * 用 `openConversationSafe` 重开 ③ 而不是就地改字段：头部、成员数、消息区是一起画的，
  * 拼字段迟早漏一处；重开一次的数据来自服务端，天然一致。
  */
 export async function refreshGroup(groupId) {
   await load();
-  const d = await api('/api/groups/' + encodeURIComponent(groupId));
-  const group = d.group;
+  const d = await api('/api/projects/' + encodeURIComponent(groupId) + '/team');
+  const group = d.team;
 
   if (S.groupThreadId === groupId) paintGroupDetail(group);
   if (S.drawerOpen && S.drawerKind === 'group' && S.drawerThreadId === groupId) {
@@ -2201,92 +2200,25 @@ export async function refreshGroup(groupId) {
     paintDrawer();
   }
   if (S.groupThreadId === groupId) { renderList(); return; }
-  if (S.conversation?.groupId === groupId) { await openConversationSafe(S.conversation.id); return; }
+  if (S.conversation?.projectId === groupId) { await openConversationSafe(S.conversation.id); return; }
   renderList();
 }
 
 
 
 export async function kickMember(thread, personaId, name) {
-  if (!(await confirmDo(`把 ${name || '他'} 移出群？\n他之前说过的话会留着；再拉回来是干净的开始。`))) return;
+  if (!(await confirmDo(`把 ${name || '他'} 移出项目团队？\n他之前说过的话会留着；再拉回来是干净的开始。`))) return;
   try {
-    await api(`/api/groups/${encodeURIComponent(gidOf(thread))}/members/${encodeURIComponent(personaId)}`, {
+    await api(`/api/projects/${encodeURIComponent(gidOf(thread))}/members/${encodeURIComponent(personaId)}`, {
       method: 'DELETE',
     });
     await refreshGroup(gidOf(thread));
   } catch (err) { toast(err.message, 'error'); }
 }
 
-
-
-/**
- * 解散群聊。
- *
- * **不抹聊天记录** —— 服务端只做三件事：解除成员关系、清掉各成员在这个群里的会话状态、
- * 给群和每段会话打 `dissolvedAt`（见 store.dissolveGroup）。
- *
- * 2026-10-20 用户定：解散后**消息仍留在消息列表里、只读**（以前是整群连着记录一起从界面收走，
- * 记录在库里却没有入口 = 等于删档）。所以解散完不把用户踢回空态：停在原地重画成只读，
- * 列表里那行的副标题变成「已解散」；通讯录里的群则消失（那边只列还能用的群）。
- * 发消息由后端兜底拒绝（E2049）—— 成员关系已清，不拦的话就是"点了没反应"。
+/*
+ * 「解散群聊」「改群名」两个动作随群实体一起撤掉（2026-12-11）：团队就是项目，
+ * 结束一个团队 = 删项目（项目页那边有入口），改名 = 改项目名（项目设置那边有入口）。
+ * 这里不再保留群级写接口，免得界面上出现两条改同一件事的路。
  */
-export async function dissolveGroup(thread) {
-  /*
-   * 成员数两种来源：群详情 / 群设置抽屉给的是 `members` 数组；
-   * **消息列表右键**给的是 `S.conversations` 里那一行（只有 `memberCount`）。
-   * 别写成 `thread.members.length` —— 从列表进来时那是 undefined，直接抛错。
-   */
-  const n = thread.members?.length ?? thread.memberCount ?? 0;
-  // 消息列表右键给的是**群会话**（id 是会话 id），群详情/群设置给的是**群**。
-  // 解散的永远是群，所以一律换算成 groupId —— 否则会拿着会话 id 去解散，404。
-  const groupId = gidOf(thread);
-  const ok = await confirmDo(
-    `解散「${thread.title}」？\n\n` +
-      `· ${n} 位成员的群关系会解除，这个群不能再 @ 人派活\n` +
-      `· 群从通讯录移除；**聊天记录仍留在消息列表里**（只读，翻得到）\n\n` +
-      `解散后恢复不了，确定吗？`,
-  );
-  if (!ok) return;
-  try {
-    const r = await api(`/api/groups/${encodeURIComponent(groupId)}`, { method: 'DELETE' });
-    S.conversations = r.conversations;
-    if (r.hiddenConversations) S.hiddenConversations = r.hiddenConversations;
-    // 通讯录的群行读 S.groups（groups 表）：解散 = dissolvedAt 打上，本地先摘掉再重画
-    S.groups = (S.groups ?? []).filter((g) => g.id !== groupId);
-    closeDrawer();
-    // 抽屉得关（成员都没了，那套设置已经没有意义）；群详情页也不能停在那儿
-    if (S.groupThreadId === groupId) {
-      S.groupThread = null;
-      S.groupThreadId = null;
-    }
-    /*
-     * 2026-10-20 用户定：解散后**消息仍留在列表里、只读**。
-     * 所以"正在看这个群的一段会话"不该被踢回空态 —— 留在原地重画一次（输入框会自动置灰），
-     * 用户刚才读到哪儿还在哪儿。只有从通讯录群详情页解散、手上没有这段会话时，才回消息列表。
-     */
-    const stillHere = S.conversation?.groupId === groupId ? S.conversation.id : null;
-    /* 消息栏已下线（2026-12-10）：解散后回项目页。
-       顺序要紧 —— 先 skipOpen 摆一级栏，再自己决定画哪一页；不 skipOpen 的话
-       setNav 会把项目页开一遍，等它 await 回来又把刚打开的聊天盖掉（两边抢渲染）。 */
-    setNav('projects', { skipOpen: true });
-    if (stillHere) await openConversationSafe(stillHere); // 重画成只读
-    else await openProjectsPage();
-  } catch (err) {
-    toast(err.message, 'error');
-  }
-}
 
-
-
-export async function renameGroup(thread) {
-  const title = await askText({ title: '新的群名称', value: thread.title });
-  if (title === null || !title.trim() || title === thread.title) return;
-  try {
-    await api('/api/groups/' + encodeURIComponent(gidOf(thread)), {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: title.trim() }),
-    });
-    await refreshGroup(gidOf(thread));
-  } catch (err) { toast(err.message, 'error'); }
-}

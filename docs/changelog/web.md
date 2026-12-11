@@ -2262,3 +2262,37 @@ v468 是"把不可达的代码删掉"，这一版把**还在跑、但语义已�
 - 群成员候选里的 `pendingHire` 退化成纯标记：只用来在拉完后丢掉过期的目录缓存。
 
 `sw.js` → v470。
+
+## 2026-12-11 · 群并入项目（第一性原理清理 Phase 3 收尾）
+
+用户口径：「群和项目其实是一个概念，群只是项目成员集体会话的一个体现，不是以前那种独立群实体」。
+前端跟着把「群」这套说法和入口全部收进项目：
+
+- `S.groups` → `S.teams`（`/api/state` 下发的**项目团队**投影：id 就是项目 id，
+  `assistantPersonaId` 是协调人）；零成员的团队照样在列表里，不会因为没会话就消失；
+- `/api/groups/*` 一组调用全部改到项目上：`GET /api/projects/:id/team`、
+  `POST /api/projects/:id/sessions`、`POST /api/projects/:id/members`、
+  `DELETE /api/projects/:id/members/:personaId`；换协调人走 `PUT /api/projects/:id`
+  的 `coordinatorPersonaId`；
+- 会话不再有 `groupId` / `assistantPersonaId`：团队会话靠 `projectId` 认团队，
+  协调人读 `coordinatorPersonaId`（聊天头部、成员宫格、协调人选择页都跟着换）；
+- 任务卡的 `assigneeGroupId` → `assigneeProjectId`（团队协作 = 派给某个项目的团队），
+  选择器的清单与文案改成「项目团队 / 协调人」；
+- 撤掉「关联项目」弹窗与手机选择页（团队就是项目，没有"把群挂到项目上"这个动作了），
+  同时删掉已无入口的 `dissolveGroup` / `renameGroup`（结束团队 = 删项目，改名走项目设置）；
+- 群详情页的文案统一成「项目团队 / 协调人」，页面本身作为项目的团队视图保留。
+
+`sw.js` → v471。
+
+## 2026-12-11 · 代码托管：打标签（发布点不再藏在流程里）
+
+用户口径：「提交、推送、建 PR、审阅、合并、打 tag 是高频动作，有时候只到建 PR、不需要合并」。
+这些本来就是平台上的独立动作，缺的只有「打 tag」——「分支管理」下拉里新增：
+
+- 「打标签…」：给**当前所在位置**打 annotated tag（带说明）并推到远端。合并收尾会把工作区
+  切回 base，这时当前提交就是刚合进去的那个；同名标签指向同一提交时按幂等处理，不重复报错；
+- 服务端新增 `POST /api/git/repos/:id/tags`（E1116），并注册 `git-tag` 动作节点：
+  模板里想显式安排「合并后打 tag」就接一个节点，标签名可在节点说明里写一行 `tag: v1.2.3`，
+  不写则取项目根版本文件的 version，再退日期 `vYYYY.MM.DD`。
+
+`sw.js` → v472。

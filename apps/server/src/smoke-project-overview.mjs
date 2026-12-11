@@ -2,7 +2,7 @@
  * 验收：**项目主页的聚合**（2026-12-04，「B 关系显形」批 1）。
  *
  * 验的是这次改动定的形状：
- *   · `GET /api/projects/:id/overview` 一次给全：任务统计 + 流程实例 + 群 + 定时任务（**只给统计，不带明细**，2026-12-05）；
+ *   · `GET /api/projects/:id/overview` 一次给全：任务统计 + 流程实例 + 团队 + 定时任务（**只给统计，不带明细**，2026-12-05）；
  *   · **数字口径与看板同源**：`overview.tasks.total` 与 `/tasks` 的 total 一致，
  *     `overview.runs.total` 与 `/tasks` 的 `flow_count` 一致（不是另算一套）；
  *   · 定时任务只收**挂在本项目**的（`config.projectId`），未关联的不出现在任何项目页；
@@ -73,12 +73,12 @@ const manualCard = createProjectTask(pA, { title: '甲：手工建的活', statu
 // 乙：一张手工卡（用来证明"不串项目"）
 createProjectTask(pB, { title: '乙：别人的活', status: 'todo' });
 
-// 甲：一个群（一项目一群）。
-// ⚠️ createGroup 返回的是**第一段会话**（前端拿到它直接进群聊），群的 id 在 `groupId` 上 ——
-// 拿 conv.id 去 updateGroup 会一条也更新不到（这个坑本节自己踩过一次）
-const groupConv = store.createGroup({ title: '甲项目群', assistantPersonaId: worker.id, memberIds: [worker.id] });
-const groupId = groupConv.groupId;
-store.updateGroup(groupId, { projectId: pA.id });
+// 甲：把项目配成「有团队的」项目（项目就是团队：协调人在 projects.coordinatorPersonaId，
+// 成员在 project_members；开一段团队会话让团队头有"最近活跃"）。
+const groupId = pA.id;
+store.setProjectCoordinator(groupId, worker.id);
+store.addProjectMembers(groupId, [worker.id]);
+store.createTeamConversation(groupId);
 
 // 定时任务：一个挂甲、一个挂乙、一个**不挂项目**
 store.createSchedule({
@@ -129,8 +129,8 @@ try {
   // 2026-12-05：项目页只做统计入口，明细一律不下发（前端拿它画的列表已撤）
   check('不再下发最近卡明细（recent_tasks）', !('recent_tasks' in (ov.body ?? {})), JSON.stringify(Object.keys(ov.body ?? {})));
   check('实例分区在', typeof ov.body?.runs?.total === 'number', String(ov.body?.runs?.total));
-  check('群分区是甲项目群', ov.body?.group?.id === groupId, String(ov.body?.group?.id));
-  check('群带人数', (ov.body?.group?.memberCount ?? 0) >= 1, String(ov.body?.group?.memberCount));
+  check('团队分区是甲项目团队', ov.body?.group?.id === groupId, String(ov.body?.group?.id));
+  check('团队带人数', (ov.body?.group?.memberCount ?? 0) >= 1, String(ov.body?.group?.memberCount));
 
   console.log('\n② 数字口径：与看板 / 列表同源');
   const tasks = await getJson(`/api/projects/${pA.id}/tasks`);

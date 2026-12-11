@@ -63,8 +63,8 @@ check('单聊会话派活 → 自动带上会话的项目', withGroupProject(thr
 check('调用方显式传了 → 显式赢', withGroupProject(thread, { projectId: projB.id }).projectId === projB.id);
 check('没挂项目的会话 → 不传（与从前一致）',
   withGroupProject(store.getConversation(plain.id), {}).projectId === undefined);
-check('群会话仍按群走（不认会话上的 projectId）',
-  withGroupProject({ kind: 'group', groupId: 'g-不存在' }, {}).projectId === undefined);
+check('团队会话派活按自己的项目（项目就是团队，不再有二次跳转）',
+  withGroupProject({ kind: 'group', projectId: 'pj-不存在' }, {}).projectId === 'pj-不存在');
 
 console.log('\n③ 接口：POST /api/conversations 带 projectId');
 let portBusy = false;

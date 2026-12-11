@@ -180,7 +180,7 @@ export async function removeConversationForever(c) {
     const gid = gidOf(c);
     const hitting =
       wipe === 'group'
-        ? S.conversation?.groupId === gid
+        ? S.conversation?.projectId === gid
         : wipe === 'persona'
           ? S.conversation?.kind === 'direct' && S.conversation?.personaId === c.personaId
           : S.conversation?.id === c.id;

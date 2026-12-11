@@ -219,9 +219,9 @@ export function progressBlock({ conversationId, personaId = null, root = null } 
     try {
       for (const c of store.listConversationsByExecScope(`task:${card.id}`)) ids.add(c.id);
     } catch { /* 老库没有这个函数就少找一类，不挡交接 */ }
-    if (card.assigneeGroupId) {
+    if (card.assigneeProjectId) {
       try {
-        for (const s of store.listGroupSessions(card.assigneeGroupId)) ids.add(s.id);
+        for (const s of store.listProjectSessions(card.assigneeProjectId)) ids.add(s.id);
       } catch { /* 同上 */ }
     }
     cardConvIds = [...ids];

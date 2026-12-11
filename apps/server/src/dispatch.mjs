@@ -199,14 +199,6 @@ function pmCardBrief() {
     '**你被派的卡**（人建的、执行人是你）：干完 → `PATCH /api/projects/tasks/<id>`，体只放 `{"status":"review"}`，把卡上报成「待验收」。这是比回话标记更硬的一次上报；`[完成]` 那行仍要写（两条腿都要）。`done` 只有派活的人能点。',
     '**开了 PR 就挂到卡上**：`POST /api/projects/tasks/<id>/pr`，体 `{"url":"https://github.com/o/r/pull/12"}` —— 回话里贴链接**平台读不到**，卡上没有 PR 号，验收人和巡检就都看不见证据（实报：执行人两轮说"PR 已开"，卡上一直是空的）。挂上之后 PR 状态与 CI 结论会自动回填。**合并 PR 只能人来点**，你调 `/merge` 会被 403。',
     '**退回卡要带理由**：`{"status":"todo","startNow":true,"note":"缺什么"}` —— 不带 note 的退回等于让人重新猜（`note` 以 `[退回]` 追加进描述，不覆盖原验收标准）。',
-    '',
-    '【自主交付（自迭代，无人工拍板）】当雇主让你自迭代某项目、查设计漏洞这类"立一项、由团队自己讨论、方案、施工、最后汇报"的活时，',
-    '可以立一张「由流程执行」的卡来发起自主流程（全程无人工拍板，结果进信箱给你看）：',
-    '  POST /api/agent/cards/batch  体：{ "cards": [ { "title": "一句话目标", "description": "范围/验收",',
-    '                            "projectId": "项目 id", "flowTemplateId": "bandi-self-delivery", "status": "todo" } ] }',
-    '  · 模板 bandi-self-delivery 已内置并发布：节点按岗位（PM → 架构师 → 研发 → 测试）自动指派、跑完自动流转、',
-    '    提交 PR（平台动作）、最后由 PM 写汇报进信箱；不含部署节点（部署/合并仍由雇主择时）。',
-    '  · 想看实例进度：工作台 → 工作流；想让团队自主跑，就别再逐节点点通过，汇报会自动进信箱。',
     '汇报与收尾按平台每轮的【本轮契约】执行，不在身份里重复。',
   ].join('\n');
 }
@@ -300,22 +292,22 @@ export function buildGroupTask({ thread, member, trigger, contextMessages, first
    * （第二轮凑出的 4 个人就是这么来的，还漏了 1 个）。续接的会话不会重放 firstTime
    * 身份块，名单只放首轮同样会漏 —— 与下面群主那行同口径，每轮都带。
    *
-   * 数据源用**群级真源** getGroup().members（groups.mjs：thread_members 是建会话那一刻的
-   * 快照，拉人 / 退人 / 换群助手之后快照就是旧的）；真源拿不到才退回快照。
-   * 标出"你自己"与群助手 —— 模型才知道"@谁接活、群里都有谁、我是谁"。
-   * 群主（真人）不进这份名单：雇主单独有一行，且他不走 @ 叫醒。
+   * 数据源用**项目成员真源**（2026-12-11 起成员只有 project_members 一处，
+   * 不再有会话级快照 —— 拉人 / 退人 / 换协调人之后读到的就是最新的）。
+   * 标出"你自己"与协调人 —— 模型才知道"@谁接活、团队里都有谁、我是谁"。
+   * 创建人（真人）不进这份名单：雇主单独有一行，且他不走 @ 叫醒。
    */
-  const gid = thread.kind === 'group' ? (thread.groupId || thread.id) : null;
+  const teamProjectId = thread.kind === 'group' ? (thread.projectId ?? null) : null;
   let roster = Array.isArray(thread.members) ? thread.members : [];
-  let assistantId = thread.assistantPersonaId ?? null;
-  if (gid) {
+  let assistantId = thread.coordinatorPersonaId ?? null;
+  if (teamProjectId) {
     try {
-      const g = store.getGroup(gid);
-      if (g) {
-        if (Array.isArray(g.members) && g.members.length) roster = g.members;
-        assistantId = g.assistantPersonaId ?? assistantId;
+      const team = store.getProjectTeam(teamProjectId);
+      if (team) {
+        if (Array.isArray(team.members) && team.members.length) roster = team.members;
+        assistantId = team.assistantPersonaId ?? assistantId;
       }
-    } catch { /* 真源拿不到就用会话快照 */ }
+    } catch { /* 真源拿不到就用会话上带的那份 */ }
   }
   if (roster.length) {
     const rows = roster
@@ -848,11 +840,7 @@ runs.onReplyPersisted(({ run, message, text }) => {
  */
 export function withGroupProject(thread, opts) {
   if (opts?.projectId) return opts;
-  if (thread?.kind === 'group') {
-    if (!thread.groupId) return opts;
-    const g = store.getGroup(thread.groupId);
-    return g?.projectId ? { ...opts, projectId: g.projectId } : opts;
-  }
+  // 团队会话：项目就是它自己挂的那个项目（不再有「群 → 项目」的二次跳转）
   return thread?.projectId ? { ...opts, projectId: thread.projectId } : opts;
 }
 
