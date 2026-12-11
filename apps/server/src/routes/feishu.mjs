@@ -10,7 +10,7 @@
  * 旧的平台级 /api/feishu/* 四条**已删**（2026-10-29），别处打过来会落到通用的 404 E2036。
  * 错误码：本域认领 E2061–E2067（E2060 已被连接器占住，顺位往下；分段规矩见 http.mjs）。
  * 挂载在 handlePersona 同层：handlePersona 的正则只吃到 /api/personas/:id 的**子路径动作**
- * （/open /skills /tasks…），带 /feishu 后缀的路径它不认，这里不会被抢（挂载顺序纪律见 group.mjs）。
+ * （/open /skills /tasks…），带 /feishu 后缀的路径它不认，这里不会被抢。
  */
 import { sendJson, fail, readBody } from '../http.mjs';
 import * as store from '../store.mjs';

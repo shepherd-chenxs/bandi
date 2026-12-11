@@ -716,7 +716,7 @@ export async function renderGitRepos(root = $('pluginView')) {
    *     同一个位置语义：低频、跨清单的入口钉在页底永远看得见；
    *   · 原位换成搜索框（全站共用的 #search，S.filter 已由 app.mjs 的输入委托维护），
    *     按仓库名 / 本地路径过滤，只重画行、不动输入框。
-   * 注意：renderList 的 plugins 分支对本页整栏让位（见 contacts.mjs）——
+   * 注意：renderList 的 plugins 分支对本页整栏让位 ——
    * 不然键入一次 #search，renderList 就把 #listFoot 清一次，按钮闪没。
    */
   const searchBox = $('search').closest('.list-search');
@@ -924,7 +924,8 @@ export async function renderGitRepos(root = $('pluginView')) {
           提交、推送、切分支都照常。要接 GitHub 上的 PR，用「＋」从账号里加仓库。</div></section>
       </div>`}
        ${ghLinked && st.connected ? `
-       <!-- PR自动化（2026-11-20 用户："自动合并不该藏在设置里，它就是 PR 这条链上的配置"）：
+       <!-- PR巡检（2026-11-20 用户："自动合并不该藏在设置里，它就是 PR 这条链上的配置"；
+            2026-12-11 标题由「PR自动化」改为「PR巡检」）：
             管理员 / 巡检节拍 / 自动合并是「发现 → 审 → 合」三段，收在同一区里。
             但 autoMerge 不是巡检任务的字段 —— 巡检关掉、流程建 PR 时它照样生效，
             所以这里是"同组配置"，不是"从属关系"。
@@ -932,7 +933,7 @@ export async function renderGitRepos(root = $('pluginView')) {
             没连（或仓库根本不是 GitHub 仓库）就不画，只剩上面那张「配置 GitHub 访问令牌」卡。 -->
        <div class="plg-sec" data-gr-tab="pr">
          <div class="plg-sec-head">
-           <label class="plg-sec-title">PR自动化</label>
+           <label class="plg-sec-title">PR巡检</label>
            <button type="button" class="mini auto primary" id="grPatrolRun">立即巡检</button>
          </div>
          <section class="fx" id="grPatrolBody">
@@ -1497,10 +1498,23 @@ export async function renderGitRepos(root = $('pluginView')) {
      * 「分支」列 2026-11-20 撤掉（用户："分支这一栏不要了，直接放到 PR 下面"）：
      * refs 挪进 PR 格、标题下一行，既不占一整列，也不会被截断看不清。
      */
+    /*
+     * 已经建卡在处理（2026-12-11 用户："现在已经建卡处理，期望状态是处理中，处理按钮不显示"）：
+     * 判定在服务端（`taskHandling`）—— 巡检写的「待审」值班卡不算有人修，
+     * 人手点「处理」建的那张卡没到终态才算。
+     * 状态列**跟着卡的状态走**，别拿「处理中」一概而论（2026-12-11 用户实报：
+     * "状态是处理中，任务卡的状态是待验收，这不是有问题吗"）：
+     *   · 卡在待办 / 进行中 → 处理中；卡在待验收 → 待验收（和卡一模一样）；
+     *   · 检查已经全绿 → 还是说「已通过」，不拿卡的状态盖住事实。
+     * 有卡期间「处理」收起来，免得同一条 PR 重复建卡；卡失败/取消后才放出来重来一次。
+     */
+    const handlingOf = (p) => p.taskHandling === true;
     const rowHtml = (p) => {
       const why = blockReason(p);
       const isMine = p.headRef && p.headRef === cur;
       const isTerminal = p.state === 'merged' || p.state === 'closed';
+      const handling = handlingOf(p);
+      const cardReview = String(p.taskStatus ?? '') === 'review';
       return `<div class="gr-pr-tr">
           <div class="gr-pr-c1">
             <div class="gr-pr-title"><b>#${p.number}</b> <a class="gr-pr-title-link" href="${esc(p.url)}"
@@ -1519,14 +1533,19 @@ export async function renderGitRepos(root = $('pluginView')) {
           <div class="gr-pr-who">${esc(p.author || '?')}</div>
           <div class="gr-pr-c4">${isTerminal
             ? (p.state === 'merged' ? '<span class="gr-pr-check ok">已合并</span>' : '<span class="gr-pr-check bad">已关闭</span>')
-            : checkPill(p)}</div>
+            : handling && p.checks?.state !== 'success'
+              ? (cardReview
+                  ? '<span class="gr-pr-check none" title="关联的任务卡在待验收 —— 去卡片里验收或退回；检查全绿后这里会变成已通过">待验收</span>'
+                  : '<span class="gr-pr-check wait" title="已经建卡在处理 —— 卡到终态（完成 / 取消 / 失败）后这里回到检查状态">处理中</span>')
+              : checkPill(p)}</div>
           <div class="gr-pr-c5">
             <!-- 合并按钮钉在最后一列（2026-10-29 用户："按钮放右边"）；
                  检查未通过时左边多一颗「处理」（2026-10-30 用户："加一个处理按钮，点击建卡修复"）——
-                 走同一个 data-pr-gate：点开建卡弹窗（选处理人 → 确定建卡） -->
+                 走同一个 data-pr-gate：点开建卡弹窗（选处理人 → 确定建卡）。
+                 已经有卡在修（handling）就不给这颗钮：一个人正在修，再点只会多建一张卡。 -->
             ${isTerminal
               ? '<span class="gr-pr-done-tag">已了结</span>'
-              : `${p.checks?.state === 'failure'
+              : `${p.checks?.state === 'failure' && !handling
                   ? `<button type="button" class="mini auto" data-pr-gate="${p.number}" title="检查没过 —— 选个处理人，建一张任务卡去修">处理</button>`
                   : ''}
             <button type="button" class="mini auto ${why ? '' : 'primary'}" data-pr-merge="${p.number}"
@@ -2453,18 +2472,15 @@ export async function renderGitRepos(root = $('pluginView')) {
    */
   function openTagDlg(repo) {
     document.getElementById('grTagDlg')?.close();
-    const now = new Date();
-    const p = (n) => String(n).padStart(2, '0');
-    const suggest = `v${now.getFullYear()}.${p(now.getMonth() + 1)}.${p(now.getDate())}`;
     const dlg = document.createElement('dialog');
     dlg.id = 'grTagDlg';
     dlg.innerHTML = `
       <form method="dialog">
         <b>打标签</b>
-        <label>标签名（打在当前所在位置）：<code>v&lt;版本&gt;</code></label>
-        <input id="grNewTagName" placeholder="例如：v1.9.13" value="${suggest}" autocomplete="off" />
-        <label>说明（可选，写进标签）</label>
-        <input id="grNewTagMsg" placeholder="例如：发布 1.9.13" autocomplete="off" />
+        <label>标签名</label>
+        <input id="grNewTagName" autocomplete="off" />
+        <label>说明</label>
+        <input id="grNewTagMsg" autocomplete="off" />
         <div class="gr-cb-hint">会推到远端。合并之后打 tag：先切回 base 分支（合并收尾会自动切回去）。</div>
         <div class="dlg-actions">
           <button type="button" value="cancel">取消</button>
