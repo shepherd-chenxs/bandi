@@ -33,7 +33,8 @@ process.env.BANDI_DATA = tmp;
 process.env.BANDI_DB = path.join(tmp, 'bandi.db');
 
 // ⚠️ 必须先设环境变量，再动态 import 会读 config 的模块（同 smoke-conversation-delete）
-const { dbPath } = await import('./config.mjs');
+const config = await import('./config.mjs');
+const { dbPath } = config;
 const experts = await import('./experts.mjs');
 const dispatch = await import('./dispatch.mjs');
 const { ROUTES } = await import('./security/route-policy.mjs');
@@ -237,7 +238,10 @@ try {
   check('startMemberRun 拼了 taskContractBlock（卡/流程/项目/台账都传）',
     /taskContractBlock\(\{[\s\S]{0,200}?card: opts\.card[\s\S]{0,200}?workflow: workflowTask[\s\S]{0,200}?project[\s\S]{0,200}?tasks: myTasks[\s\S]{0,120}?\}\)/.test(src));
   check('platformContractBlock 拆进 standing（out-of-band，不再混任务文本）',
-    /const standing = \[[\s\S]*?platformContractBlock\(\)/.test(src) && /standing,/.test(src));
+    /nativeReply[\s\S]{0,200}?platformContractBlock\(\)/.test(src) && /standing,/.test(src));
+  check('原生回复模式跳过平台契约与任务合同（2026-12-11 实验）',
+    /const nativeReply = replyMode\(\) === 'native'/.test(src) &&
+      /const contractBlock = nativeReply\s*\? ''/.test(src));
   check('契约进了 fullTask（每轮交给运行时）', /fullTask = \[[^\]]*contractBlock/.test(src));
   check('每轮按本人查未完成任务台账（P3a，所有员工通用）', /store\.listMyOpenTasks\(member\.personaId, 5\)/.test(src));
   check('旧的"汇报口径"不再只写在 PM 首轮 brief 里', !/【汇报口径｜结论先行】/.test(src));
@@ -320,6 +324,19 @@ try {
     /没有未完的卡/.test(emptyLedger) && /派活时刻/.test(emptyLedger) && /快照/.test(emptyLedger) && /现场查询/.test(emptyLedger),
     emptyLedger.split('\n').find((l) => /任务台账/.test(l)) ?? '',
   );
+
+  console.log('\n⑦ 回复模式开关（2026-12-11 实验：原生 vs 班底）');
+  check('默认是班底模式', config.replyMode() === 'bandi', config.replyMode());
+  check('写进 config.json 并立即读回（下一轮生效，不用重启）', config.writeReplyMode('native') === 'native' && config.replyMode() === 'native');
+  check('切回班底', config.writeReplyMode('bandi') === 'bandi' && config.replyMode() === 'bandi');
+  let rejected = false;
+  try { config.writeReplyMode('raw'); } catch { rejected = true; }
+  check('非法值直接拒绝（不悄悄回落到默认）', rejected);
+  process.env.BANDI_REPLY_MODE = 'native';
+  check('BANDI_REPLY_MODE 可钉住（测试 / 排障）',
+    config.replyMode() === 'native' && config.replyModePinned() === true);
+  delete process.env.BANDI_REPLY_MODE;
+  check('去掉环境变量后回到文件里的值（班底）', config.replyMode() === 'bandi');
 } catch (err) {
   failed += 1;
   console.error('\n✗ 冒烟跑挂了：', err?.message ?? err);

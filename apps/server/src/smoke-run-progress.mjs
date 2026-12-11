@@ -187,7 +187,7 @@ console.log('\n⑤ 聊天页接线（静态断言，防"归约器写了没人用
    *   · 钉"共用"这件事：讨论区漏接是 2026-11-09 实拍，别再各写一套。
    */
   check('单行日志泡 = 那颗 .bubble（不再是两颗泡）',
-    /class="bubble live-line"/.test(chatSrc) && /body\.appendChild\(card\.el\)/.test(chatSrc) && !/live-col/.test(chatSrc));
+    /class="bubble[^"]*live-line[^"]*"/.test(chatSrc) && /body\.appendChild\(card\.el\)/.test(chatSrc) && !/live-col/.test(chatSrc));
   check('直播回话状态机收在共用模块（聊天页 + 任务卡讨论区共用）',
     /from '\.\/run-live\.mjs'/.test(chatSrc) && /from '\.\/run-live\.mjs'/.test(projSrc) &&
     /createLiveAnswer/.test(liveSrc) && !/pendingText/.test(chatSrc));

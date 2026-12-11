@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import DatabaseSync from 'better-sqlite3';
-import { port, repoRoot, host, hostSource, dataDir, dbPath, extraOrigins, trustProxy, localSecretDisabled } from './config.mjs';
+import { port, repoRoot, host, hostSource, dataDir, dbPath, extraOrigins, trustProxy, localSecretDisabled, replyMode } from './config.mjs';
 import * as netmode from './netmode.mjs';
 import * as store from './store.mjs';
 import * as auth from './auth.mjs';
@@ -151,6 +151,9 @@ const routes = {
       runtimes: runtimeOptions(),
       repoRoot,
       platformRoot: repoRoot,
+      // 回复模式（2026-12-11）：前端直播按它选画法（班底胶囊 / 原生 $ 行 + 即时正文）。
+      // 放 /api/state 而不是让聊天页单独再拉一次 /api/prefs —— 5 秒轮询本来就会带。
+      replyMode: replyMode(),
       me: actor ? { id: actor.id, name: actor.name } : store.LOCAL_USER,
       /*
        * 名册只下发**自己**（2026-11-21 用户拍板：「中枢是将军令，每个人登录都是独立的

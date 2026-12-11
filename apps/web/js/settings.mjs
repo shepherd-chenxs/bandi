@@ -1098,7 +1098,7 @@ export function openSettings(section) {
           </div>
         </div>
       </section>
-      <div id="netSecHost"></div>
+      <div id="prefsSecHost"></div>
       ${narrow ? phoneCacheBlock() : ''}
     </div>`;
 
@@ -1110,8 +1110,11 @@ export function openSettings(section) {
 }
 
 /*
- * 服务端那项偏好（2026-12-05 起只管国内镜像；原来是"镜像 + 回复风格"两项一起画）：
+ * 服务端那几项偏好（都存 config.json，跟这台机器走）：
  *
+ *   · 回复模式（2026-12-11 实验）—— 班底 = 每轮注入平台契约 + 任务合同；原生 = 不注入，
+ *     只发身份 + 原话，用来看运行时本来怎么答。切完**下一轮派活**生效，不用重启。
+ *     真源在服务端 config.replyMode；被 BANDI_REPLY_MODE 钉住时开关置灰。
  *   · 网络 › 国内镜像 —— 与「外观」同属"这台机器怎么用"，所以紧跟其后。
  *     真源在 config.json 的 mirrorFirst，管住**所有出网下载**（外部件安装/更新/查版本、
  *     班底自身更新）。插件页头部那颗旧开关 2026-12-01 晚撤掉了：要进"设置 › 插件"
@@ -1121,18 +1124,34 @@ export function openSettings(section) {
  * 恒注入 my-adhd-caveman 技能），设置页不再渲染、API 也不再收发这个字段。
  */
 async function loadPrefsExtras() {
-  const netHost = $('netSecHost');
-  if (!netHost) return;
+  const host = $('prefsSecHost');
+  if (!host) return;
   let data = null;
   try {
     data = await api('/api/prefs');
   } catch (e) {
-    netHost.innerHTML = `<section class="set-sec"><div class="set-box"><div class="empty">${failHtml(e)}</div></div></section>`;
+    host.innerHTML = `<section class="set-sec"><div class="set-box"><div class="empty">${failHtml(e)}</div></div></section>`;
     return;
   }
 
+  const mode = data?.replyMode === 'native' ? 'native' : 'bandi';
+  const pinned = data?.replyModePinned === true;
+  S.replyMode = mode; // 设置页是这台机器偏好的第二读取口：以服务端刚回的那份为准
   const on = data?.mirrorFirst === true;
-  netHost.innerHTML = `
+  host.innerHTML = `
+    <section class="set-sec">
+      <div class="set-head"><b>回复</b></div>
+      <div class="set-box">
+        <div class="set-row">
+          <span class="set-label">回复模式</span>
+          <div class="seg" id="replyModeSeg">
+            <button data-reply-mode="bandi" class="${mode === 'bandi' ? 'on' : ''}">班底</button>
+            <button data-reply-mode="native" class="${mode === 'native' ? 'on' : ''}">原生</button>
+          </div>
+        </div>
+        <div class="set-row"><p class="hint">班底模式每轮注入业务红线、任务合同和 [完成] 标记；原生模式不注入这些模板，只发身份、你的原话和必要的事实（仓库地图 / git 状态），用来看运行时本来会怎么答。切换从下一轮派活生效，不用重启。${pinned ? '<br>（当前被启动参数 BANDI_REPLY_MODE 钉住，这里改不动。）' : ''}</p></div>
+      </div>
+    </section>
     <section class="set-sec">
       <div class="set-head"><b>网络</b></div>
       <div class="set-box">
@@ -1143,6 +1162,34 @@ async function loadPrefsExtras() {
         <div class="set-row"><p class="hint">开启后，插件软件包与班底自身更新都优先走国内镜像（gh-proxy），失败自动回退直连；关掉则先直连、卡住才换镜像。</p></div>
       </div>
     </section>`;
+
+  const seg = $('replyModeSeg');
+  if (seg) {
+    seg.querySelectorAll('[data-reply-mode]').forEach((btn) => {
+      btn.disabled = pinned;
+      btn.onclick = async () => {
+        if (btn.classList.contains('on')) return;
+        const want = btn.dataset.replyMode === 'native' ? 'native' : 'bandi';
+        try {
+          const r = await api('/api/prefs', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ replyMode: want }),
+          });
+          const real = r?.replyMode === 'native' ? 'native' : 'bandi';
+          // 下一轮直播就用新画法（聊天页/任务卡看 S.replyMode，不等重新拉 /api/state）
+          S.replyMode = real;
+          seg.querySelectorAll('[data-reply-mode]').forEach((b) => {
+            b.classList.toggle('on', b.dataset.replyMode === real);
+          });
+          toast(real === 'native' ? '已切到原生回复：下一轮起只看运行时怎么答。' : '已切回班底模式。');
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    });
+  }
+
   const sw = $('mirrorSw');
   if (sw) {
     sw.onchange = async () => {

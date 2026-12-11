@@ -62,6 +62,9 @@ export const S = {
   // 岗位与权限（/api/state 下发；roles.mjs 是唯一事实源）
   roles: [],
   permissions: {},
+  // 回复模式（2026-12-11，/api/state 下发）：bandi = 进度胶囊 + 收尾落正文；
+  // native = 原生画法（工具 $ 行 + 正文即时追加，无胶囊/计时）。服务端 config.json 是真源。
+  replyMode: 'bandi',
   pluginTab: 'installed',   // installed | catalog | personal
   connectors: [],
   catalog: [],
@@ -116,6 +119,9 @@ export const S = {
   // 平台的「项目」页：列表 / 某个项目的任务看板。两个都要能刷新后回来
   //（不记的话刷新就掉回工作台 —— 用户 2026-10-14 实报）
   projectList: false,       // 在看项目列表
+  // 项目树里点中的员工（{projectId, personaId}）：高亮看"点的是哪一行"，
+  // 不跟着会话自己的 projectId 走（点班底李俊、开的是他没挂项目的直聊时也不串到默认项目）
+  projEmpSel: null,
   projectId: null,          // 在看哪个项目的看板
   boardAll: false,          // 在看<b>全局任务看板</b>（所有项目的活，工作台那个入口）
   // 看板的筛选：项目看板与全局面板**共用一套**（它们本来就是同一张看板换个范围）。

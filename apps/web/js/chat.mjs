@@ -1323,6 +1323,12 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
   const id = 'live-' + runId;
   const begun = typeof startedAt === 'string' ? Date.parse(startedAt) : startedAt;
   /*
+   * 原生画法（2026-12-11）：回复模式 = 原生时，不用进度胶囊 + 「正在工作」计时，
+   * 气泡直接按运行时事件长（工具 $ 行 + 正文即时追加，见 run-live.mjs）。
+   * `S.replyMode` 由 /api/state 下发，设置里切完立刻改 S，下一轮就按新画法。
+   */
+  const nativeUi = S.replyMode === 'native';
+  /*
    * **一颗气泡**（2026-11-08 三版）：跑着的时候这颗泡里只有一行日志（run-progress-card 的
    * 单行胶囊），真正的回复一到就原地顶掉它 —— 不再像二版那样"日志一颗粒 + 正文一颗泡"。
    * 用户口径：「单行气泡刷日志，显示什么不重要，重要的是在动；真正的回复出来后代替它」。
@@ -1332,12 +1338,20 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
   // 同一条 run 的直播行**只能有一份**：重复进入（发送后又被某个刷新拉回）时先摘掉旧的，
   // 否则两条 DOM 同 id，querySelector 只认第一条 —— 看得见的那条时间就再也不动了。
   document.getElementById(id)?.remove();
+  /*
+   * 「正在工作 + 用时」：班底模式在泡**外面**（泡先是一条 live-line 日志，收尾才变回话泡）；
+   * 原生模式放在泡**里面**，并且**去掉三点**、只留「正在工作」加扫光（2026-12-11 用户实拍）。
+   * run-live 追加工具/正文时会插到这一行前面，保证它永远压在过程末尾。
+   */
+  const workDots = nativeUi ? '' : '<span class="typing"><i></i><i></i><i></i></span>';
+  const workLabel = nativeUi ? 'working-label is-sweep' : 'working-label';
+  const workLine = `<div class="working-line${nativeUi ? ' is-native' : ''}">${workDots}<span class="working-text"><span class="${workLabel}">正在工作</span><span class="working-time">00:00</span></span></div>`;
   $('chat').insertAdjacentHTML('beforeend',
     `<div class="row agent" id="${id}">
        <div class="agent-main">
          <div class="agent-head">${smAvatar(name, '', personaByName(name))}<span class="agent-name">${esc(name)}</span></div>
-         <div class="bubble live-line"></div>
-         <div class="working-line"><span class="typing"><i></i><i></i><i></i></span><span class="working-label">正在工作</span><span class="working-time">00:00</span></div>
+         <div class="bubble${nativeUi ? '' : ' live-line'}">${nativeUi ? workLine : ''}</div>
+         ${nativeUi ? '' : workLine}
        </div>
      </div>`);
   // 日志行只是"在动"，不算新回复：贴底才跟（重画后 attachStream 重接时 drawMessages 已滚过），
@@ -1351,22 +1365,27 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
    * 的 .rp 段）。数据全部来自事件流（跟 `run_events` 同一份），刷新/重连时服务端会重放。
    * 思考片段固定也刷在这一行里（2026-11-08 晚：「思考过程」开关退场 —— 这一行显示什么
    * 不重要，在动就行，所以不再给人留一个"内容显不显示"的配置）。
+   * 原生画法不建这张卡（2026-12-11）：见文件头，工具/正文直接落在泡里。
    */
-  const card = createProgressCard({
-    startedAt: Number.isFinite(begun) ? begun : Date.now(),
-    // 重开页面接上跑中的一轮：空闲时长按服务端记的最后活动算，别按"刚连上"算
-    lastEventAt,
-  });
-  body.appendChild(card.el); // 胶囊就住在这颗泡里（泡此时是 .live-line，自己不画框）
+  const card = nativeUi
+    ? null
+    : createProgressCard({
+        startedAt: Number.isFinite(begun) ? begun : Date.now(),
+        // 重开页面接上跑中的一轮：空闲时长按服务端记的最后活动算，别按"刚连上"算
+        lastEventAt,
+      });
+  if (card) body.appendChild(card.el); // 胶囊就住在这颗泡里（泡此时是 .live-line，自己不画框）
   /*
-   * 直播回话状态机（2026-11-08 起共用 run-live.mjs）：跑着时只留这一行日志；text 先攒着，
-   * 后面又来了工具事件就说明那段是"中间话"、丢掉；收尾时才是真正的回复 —— 由它顶掉日志行、
-   * 落进同一颗泡。任务卡讨论区接的是**同一份**（别再各写一套，2026-11-09 英文运行实报收口）。
+   * 直播回话状态机（2026-11-08 起共用 run-live.mjs）：班底模式跑着时只留这一行日志；
+   * text 先攒着，后面又来了工具事件就说明那段是"中间话"、丢掉；收尾时才是真正的回复 ——
+   * 由它顶掉日志行、落进同一颗泡。任务卡讨论区接的是**同一份**
+   * （别再各写一套，2026-11-09 英文运行实报收口）。原生模式走另一条：工具 $ 行 + 正文即时追加。
    */
   const live = createLiveAnswer({
     card,
     host: body,
     render: renderMarkdown,
+    native: nativeUi,
     // 回答正文落泡：贴底就跟到底；用户翻上去读历史就不拽、弹「有新回复 ↓」——
     // 这是"回答被遮挡"实报的正面修复（2026-11-12）。
     onScroll: () => { if (chatPinned) scrollDown(); else showNewMsgPill(); },
@@ -1390,10 +1409,14 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
   const beganMs = Number.isFinite(begun) ? begun : Date.now();
   if (workTime) workTime.textContent = fmtElapsed(Date.now() - beganMs);
   let stopped = false;
+  // 原生画法只去掉进度胶囊，**底部「三点 + 正在工作 + 用时」保留**（2026-12-11 用户实拍：
+  // 原生过程要有，但得能看出"还在动、跑了多久"）—— 这一秒一拍的表照走，卡片是可选的那半。
   const tick = setInterval(() => {
     if (stopped) return;
     if (workTime) workTime.textContent = fmtElapsed(Date.now() - beganMs);
-    try { card.paint(); } catch { /* 卡片画不出来，计时照走 */ }
+    if (card) {
+      try { card.paint(); } catch { /* 卡片画不出来，计时照走 */ }
+    }
     if (chatPinned) scrollDown();
   }, 1000);
 
@@ -1413,7 +1436,7 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
     // 「正在工作」先撤：收尾那 300ms 里不能还挂着"在动"的假信号
     document.querySelector('#' + id + ' .working-line')?.remove();
     // 先把"完成/停止/失败 + 总用时"留一帧，再由 300ms 后的整页重画接手
-    card.finish(status);
+    card?.finish(status);
     setTimeout(() => openConversation(convId).then(load).catch(() => {}), 300);
     // 告诉「停止生成」：这一轮真的收尾了（它会等这个信号再决定要不要自己补画）
     settleMe();
@@ -1426,7 +1449,7 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
     onEvent: (evt) => {
       // 事件到了也校一次时间：即使定时器被节流，秒数也不会停在 00:00
       if (workTime) workTime.textContent = fmtElapsed(Date.now() - beganMs);
-      live.applyEvent(evt); card.applyEvent(evt);
+      live.applyEvent(evt); card?.applyEvent(evt);
       /*
        * 卡片会随事件**长高**（长命令折行、意图/错误多出一行）—— 贴着底看的时候
        * 不跟这一下，新长出来的几行就掉到聊天区下沿外面，看着像"回复被盖住了"
@@ -1438,7 +1461,7 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
     onRunError: (msg) => {
       live.enterAnswer(); // 报错也要露在明面上，不能藏在日志泡里
       add('bad', '· ' + firstMeaningfulLine(msg));
-      card.paint();
+      card?.paint();
     },
     onDone: (evt) => {
       live.flushPending();

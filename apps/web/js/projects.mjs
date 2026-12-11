@@ -22,6 +22,8 @@ import { registerLayer, registerUp } from './navstack.mjs';
 // 项目主页的「群」分区直接开群聊（groups.mjs 不反过来依赖本模块，静态引是安全的）
 // gidOf：项目页改版（2026-12-10）按项目归会话时，群会话要拿群 id 去 groups 里查关联项目
 import { gidOf, openGroupDetail } from './groups.mjs';
+// 点左栏员工该开哪一段会话（2026-12-11 实报「点张坤开出空白」后抽出的纯函数，见模块头注释）
+import { pickEmployeeConversation } from './project-employee.mjs';
 
 
 
@@ -179,94 +181,211 @@ function pjConvProject(c) {
   return g?.projectId || null;
 }
 
-/**
- * 会话在左栏的名字。
- *
- * 1:1 / 工单会话**一律显示数字员工的名字**（2026-12-10 用户："统一显示数字员工的名字，
- * 因为期望就是数字员工的入口，不是消息"）。以前显示会话标题，而服务端会把 1:1 会话的标题
- * 改成**第一条消息**的前 20 字（见 store/messages.mjs 的 addMessage）—— 于是左栏出现
- * 「提交代码」「你好，请回复一下」这种像消息摘要的入口，跟"点进去找这个员工"的语义对不上。
- * 员工已被解聘（JOIN 不出名字）才退回会话标题，不显示空白。
- * 群会话仍用群名 —— 群不是某一个员工。
- */
-/**
- * 项目树里**一个群只留一行**（2026-12-10 用户实报「点击发起会话，出现多个群记录」，
- * 第一次只收空壳后又报「又出现两条了」：聊过的段 + 新空段仍会并排显示）。
- *
- * 产品口径已经变成「群和项目默认绑定」，项目树里一件东西就该只有一行。这里保留该群
- * **最新一段会话**（聊过/没聊过都行），更早的段不删数据 —— 群设置里的「聊天记录」
- * 抽屉仍然按段全列，随时能回去。
- */
-function pjCollapseGroupSessions(list) {
-  const seen = new Set();
-  return list.filter((c) => {
-    if (c.kind !== 'group') return true;
-    const gid = gidOf(c);
-    if (seen.has(gid)) return false;
-    seen.add(gid);
-    return true;
-  });
-}
-
-/**
- * 群聊固定排第一（2026-12-11 用户）：
- * 一个项目里先看群，再看成员单聊；组内仍按最近活跃排。
- * 群与群之间也保持传入顺序（通常一个项目只有一段群）。
- */
-function pjGroupFirst(list) {
-  return [
-    ...list.filter((c) => c.kind === 'group'),
-    ...list.filter((c) => c.kind !== 'group'),
-  ];
-}
-
-/**
- * 任务卡的工单会话（`execScope = task:<卡id>`）**不进左栏**（2026-12-10 用户：
- * "两个形态有点奇怪"——卡点开已经是评论区那一套，左栏再并一条聊天式会话就是重复入口）。
- * 会话数据照留，卡页讨论区跑的就是它；流程的工单会话（`wf:`）不在此列。
- */
-const pjHideConv = (c) => c.kind === 'exec' && String(c.execScope ?? '').startsWith('task:');
-
-function pjConvTitle(c) {
-  if (c?.kind !== 'group') {
-    const name = String(c?.personaName ?? (S.personas ?? []).find((p) => p.id === c?.personaId)?.name ?? '').trim();
-    if (name) return name;
-  }
-  const t = String(c?.title ?? '').trim().replace(/^和\s+/, '');
-  if (t) return t;
-  return c?.personaName ? `和 ${c.personaName}` : '未命名会话';
-}
-
 const pjNewer = (a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? ''));
 
-/** 一行会话（组下面的那一行） */
-function pjSessHtml(c) {
-  // 高亮只认「项目页里正开着的那段」：route 是 projConv 才算，否则从消息页带过来的
-  // S.conversation 会让左栏莫名其妙亮着一行。
-  const on = S.route?.view === 'projConv' && S.conversation?.id === c.id;
-  const tag = c.kind === 'exec'
-    ? '<i class="pj-sess-tag" title="任务卡 / 流程的工单会话">工单</i>'
-    : c.kind === 'group'
-      ? '<i class="pj-sess-tag" title="群聊">群</i>'
-      : '';
-  const title = pjConvTitle(c);
-  /*
-   * 会话行前面的圆形头像（2026-12-10 用户：「这两个前面也加上头像圆形的」）：
-   *   群会话用群名首字（`grp` 配色），1:1 用员工自己的头像；员工被删了退回首字。
-   */
-  const group = c.kind === 'group' ? (S.teams ?? []).find((g) => g.id === gidOf(c)) : null;
-  const persona = c.personaId ? (S.personas ?? []).find((p) => p.id === c.personaId) : null;
-  const ava = personaAvatar(c.kind === 'group' ? null : persona, c.kind === 'group' ? 'grp' : '', title);
-  return `<div class="pj-sess${on ? ' active' : ''}" data-conv="${esc(c.id)}" title="${esc(title)}">
-    <span class="pj-sess-ava">${ava}</span><span class="pj-sess-t">${esc(title)}</span>${tag}
+/* ===== 项目树 = 项目 → 数字员工（2026-12-11 用户口径） =====
+ *
+ * "左侧的那个我要的是数字员工，不是会话"：项目下面的叶子行是**项目成员**，
+ * 一个人一行；会话是点进去以后的事。一个员工在一个项目里可能有好几段直聊，
+ * 点他开**这个项目里最新**的那段；没有就新建一段挂在这个项目下。
+ * 群聊单独一行（标「群」），它不是员工，是项目团队会话的入口。
+ *
+ * 2026-12-11 再改（用户：「私聊弹窗选谁，左侧就显示谁；没选就不显示」）：
+ * 叶子行**不再无条件列出全部成员**，只列弹窗里点选过的人，默认一个都不显示。
+ * 点选结果只是"我想怎么看"（跟展开哪些项目同一档），记在 localStorage；
+ * 右键员工行「隐藏」= 把这一行从左侧收走。
+ */
+
+const pjTeamCache = new Map(); // projectId -> { members, count }
+const pjTeamLoading = new Set();
+
+/* 左侧显示哪些成员：`项目id\u0000员工id` 的集合（可多人；本地记，默认空 = 一个都不显示） */
+const PJ_SHOWN_KEY = 'bandi.projectShown';
+let pjShownSet = null;
+
+function pjShownKey(projectId, personaId) {
+  return `${projectId ?? '__none'}\u0000${personaId}`;
+}
+
+function pjShown() {
+  if (pjShownSet) return pjShownSet;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(PJ_SHOWN_KEY) || 'null'); } catch { saved = null; }
+  pjShownSet = new Set(Array.isArray(saved) ? saved.map(String) : []);
+  return pjShownSet;
+}
+
+function pjSaveShown() {
+  try { localStorage.setItem(PJ_SHOWN_KEY, JSON.stringify([...(pjShownSet ?? [])])); } catch { /* 隐私模式写不了，不影响用 */ }
+}
+
+function pjIsShown(projectId, personaId) {
+  return pjShown().has(pjShownKey(projectId, personaId));
+}
+
+/** 弹窗里点一位：**追加**到左侧（2026-12-11 用户：点嘉辉后贺韬要同时留着，不替换）。
+ *  点完弹窗自己关；已经在左侧的人再点一次没有副作用。 */
+function pjSelectShown(projectId, personaId) {
+  pjShown().add(pjShownKey(projectId, personaId));
+  pjSaveShown();
+}
+
+/** 右键「隐藏」：只把这一行从左侧收走，一个人 / 一段会话都不删 */
+export function pjHideEmployee(projectId, personaId) {
+  pjShown().delete(pjShownKey(projectId, personaId));
+  pjSaveShown();
+  renderProjectList();
+}
+
+function pjTeamOf(p) {
+  const id = p?.id ?? '';
+  return (S.teams ?? []).find((t) => (t.projectId ?? t.id) === id) ?? null;
+}
+
+/** 团队缓存：成员数变了（拉人 / 退人）就重取；没变不重复打接口 */
+function pjCachedMembers(p) {
+  const want = pjTeamOf(p)?.memberCount ?? 0;
+  const hit = pjTeamCache.get(p.id);
+  return hit && hit.count === want ? hit.members : null;
+}
+
+function pjEnsureMembers(p) {
+  const want = pjTeamOf(p)?.memberCount ?? 0;
+  if (pjCachedMembers(p)) return;
+  if (pjTeamLoading.has(p.id)) return;
+  if (!want) {
+    pjTeamCache.set(p.id, { members: [], count: 0 });
+    return;
+  }
+  pjTeamLoading.add(p.id);
+  api('/api/projects/' + encodeURIComponent(p.id) + '/team')
+    .then((d) => pjTeamCache.set(p.id, { members: d?.team?.members ?? [], count: want }))
+    .catch(() => pjTeamCache.set(p.id, { members: [], count: want }))
+    .finally(() => {
+      pjTeamLoading.delete(p.id);
+      // 成员到了再画一次；不在项目页时 renderProjectList 自己会 guard
+      try { renderProjectList(); } catch { /* ignore */ }
+    });
+}
+
+/** 从会话反推"没挂项目、聊过的人"（「未归属」那一组用；挂了项目的不走这里） */
+function pjPeopleFromConvs(projectId) {
+  const map = new Map();
+  for (const c of S.conversations ?? []) {
+    if (c.kind !== 'direct' || (c.projectId ?? null) !== (projectId ?? null) || c.hiddenAt || !c.personaId || map.has(c.personaId)) continue;
+    const persona = pjPersona(c.personaId);
+    map.set(c.personaId, { personaId: c.personaId, name: persona?.name ?? c.personaName ?? '未命名' });
+  }
+  return [...map.values()];
+}
+
+/**
+ * 「可选的人」= **项目团队成员**，没有就是空。
+ * 不再拿"这个项目里聊过的人"反推（2026-12-11 用户：默认项目没有成员，私聊里却列出一堆
+ * 数字员工）—— 那些老会话仍能从「聊天记录」/「未归属」里找回，不靠这个弹窗兜底。
+ */
+function pjPickablePeople(p) {
+  const members = pjCachedMembers(p);
+  if (!members || !members.length) return [];
+  return members.map((m) => ({
+    personaId: m.personaId,
+    name: m.name ?? pjPersona(m.personaId)?.name ?? '未命名',
+  }));
+}
+
+/** 左侧列出的员工 = 弹窗里点选过的；没选就不出现（默认全不显示） */
+function pjProjectEmployees(p) {
+  return pjPickablePeople(p).filter((e) => pjIsShown(p.id, e.personaId));
+}
+
+/** 未归属：只按"有直聊的人"列，不列会话 */
+function pjLooseEmployees() {
+  return pjPeopleFromConvs(null);
+}
+
+/** 这个项目的最新团队会话（没有就 null） */
+function pjLatestGroup(p) {
+  const pid = p?.id ?? null;
+  return (S.conversations ?? [])
+    .filter((c) => c.kind === 'group' && !c.hiddenAt && (c.projectId ?? null) === pid)
+    .sort(pjNewer)[0] ?? null;
+}
+
+/** 点员工：开他最近一段**有内容**的直聊（不按挂没挂项目筛）；
+ *  一段都没聊过才复用这个项目下的空壳；空壳也没有才新建并挂到点中的项目下。
+ *  高亮以"点中的那一行"为准（S.projEmpSel），不跟会话的 projectId 串到别的项目。
+ *
+ *  2026-12-11 实报（点张坤却开出一段空白）：判定顺序见 `project-employee.mjs` ——
+ *  空壳只在"这个人一段都没聊过"时才是复用目标，不能盖过最近那段真会话。
+ */
+async function openProjectEmployee(projectId, personaId) {
+  S.projEmpSel = { projectId: projectId || null, personaId };
+  const conv = pickEmployeeConversation(S.conversations, { projectId, personaId });
+  if (conv) return openProjConversation(conv.id, { fromEmployee: true });
+  try {
+    const persona = pjPersona(personaId);
+    const d = await post('/api/conversations', {
+      personaId,
+      title: `和 ${persona?.name ?? '数字员工'}`,
+      ...(projectId ? { projectId } : {}),
+    });
+    const { load } = await import('./state.mjs');
+    await load();
+    await openProjConversation(d.conversation.id, { fromEmployee: true });
+  } catch (e) {
+    toast(e.message, 'error');
+  }
+}
+
+/** 点群聊：开这个项目最新的团队会话；没有就让服务端 ensure 一段 */
+async function openProjectGroup(projectId) {
+  const p = (S.projects ?? []).find((x) => x.id === projectId) ?? null;
+  const conv = pjLatestGroup(p);
+  if (conv) return openProjConversation(conv.id);
+  try {
+    const d = await post(`/api/projects/${encodeURIComponent(projectId)}/sessions`);
+    const { load } = await import('./state.mjs');
+    await load();
+    await openProjConversation(d.conversation.id);
+  } catch (e) {
+    toast(e.message, 'error');
+  }
+}
+
+/** 群聊一行：项目团队会话入口（`conv` 为空 = 还没有，点了让服务端 ensure 一段） */
+function pjGroupChatHtml(p, conv) {
+  const on = S.route?.view === 'projConv' && conv && S.conversation?.id === conv.id;
+  const ava = personaAvatar(null, 'grp', '群');
+  const attrs = conv
+    ? `data-conv="${esc(conv.id)}"`
+    : `data-grp-proj="${esc(p?.id ?? '')}"`;
+  return `<div class="pj-sess${on ? ' active' : ''}" ${attrs} title="项目群聊">
+    <span class="pj-sess-ava">${ava}</span><span class="pj-sess-t">群聊</span><i class="pj-sess-tag" title="群聊">群</i>
   </div>`;
 }
 
-/** 一个项目分组（组头 + 展开时的会话行）；`p` 为 null = 「未归属」那一组 */
-function pjGroupHtml(p, { shown, forceOpen = false }) {
+/** 数字员工一行：高亮以"点中的那一行"为准（S.projEmpSel），不跟会话自己的 projectId 串组 */
+function pjEmpHtml(p, emp) {
+  const sel = S.projEmpSel;
+  const on = sel
+    ? (sel.personaId === emp.personaId && (sel.projectId ?? null) === (p?.id ?? null))
+    : (S.route?.view === 'projConv'
+      && S.conversation?.personaId === emp.personaId
+      && (S.conversation?.projectId ?? null) === (p?.id ?? null));
+  const persona = pjPersona(emp.personaId);
+  const ava = personaAvatar(persona, '', emp.name);
+  return `<div class="pj-sess${on ? ' active' : ''}" data-emp="${esc(emp.personaId)}" data-proj="${esc(p?.id ?? '')}" title="${esc(emp.name)}">
+    <span class="pj-sess-ava">${ava}</span><span class="pj-sess-t">${esc(emp.name)}</span>
+  </div>`;
+}
+
+/** 一个项目分组：组头 + 展开后的「群聊入口 + 数字员工」；`p` 为 null = 「未归属」那一组 */
+function pjGroupHtml(p, { employees = [], forceOpen = false } = {}) {
   const isLoose = !p;
   const id = isLoose ? '__none' : p.id;
   const open = forceOpen || pjOpen().has(id);
+  const groupConv = pjLatestGroup(p);
+  const showGroup = p ? ((pjTeamOf(p)?.memberCount ?? 0) > 0 || !!groupConv) : !!groupConv;
   const chev = '<svg class="pj-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.3 2.4 7.9 6l-3.6 3.6"/></svg>';
   const head = isLoose
     ? `<div class="pj-grp-head is-loose" data-pj-grp="${id}">
@@ -277,11 +396,14 @@ function pjGroupHtml(p, { shown, forceOpen = false }) {
          ${chev}
          <span class="pj-grp-name">${esc(p.name)}</span>
          ${p.builtIn ? '<i class="b-inline">内置</i>' : ''}
-         <button type="button" class="pj-grp-btn" data-pj-new="${esc(p.id)}" title="在这个项目里开一段会话" aria-label="新建会话">＋</button>
+         <button type="button" class="pj-grp-btn" data-pj-new="${esc(p.id)}" title="选择左侧显示的成员" aria-label="选择左侧显示的成员">＋</button>
          <button type="button" class="pj-grp-btn" data-pj-more="${esc(p.id)}" title="更多操作" aria-label="更多操作">⋯</button>
        </div>`;
   const rows = open
-    ? `<div class="pj-sess-list">${shown.map(pjSessHtml).join('') || '<div class="pj-sess-empty">还没有会话</div>'}</div>`
+    ? `<div class="pj-sess-list">
+         ${showGroup ? pjGroupChatHtml(p, groupConv) : ''}
+         ${employees.map((e) => pjEmpHtml(p, e)).join('')}
+       </div>`
     : '';
   return `<div class="pj-grp${open ? ' open' : ''}" data-pj-id="${esc(id)}">${head}${rows}</div>`;
 }
@@ -306,7 +428,7 @@ function wirePjTree() {
     btn.onclick = (e) => {
       e.stopPropagation();   // 别顺手把组收起来
       const p = (S.projects ?? []).find((x) => x.id === btn.dataset.pjNew);
-      if (p) pjNewConvDialog(p);
+      if (p) pjPickDialog(p);
     };
   });
   body.querySelectorAll('[data-pj-more]').forEach((btn) => {
@@ -328,6 +450,12 @@ function wirePjTree() {
   body.querySelectorAll('.pj-sess[data-conv]').forEach((el) => {
     el.onclick = () => openProjConversation(el.dataset.conv).catch((e) => toast(e.message, 'error'));
   });
+  body.querySelectorAll('[data-grp-proj]').forEach((el) => {
+    el.onclick = () => openProjectGroup(el.dataset.grpProj);
+  });
+  body.querySelectorAll('[data-emp]').forEach((el) => {
+    el.onclick = () => openProjectEmployee(el.dataset.proj || null, el.dataset.emp);
+  });
   // 正在看的那一段滚进视野（项目多、会话多时左栏一屏放不下）
   body.querySelector('.pj-sess.active')?.scrollIntoView({ block: 'nearest' });
 }
@@ -346,47 +474,38 @@ export function renderProjectList() {
 
   const q = raw.toLowerCase();
   const projects = S.projects ?? [];
-  const byProj = new Map();   // 项目 id → 这个项目的会话（已按更新时间倒序）
-  const loose = [];           // 没挂项目的
-  for (const c of S.conversations ?? []) {
-    if (c.hiddenAt || pjHideConv(c)) continue;
-    const pid = pjConvProject(c);
-    if (pid && projects.some((p) => p.id === pid)) {
-      if (!byProj.has(pid)) byProj.set(pid, []);
-      byProj.get(pid).push(c);
-    } else {
-      loose.push(c);
-    }
-  }
-  for (const [pid, arr] of byProj) { arr.sort(pjNewer); byProj.set(pid, pjGroupFirst(pjCollapseGroupSessions(arr))); }
-  loose.sort(pjNewer);
-  const looseKept = pjGroupFirst(pjCollapseGroupSessions(loose));
-  loose.length = 0;
-  loose.push(...looseKept);
 
   /*
-   * 搜索口径：**项目名 / 目录**命中 → 整组照常列（要的是"去那个项目"）；
-   * 只有某几段会话命中 → 只列这几段（要的是"上次那句话在哪个项目下"）。
-   * 都不命中的组整组不出现 —— 搜索时不该留一排空的组头。
+   * 搜索口径（2026-12-11）：**项目名 / 目录**命中 → 整个项目的员工都列；
+   * 否则按员工名 / 他在这项目里的会话标题筛。都不命中的项目整组不出现。
    */
   const hitProj = (p) => !q || `${p.name ?? ''} ${p.root ?? ''}`.toLowerCase().includes(q);
-  const hitConv = (c) => !q || pjConvTitle(c).toLowerCase().includes(q);
+  const hitEmp = (p, e) => {
+    if (!q) return true;
+    if (String(e.name ?? '').toLowerCase().includes(q)) return true;
+    const pid = p?.id ?? null;
+    return (S.conversations ?? []).some(
+      (c) => c.kind === 'direct' && !c.hiddenAt && (c.projectId ?? null) === pid
+        && c.personaId === e.personaId && String(c.title ?? '').toLowerCase().includes(q),
+    );
+  };
 
   const groups = [];
   for (const p of projects) {
-    const all = byProj.get(p.id) ?? [];
+    pjEnsureMembers(p);
+    const all = pjProjectEmployees(p);
     const hp = hitProj(p);
-    const shown = hp ? all : all.filter(hitConv);
+    const shown = hp ? all : all.filter((e) => hitEmp(p, e));
     if (!hp && !shown.length) continue;
-    groups.push(pjGroupHtml(p, { shown, forceOpen: !!q }));
+    groups.push(pjGroupHtml(p, { employees: shown, forceOpen: !!q }));
   }
-  const looseShown = q ? loose.filter(hitConv) : loose;
-  if (looseShown.length) groups.push(pjGroupHtml(null, { shown: looseShown, forceOpen: !!q }));
+  const looseShown = pjLooseEmployees().filter((e) => hitEmp(null, e));
+  if (looseShown.length) groups.push(pjGroupHtml(null, { employees: looseShown, forceOpen: !!q }));
 
   const body = $('listBody');
   if (!groups.length) {
     body.innerHTML = projects.length
-      ? `<div class="empty" style="padding:36px 12px">没有匹配「${esc(raw)}」的项目或会话</div>`
+      ? `<div class="empty" style="padding:36px 12px">没有匹配「${esc(raw)}」的项目或员工</div>`
       : `<div class="empty" style="padding:36px 12px">还没有项目<br />点右上角 ＋ 新建一个</div>`;
     return;
   }
@@ -407,58 +526,59 @@ export function renderProjectList() {
 function renderProjectListPhone(raw) {
   const q = raw.toLowerCase();
   const projects = S.projects ?? [];
-  const byProj = new Map();   // 项目 id → 这个项目的会话（按更新时间倒序）
-  const loose = [];
-  for (const c of S.conversations ?? []) {
-    if (c.hiddenAt || pjHideConv(c)) continue;
-    const pid = pjConvProject(c);
-    if (pid && projects.some((p) => p.id === pid)) {
-      if (!byProj.has(pid)) byProj.set(pid, []);
-      byProj.get(pid).push(c);
-    } else {
-      loose.push(c);
-    }
-  }
-  for (const [pid, arr] of byProj) { arr.sort(pjNewer); byProj.set(pid, pjGroupFirst(pjCollapseGroupSessions(arr))); }
-  loose.sort(pjNewer);
-  const looseKept = pjGroupFirst(pjCollapseGroupSessions(loose));
-  loose.length = 0;
-  loose.push(...looseKept);
-
-  // 搜索口径跟桌面一致：项目名 / 目录命中 → 整组；只有会话命中 → 只列命中的那几段
   const hitProj = (p) => !q || `${p.name ?? ''} ${p.root ?? ''}`.toLowerCase().includes(q);
-  const hitConv = (c) => !q || pjConvTitle(c).toLowerCase().includes(q);
+  const hitEmp = (p, e) => {
+    if (!q) return true;
+    if (String(e.name ?? '').toLowerCase().includes(q)) return true;
+    const pid = p?.id ?? null;
+    return (S.conversations ?? []).some(
+      (c) => c.kind === 'direct' && !c.hiddenAt && (c.projectId ?? null) === pid
+        && c.personaId === e.personaId && String(c.title ?? '').toLowerCase().includes(q),
+    );
+  };
   const parts = [];
   for (const p of projects) {
-    const all = byProj.get(p.id) ?? [];
+    pjEnsureMembers(p);
+    /* 手机上没有「私聊」选人入口（＋ 那颗钮只在桌面组头），所以这边照旧列全部成员；
+       桌面按点选结果显示（见 pjProjectEmployees）。 */
+    const all = pjPickablePeople(p);
     const hp = hitProj(p);
-    const shown = hp ? all : all.filter(hitConv);
+    const shown = hp ? all : all.filter((e) => hitEmp(p, e));
     if (!hp && !shown.length) continue;
     parts.push(`<div class="item pj-row" data-proj-sel="${esc(p.id)}">
               <div class="pj-name">${esc(p.name)}</div>
               ${p.builtIn ? '<i class="pj-tag">内置</i>' : ''}
             </div>`);
-    if (shown.length) {
-      parts.push(`<div class="pj-sess-list">${shown.map(pjSessHtml).join('')}</div>`);
-    }
+    const showGroup = (pjTeamOf(p)?.memberCount ?? 0) > 0;
+    parts.push(`<div class="pj-sess-list">
+      ${showGroup ? pjGroupChatHtml(p, pjLatestGroup(p)) : ''}
+      ${shown.map((e) => pjEmpHtml(p, e)).join('')}
+      ${!shown.length ? '<div class="pj-sess-empty">还没有数字员工</div>' : ''}
+    </div>`);
   }
-  const looseShown = q ? loose.filter(hitConv) : loose;
+  const looseShown = pjLooseEmployees().filter((e) => hitEmp(null, e));
   if (looseShown.length) {
     parts.push('<div class="pj-grp-head is-loose"><span class="pj-grp-name">未归属</span></div>');
-    parts.push(`<div class="pj-sess-list">${looseShown.map(pjSessHtml).join('')}</div>`);
+    parts.push(`<div class="pj-sess-list">${looseShown.map((e) => pjEmpHtml(null, e)).join('')}</div>`);
   }
 
   const body = $('listBody');
   body.innerHTML = parts.length
     ? parts.join('')
     : (S.projects ?? []).length
-      ? `<div class="empty" style="padding:36px 12px">没有匹配「${esc(raw)}」的项目或会话<br /><span class="dim" style="font-size:12px">也可以试试搜工作目录</span></div>`
+      ? `<div class="empty" style="padding:36px 12px">没有匹配「${esc(raw)}」的项目或员工<br /><span class="dim" style="font-size:12px">也可以试试搜工作目录</span></div>`
       : `<div class="empty" style="padding:36px 12px">还没有项目<br /><span class="dim" style="font-size:12px">在桌面端新建后，这里就能看到</span></div>`;
   body.querySelectorAll('[data-proj-sel]').forEach((el) => {
     el.onclick = () => openProjectsPage(el.dataset.projSel).catch((e) => toast(e.message, 'error'));
   });
   body.querySelectorAll('.pj-sess[data-conv]').forEach((el) => {
     el.onclick = () => openProjConversation(el.dataset.conv).catch((e) => toast(e.message, 'error'));
+  });
+  body.querySelectorAll('[data-grp-proj]').forEach((el) => {
+    el.onclick = () => openProjectGroup(el.dataset.grpProj);
+  });
+  body.querySelectorAll('[data-emp]').forEach((el) => {
+    el.onclick = () => openProjectEmployee(el.dataset.proj || null, el.dataset.emp);
   });
 }
 
@@ -475,6 +595,8 @@ function renderProjectListPhone(raw) {
  *       右区仍是项目详情那四张统计卡。
  */
 export async function openProjectsPage(selectId, { convId = null } = {}) {
+  // 进项目页先摘员工选中：那是上一段会话的高亮，别挂在新页面上
+  S.projEmpSel = null;
   /* 2026-12-10：手机底部 tab 也换成「项目」了（原来落「工作台」，是因为手机没有项目 tab），
      两端统一落「项目」，tab 才亮得起来。
      `skipOpen`：本函数自己就是被打开的那一页，别让 setNav 再开一遍默认页抢渲染。 */
@@ -504,7 +626,7 @@ export async function openProjectsPage(selectId, { convId = null } = {}) {
    * 清词时机用 `S.projSearchFor` 认领：同栏内点行重摆（本函数会被再走一遍）不能吞掉用户正打着的词。
    */
   $('search').closest('.list-search')?.classList.remove('hidden');
-  $('search').placeholder = onPhone ? '搜项目名 / 目录' : '搜项目 / 会话';
+  $('search').placeholder = onPhone ? '搜项目名 / 目录' : '搜项目 / 员工';
   if (S.projSearchFor !== 'projects') {
     S.projSearchFor = 'projects';
     if (S.filter) {
@@ -544,16 +666,16 @@ function showProjHome(p) {
         <path d="M3.6 7.6A2 2 0 0 1 5.6 5.6h3.3l1.9 2.1h7.6a2 2 0 0 1 2 2v8.7a2 2 0 0 1-2 2H5.6a2 2 0 0 1-2-2z"/>
         <path d="M8 12.6h8M8 15.8h5"/>
       </svg>
-      <div class="blank-title">左边选一段会话，或者在这个项目里开一段新的</div>
+      <div class="blank-title">左边选一个员工开始聊天，或者先把成员加到左侧</div>
       ${p ? `<div class="blank-sub">当前项目 · <b>${esc(p.name)}</b></div>
         <div class="pj-home-acts">
-          <button type="button" class="primary" id="pjHomeNew">开一段会话</button>
+          <button type="button" class="primary" id="pjHomeNew">选择左侧显示的成员</button>
           <button type="button" class="mini auto" id="pjHomeOv">项目概览</button>
         </div>` : ''}
     </div>`;
   showView('plugin');
   if (!p) return;
-  $('pjHomeNew')?.addEventListener('click', () => pjNewConvDialog(p));
+  $('pjHomeNew')?.addEventListener('click', () => pjPickDialog(p));
   $('pjHomeOv')?.addEventListener('click', () => openProjOverview(p));
 }
 
@@ -583,7 +705,9 @@ async function openProjOverview(p) {
  * route 收尾写成 `projConv`（不是 `conversation`）：刷新后要回**项目页**这一段，
  * 而不是被扔回消息列表。
  */
-export async function openProjConversation(id, { keepList = false } = {}) {
+export async function openProjConversation(id, { keepList = false, fromEmployee = false } = {}) {
+  // 不是从员工行点进来的（群聊 / 聊天记录 / 卡片跳转）→ 摘掉员工高亮，别串行
+  if (!fromEmployee) S.projEmpSel = null;
   // 位置记忆里偶尔会只剩一个空 route（比如会话已删）—— 退回项目页，别拿 undefined 去开聊天
   if (!id) return openProjectsPage();
   // 2026-12-10：手机底部 tab 也有「项目」了，两端统一落「项目」（原来手机落在工作台）
@@ -596,7 +720,7 @@ export async function openProjConversation(id, { keepList = false } = {}) {
   if (!keepList) document.body.classList.remove('no-list');
   // 左栏还是项目树（不是消息列表）：搜索框得跟着这一页的语义走
   $('search').closest('.list-search')?.classList.remove('hidden');
-  $('search').placeholder = '搜项目 / 会话';
+  $('search').placeholder = '搜项目 / 员工';
   showView('chat');
   await openConversation(id);
   // 会话挂在哪个项目下，就把那个组展开 —— 从消息页/看板卡跳进来时也看得见自己在哪。
@@ -609,59 +733,53 @@ export async function openProjConversation(id, { keepList = false } = {}) {
 }
 
 /**
- * 「在这个项目里开一段会话」——先挑人，再建段。
+ * 「私聊」选人弹窗（2026-12-11 第七版）：**点人 = 加入左侧 + 打开并选中、自动关窗**。
  *
- * 挑人这一步不能省：会话必须挂在某个数字员工身上（服务端 `POST /api/conversations`
- * 的第一道闸就是 personaId），项目只决定"在哪儿干活"。
- *
- * 标题写「和 XX」跟通讯录开聊同一个默认值 —— 好处是**第一条消息会被服务端自动换成
- * 那句话的前 20 字**（store/messages.mjs 的 addMessage），左栏里一段段会话就自带名字了，
- * 不用再教用户"给它起个名"。
+ * 用户口径：范围只限项目成员；点过的人都在左栏（再点别人是**追加**，不替换）；
+ * 点李俊 → 左侧出现李俊并直接选中（右栏开他最新一段，没有就新建）。
+ * 不要勾选圈、不要「完成」按钮；取消显示走左栏右键「隐藏」。
+ * 团队名单打开时现拉一次；拉不到才用缓存。
  */
-function pjNewConvDialog(p) {
+async function pjPickDialog(p) {
+  let members = null;
+  try {
+    members = (await api('/api/projects/' + encodeURIComponent(p.id) + '/team'))?.team?.members ?? null;
+  } catch { members = null; }
+  const people = members && members.length
+    ? members.map((m) => ({ personaId: m.personaId, name: m.name ?? pjPersona(m.personaId)?.name ?? '未命名' }))
+    : pjPickablePeople(p);
   const dlg = document.createElement('dialog');
-  dlg.id = 'pjNewConvDlg';
+  dlg.id = 'pjPickDlg';
   // 2026-12-10 用户口径：名字前加圆形头像、名字后加岗位、部门右对齐
-  const rows = (S.personas ?? []).map((x) => `
-    <button type="button" class="pj-pick-row" data-pick="${esc(x.id)}">
-      <i class="pj-pick-ava">${personaAvatar(x)}</i>
-      <b>${esc(x.name)}</b>
-      ${roleNameOf(x) ? `<em class="pj-pick-role">${esc(roleNameOf(x))}</em>` : ''}
-      <i class="pj-pick-dept">${esc(x.department ?? '')}</i>
-    </button>`).join('');
+  const rows = people.map((e) => {
+    const x = pjPersona(e.personaId);
+    return `
+    <button type="button" class="pj-pick-row" data-pick="${esc(e.personaId)}">
+      <i class="pj-pick-ava">${personaAvatar(x, '', e.name)}</i>
+      <b>${esc(e.name)}</b>
+      ${x && roleNameOf(x) ? `<em class="pj-pick-role">${esc(roleNameOf(x))}</em>` : ''}
+      <i class="pj-pick-dept">${esc(x?.department ?? '')}</i>
+    </button>`;
+  }).join('');
   dlg.innerHTML = `
     <form method="dialog">
       <b>私聊</b>
-      <div class="pj-pick-hint">选人单聊</div>
-      <div class="pj-pick-list">${rows || '<div class="empty" style="padding:18px 6px">还没有数字员工 —— 先去工作台 › 专家库添加一位</div>'}</div>
-      <div class="dlg-actions"><button type="button" value="cancel">取消</button></div>
+      <div class="pj-pick-list">${rows || '<div class="empty" style="padding:18px 6px">这个项目还没有成员 —— 先到项目团队里拉人</div>'}</div>
     </form>`;
   document.body.append(dlg);
   wireDialogHead(dlg.querySelector('form'));
   dlg.addEventListener('close', () => dlg.remove());
+  // 点人 = 加入左侧（追加，不替换）+ 直接打开他（高亮选中）并关窗
+  // —— 没有勾选圈和「完成」按钮（2026-12-11 用户）
   dlg.querySelectorAll('[data-pick]').forEach((btn) => {
-    btn.onclick = async () => {
-      const persona = (S.personas ?? []).find((x) => x.id === btn.dataset.pick);
-      if (!persona) return;
-      btn.disabled = true;
-      try {
-        const d = await post('/api/conversations', {
-          personaId: persona.id,
-          title: `和 ${persona.name}`,
-          projectId: p.id,
-        });
-        dlg.close();
-        pjExpand(p.id);
-        // 新会话要先落进 S.conversations，左栏分组下面才看得见它 ——
-        // 动态引 state.mjs（静态引会成环：state → shell → projects，见文件头的 import 说明）
-        const { load } = await import('./state.mjs');
-        await load();
-        await openProjConversation(d.conversation.id);
-        $('input')?.focus();
-      } catch (err) {
-        btn.disabled = false;
-        toast(err.message, 'error');
-      }
+    btn.onclick = () => {
+      pjSelectShown(p.id, btn.dataset.pick);
+      pjExpand(p.id);
+      dlg.close();
+      renderProjectList();
+      // 左栏先出现这一行，再开他最新的一段（没有就新建）—— 高亮由 openProjectEmployee 的
+      // S.projEmpSel 负责，点完就是"在左侧显示且被选中"的状态
+      openProjectEmployee(p.id, btn.dataset.pick);
     };
   });
   dlg.showModal();
@@ -5714,10 +5832,15 @@ export async function paintTaskCardPage(taskId, opts = {}) {
     liveEl = document.getElementById(id); // 记住这块气泡：讨论区每次重画都要靠它挂回去
     scrollThreads();
     const body = document.querySelector('#' + id + ' .tc-cmt-text');
+    /*
+     * 原生画法（2026-12-11）：跟聊天页同一个开关（S.replyMode）—— 不建进度卡、
+     * 不挂每秒计时；工具 $ 行与正文即时落进这块，见 run-live.mjs。
+     */
+    const nativeUi = S.replyMode === 'native';
     // 进度卡和对话页同一套；打断统一走「执行」键（跑着时原地变「停止生成」，见 abortRun）
     // lastEventAt：打开时正好在跑的那条路（见下面 attach 的调用方），空闲时长按服务端记的算
-    const card = createProgressCard({ startedAt, lastEventAt });
-    body?.appendChild(card.el);
+    const card = nativeUi ? null : createProgressCard({ startedAt, lastEventAt });
+    if (card) body?.appendChild(card.el);
     /*
      * 直播回话状态机跟聊天页**共用一份**（run-live.mjs，2026-11-09 英文运行实报收口）：
      * 讨论区以前把每个 text 事件当正文一段段 add 进来 —— 英文 agent 每调一次工具"解说"一句，
@@ -5729,6 +5852,7 @@ export async function paintTaskCardPage(taskId, opts = {}) {
       card,
       host: body,
       render: renderMarkdown,
+      native: nativeUi,
       onScroll: scrollThreads,
     });
     scrollThreads();
@@ -5755,17 +5879,17 @@ export async function paintTaskCardPage(taskId, opts = {}) {
         .then((d) => { if (d?.task) { task = d.task; refreshHeader(); } })
         .catch(() => { /* 取不到就等下次刷新 */ });
     };
-    liveTick = setInterval(() => card.paint(), 1000);
+    if (card) liveTick = setInterval(() => card.paint(), 1000);
     stream = streamRun(runId, {
       // 每个原始事件喂给进度卡：走到哪一步、多久没动静、是不是卡住了，全靠它
-      onEvent: (evt) => { live.applyEvent(evt); card.applyEvent(evt); },
+      onEvent: (evt) => { live.applyEvent(evt); card?.applyEvent(evt); },
       onText: (chunk) => live.pushText(chunk),
-      onRunError: (msg) => { live.enterAnswer(); add('bad', '· ' + firstMeaningfulLine(msg)); card.paint(); },
+      onRunError: (msg) => { live.enterAnswer(); add('bad', '· ' + firstMeaningfulLine(msg)); card?.paint(); },
       onDone: (evt) => {
         // 真正的回复先落进这一块（顶掉日志行），随后 refreshThread 从库里重画
         live.flushPending();
         // 先把"完成/停止/失败 + 总用时"定格一帧，再由 refreshThread 从库里重画
-        card.finish(evt.status);
+        card?.finish(evt.status);
         finishUp();
       },
       onReconnect: () => refreshThread(),

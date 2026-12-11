@@ -30,10 +30,10 @@ import { api, closeHelpPop, hideTip, openCombo, post, showTip, tipAnchor, tipTim
 import { load, setNav } from './js/state.mjs';
 import { openSettings } from './js/settings.mjs';
 import { CRUMB_GO, commitConnJson, connEditing, repaintExtensions } from './js/connectors.mjs';
-import { closeCtxMenu, hideConversationRow, openCtxMenu, removeConversationForever, wipeScopeOf } from './js/listmenu.mjs';
+import { closeCtxMenu, hideConversationRow, openCtxMenu, wipeScopeOf } from './js/listmenu.mjs';
 import { addMenu, addMenuAnchor, closeAddMenu, detailSave, gitAddRepoItems, openAddMenu, renderList } from './js/list-pane.mjs';
 import { archiveFlowTemplate, deleteFlowTemplate, newTemplateDialog } from './js/workflows.mjs';
-import { kbRepaint, kbRepaintRows, projectDialog } from './js/projects.mjs';
+import { kbRepaint, kbRepaintRows, pjHideEmployee, projectDialog } from './js/projects.mjs';
 import { doStartFlow, flowStart, openFlowStart, syncFlowTitle } from './js/flowpages.mjs';
 import { importPicked, openSkill, refreshSkillCard, renderSkAssignList, renderGitRepos, scanImport, skAssignPicked, skAssignSkill } from './js/skills.mjs';
 import { addAtts, closeMentionPop, insertMention, linkPersonaId, linkPicked, mentionPop, renderLinkList, searchRefreshDetail, send, setBusy, setComposer, stopChatRun, updateMentionPop } from './js/chat.mjs';
@@ -424,6 +424,21 @@ $('scrim').onclick = closeDrawer;
 
 
 
+/**
+ * 隐藏左栏的一位数字员工（2026-12-11 用户：「右键左侧的数字员工显示隐藏选项」）。
+ *   · 项目里的行：取消弹窗里的点选（纯显示状态，本地记忆，不碰会话）；
+ *   · 「未归属」的行：那里没有选人入口，行本来就是会话反推的 —— 只能把这些直聊
+ *     「不显示」，行才收得走（聊天记录抽屉里仍能找回）。
+ */
+async function hideEmpRow(projectId, personaId) {
+  if (projectId) return pjHideEmployee(projectId, personaId);
+  const list = (S.conversations ?? []).filter(
+    (c) => c.kind === 'direct' && !c.projectId && !c.hiddenAt && c.personaId === personaId,
+  );
+  for (const c of list) await hideConversationRow(c);
+}
+
+
 /* ------------------------------------------------ 列表项右键菜单（绑定） */
 /*
  * ⚠️ 这一段**必须放在 boot 区**，不许写进 `renderList()`：列表每次 `innerHTML` 重建，
@@ -458,6 +473,17 @@ $('listBody').addEventListener('contextmenu', (e) => {
     ]);
     return;
   }
+  /* 数字员工行（2026-12-11）：右键「隐藏」= 把这一行从左侧收走。 */
+  const empRow = e.target.closest?.('[data-emp]');
+  if (empRow) {
+    e.preventDefault();
+    const projId = empRow.dataset.proj || null;
+    const personaId = empRow.dataset.emp;
+    openCtxMenu(e.clientX, e.clientY, [
+      { label: '隐藏', run: () => hideEmpRow(projId, personaId) },
+    ]);
+    return;
+  }
   const row = e.target.closest?.('[data-conv]');
   if (!row) return;
   const c =
@@ -465,29 +491,13 @@ $('listBody').addEventListener('contextmenu', (e) => {
     (S.hiddenConversations ?? []).find((x) => x.id === row.dataset.conv);
   if (!c) return; // 列表刚重画、数据还没跟上：宁可弹原生菜单，也不要弹一个空菜单
   /*
-   * 群也给菜单（2026-10-20 用户要求，跟单聊同一套）：删除 / 不显示。
-   * 但群这两项的含义比 1:1 重（群没有聊天记录入口、历史是所有成员共享的），
-   * 所以两个动作都带二次确认，文案单独写 —— 见 `dissolveGroup` / `removeConversationForever`。
+   * 删除入口已下线（2026-12-11 用户：「删除」这个按钮去掉）。
+   * 菜单只留「不显示」，员工已删 / 群已解散时换成「归档」—— 都不动聊天记录。
    */
   e.preventDefault();
-  const running = c.status === '跑中';
   if (c.kind === 'group') {
-    /*
-     * 解散的群（2026-10-20 用户定稿）：这一行代表的是"这个群的**全部历史**"，
-     * 所以第一项是「删除并清空聊天记录」—— 整群连记录一起清（后端按 dissolvedAt 分派）；
-     * 第二项「归档」= 收进「已归档」留着（群都没了，"不显示"的语义不成立）。
-     * 没解散的群照旧：「删除」删的是**最新这一段**（群和别的段不动），「不显示」整群暂收。
-     */
-    const dissolved = !!c.dissolvedAt;
     openCtxMenu(e.clientX, e.clientY, [
-      {
-        label: dissolved ? '删除并清空聊天记录' : '删除',
-        danger: true,
-        disabled: running,
-        why: running ? '这个群还有一段在跑，等它跑完或先终止再删' : '',
-        run: () => removeConversationForever(c),
-      },
-      dissolved
+      c.dissolvedAt
         ? { label: '归档', run: () => hideConversationRow(c, 'archive') }
         : // 群的「不显示」与单聊**同一个动作、同一个接口**：只写 hiddenAt，
           // 成员关系、群助手、记录全都不动（用户 2026-10-20 明确：不显示≠解散）。
@@ -495,26 +505,8 @@ $('listBody').addEventListener('contextmenu', (e) => {
     ]);
     return;
   }
-  /*
-   * 单聊两项：
-   *   · 员工还在 → 「删除」（删这一段）+「不显示」（不占行，聊天记录里照样看得到）
-   *   · 员工已删 → 「删除并清空聊天记录」（这一行 = 这个人的全部历史，只删一段就会
-   *                留下"看不见的冗余"：剩下的段还在「已归档」里，而他已经没有任何入口了）
-   *               +「归档」（从界面彻底收走，数据留库）
-   * 两个动作走同一个接口（`/api/conversations/:id`），后端按"人还在不在"分派。
-   */
   const personaGone = !(S.personas ?? []).some((p) => p.id === c.personaId);
-  const wipe = wipeScopeOf(c);
   openCtxMenu(e.clientX, e.clientY, [
-    {
-      label: wipe ? '删除并清空聊天记录' : '删除',
-      danger: true,
-      disabled: running,
-      why: running
-        ? wipe === 'persona' ? '他还有一段在跑，等它跑完或先终止再删' : '这段还在跑，等它跑完或先终止再删'
-        : '',
-      run: () => removeConversationForever(c),
-    },
     personaGone
       ? { label: '归档', run: () => hideConversationRow(c, 'archive') }
       : { label: '不显示', run: () => hideConversationRow(c) },

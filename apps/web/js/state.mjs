@@ -33,6 +33,9 @@ export function markAppUrl() {
 
 /* ------------------------------------------------------------------ 状态 */
 
+/** 老服务端没有 /api/state.replyMode 时，/api/prefs 只兜一次（别每次轮询都多打一条） */
+let prefsTried = false;
+
 /**
  * 拉一遍全量状态（/api/state + /api/skills）。
  *
@@ -46,6 +49,18 @@ export async function load(opts = {}) {
   // 权限口径在服务端 roles.mjs，前端只读。必须赶在 renderList 之前落进 S。
   S.roles = s.roles ?? [];
   S.permissions = s.permissions ?? {};
+  // 回复模式（2026-12-11）：直播画法按它分流（班底进度胶囊 / 原生 $ 行 + 即时正文）。
+  // 服务端 config.json 是唯一真源；设置页切完会就地改 S，下一轮立即可见。
+  // /api/state 是主路；还没升级到的旧服务端没有这个字段，用 /api/prefs 兜一次（只兜一次）。
+  if (s.replyMode === 'native' || s.replyMode === 'bandi') {
+    S.replyMode = s.replyMode;
+  } else if (!prefsTried) {
+    prefsTried = true;
+    try {
+      const p = await api('/api/prefs');
+      S.replyMode = p?.replyMode === 'native' ? 'native' : 'bandi';
+    } catch { /* 拿不到就按班底画法，不影响聊天 */ }
+  }
   /*
    * 状态字典（2026-11-12）：状态只有码，中文名只在服务端词表里存一份，随 /api/state 下发。
    * 必须在任何渲染之前落进 S —— 下面那些 render* 就是按 `statusText()` 查表的。

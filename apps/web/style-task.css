@@ -195,6 +195,9 @@ details.tc-replies[open] > .tc-replies-toggle .tc-replies-unfold { display: inli
 .tc-cmt-meta { display: flex; align-items: baseline; gap: 6px; font-size: 11.5px; color: var(--dim); }
 .tc-cmt-meta b { font-size: 12px; color: var(--text); font-weight: 500; }
 .tc-cmt-text { font-size: 12.5px; line-height: 1.7; overflow-wrap: anywhere; }
+/* 原生画法（2026-12-11）：工具行跟聊天页同款 —— 等宽、灰、不画进度胶囊 */
+.tc-cmt-text .step.native-tool { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px; color: var(--dim); white-space: pre-wrap; word-break: break-all; }
 .tc-cmt-text > :first-child { margin-top: 2px; }
 .tc-cmt-text > :last-child { margin-bottom: 0; }
 /* 时间落款：回复正文底下（2026-10-29 用户："时间放回复下面"）—— 头一行只留人，时间退到页脚位 */
