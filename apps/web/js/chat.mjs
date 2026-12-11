@@ -1955,11 +1955,12 @@ export function wirePersonaTaskLinks() {
  * 的闭包（persona、toastConvErr 都是闭包里的东西），函数化后从入参拿，桌面行为一个字没变。
  * （曾供"通讯录窄屏点行直接开聊"调用 —— 那条路 2026-11-03 用户拍板改回先看详情，见 contacts.mjs。）
  *
- * 口径（2026-10-24 用户拍板，改掉"每次新开一段"的旧口径 —— 想另起一段去聊天页头的
- * 「新会话」按钮，主流做法：名片「发消息」进的就是现有聊天）：
- *   ① 你**正在聊的那段**最优先 —— "回到"就是回到刚才那儿；
- *   ② 否则最近**真聊过**的一段（空壳让位，和左栏代表会话同一个口径）；
- *   ③ 一段都没有（第一次找TA，或只剩被「不显示」收着的）→ 新建第一段。
+ * 口径（2026-12-11 调整）：**切换数字员工时一律落最新一段**。
+ * 以前优先复用"你正在聊的那段"，但从别处（CLI / 任务卡）新开过一段后，
+ * 点人还停在旧段上，用户实报"切换数字员工，期望右边展示最新会话，现在显示的不是"。
+ * 现在的顺序：
+ *   ① 最近**真聊过**的一段（空壳让位，和左栏代表会话同一个口径）；
+ *   ② 一段都没有（第一次找 TA，或只剩被「不显示」收着的）→ 新建第一段。
  */
 /**
  * 在途守卫：同一个人正在"开聊"时再点一次直接忽略（2026-11-28 QA P2）。
@@ -1977,32 +1978,26 @@ export async function openDirectChat(persona) {
   try {
     const mine = (S.conversations ?? []).filter((c) => c.kind === 'direct' && c.personaId === persona.id);
     /*
-     * 「当前会话」必须是**还在列表里**的那段（2026-11-21 用户实报）：被「不显示」的会话
-     * 服务端按 hiddenAt 剔出 S.conversations，拿它当「当前会话」复用 = 窗口开着、
-     * 消息列表永远没这行。两个判据中其一条就不算「当前」：
-     *   · 行上直接带 hiddenAt —— 本窗口眼见为实；
-     *   · S.conversations 里已经没有它 —— 别的窗口刚收走、本窗口这行还是旧数据
-     *     （通讯录页 5 秒轮询会把列表刷成真的，这个判据兜住轮询前的窗口期）。
-     * 不算「当前」就落进口径③「只剩被「不显示」收着的 → 新建第一段」。
+     * 切人 = 落**最新一段**（2026-12-11 用户实报）：不再优先"当前正开着的那段"。
+     * 从 CLI / 任务卡新开过一段之后，点人还停在旧段上，和"切到这个人的最新会话"的预期不符。
+     * 空壳让位：全空的会话排在真聊过的后面，避免点人落到一段没消息的壳里。
      */
-    const cur = S.conversation;
-    const current =
-      cur?.kind === 'direct' && cur.personaId === persona.id &&
-      !cur.hiddenAt && (S.conversations ?? []).some((x) => x.id === cur.id)
-        ? cur
-        : null;
-    const target = current
-      ?? [...mine].sort((a, b) => {
-        const ae = !(a.messageCount > 0);
-        const be = !(b.messageCount > 0);
-        if (ae !== be) return ae ? 1 : -1;
-        return String(b.updatedAt).localeCompare(String(a.updatedAt));
-      })[0];
+    const target = [...mine].sort((a, b) => {
+      const ae = !(a.messageCount > 0);
+      const be = !(b.messageCount > 0);
+      if (ae !== be) return ae ? 1 : -1;
+      return String(b.updatedAt).localeCompare(String(a.updatedAt));
+    })[0];
     const convId = target
       ? target.id
       : (await post('/api/conversations', { personaId: persona.id, title: `和 ${persona.name}` })).conversation.id;
     // 从通讯录/项目树点人开聊：一级栏回到项目页（通讯录与消息栏 2026-12-10 已下线）
-    setNav('projects');
+    /*
+     * 已经在项目栏里就**别重开项目页**（2026-12-11）：`setNav('projects')` 会异步
+     * 打开项目页，它后到就会把刚打开的聊天盖成"项目概览"——实报「点发消息跳回概览」。
+     * 本页自己会 showView('chat')，左栏也已经在，不需要再开一次。
+     */
+    setNav('projects', { skipOpen: S.nav === 'projects' });
     showView('chat');
     /*
      * 走 `openConversationSafe`：复用分支打开的那段，可能刚好被**另一个窗口**删掉了
@@ -2012,6 +2007,7 @@ export async function openDirectChat(persona) {
     await openConversationSafe(convId);
     if (S.conversation?.id !== convId) return;
     await load();
+    showView('chat');   // 项目页是异步开的：它后到也不能把聊天页盖掉（2026-12-11 实报）
     $('input').focus();
   } catch (err) {
     toastConvErr(err);   // 建会话（POST）失败也走同一张人话表
