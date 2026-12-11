@@ -5,7 +5,7 @@ import { api, cut, hhmm, initial, plain, post, AVATAR_FILE } from './ui.mjs';
 import { load, setNav } from './state.mjs';
 import { confirmDo } from './machine.mjs';
 import { openConversationSafe, resetChatPane, toastConvErr, wipeScopeOf } from './listmenu.mjs';
-import { renderList, showView } from './contacts.mjs';
+import { renderList, showView } from './list-pane.mjs';
 import { setListTitle } from './flowpages.mjs';
 import { closeDrawer, kickMember, refreshGroup } from './experts.mjs';
 import { $, S } from './core.mjs';
@@ -754,9 +754,9 @@ export async function deleteSessionFromLog(c) {
 export function paintGroupDetail(group) {
   S.groupThread = group;
   S.groupThreadId = group.id;
-  // 项目群从项目页进来时，左栏仍是项目树；只有老的通讯录入口才写「通讯录」。
+  // 项目群从项目页进来时，左栏仍是项目树；其余入口（深链/旧位置）也回落到项目
   if (S.nav === 'projects') setListTitle([{ label: '项目' }, { label: group.title }]);
-  else setListTitle('通讯录');
+  else setListTitle('项目');
 
   $('groupView').innerHTML = `
     <div class="detail-body">
@@ -947,7 +947,7 @@ export function renderMemberCandidates() {
         .map(
           (p) => `<label class="member">
             <input type="checkbox" value="${p.id}" ${memberPicked.has(p.id) ? 'checked' : ''} />
-            <span>${esc(p.name)}</span><em>${esc(`${roleNameOf(p) || '—'}${p.pendingHire ? ' · 未添加' : ''}`)}</em>
+            <span>${esc(p.name)}</span><em>${esc(roleNameOf(p) || '—')}</em>
           </label>`,
         )
         .join('')

@@ -139,9 +139,6 @@ export function readPlace() {
  * 再调入口函数；不 skipOpen 的话 setNav 会先把默认页画一遍，两边抢着渲染。
  */
 export const ROUTES = {
-  // 消息 / 通讯录已下线（2026-12-10）：老位置和老深链统一迁到项目页
-  messages: () => setNav('projects'),
-  contacts: () => setNav('projects'),
   // 信箱（2026-11-11）：一级栏，左栏列表 + 右区详情；`id` 是刷新前选中的那条通知
   inbox: ({ id } = {}) => {
     setNav('inbox', { skipOpen: true });
@@ -163,22 +160,6 @@ export const ROUTES = {
     S.settingsSection = 'skills';
     setNav('settings', { skipOpen: true });
     return openSkill(name);
-  },
-  conversation: ({ id }) => {
-    // 会话归到项目页（老位置/深链不再落到已下线的消息页）
-    if (!id) return setNav('projects');
-    return openRoute({ view: 'projConv', id });
-  },
-  persona: ({ id }) => {
-    // 员工详情恢复：通讯录一级入口已下线，落在项目页上开详情（2026-12-10 用户实报
-    // 「刷新一下，发现通讯录出来了」——这里原来 setNav('contacts') 把它画了回来）。
-    setNav('projects', { skipOpen: true });
-    return openDetail(id);
-  },
-  group: ({ id }) => {
-    // 群详情同样归到项目页（通讯录已下线）
-    if (!id) return setNav('projects');
-    return openRoute({ view: 'projGroup', id });
   },
   // 专家库：一级栏整页（分区卡片墙）
   experts: () => {
@@ -255,7 +236,32 @@ export const ROUTES = {
     return openSchedules();
   },
   // 协作中心 2026-11-07 随协作子系统整体退场；存过的旧位置 {view:'collab'}
-  // 走 openRoute 的"不认识就回消息页"兜底，不用迁移。
+  // 走 openRoute 的"不认识就回项目页"兜底，不用迁移。
+};
+
+
+
+/**
+ * **旧入口 → 现在的落点**（2026-12-11 收敛成一张表）。
+ *
+ * 消息 / 通讯录两个一级栏 2026-12-10 下线，但它们还活在两处：
+ *   · 用户浏览器里存着的老位置记录（`bandi.place` 的 route.view）；
+ *   · 老深链和内部还留着的调用（`setNav('messages' | 'contacts')`）。
+ * 以前这几条和正式页面挤在 ROUTES 里、各写各的重定向（还互相 `openRoute` 递归），
+ * 现在统一在这儿收口：**一个旧名字只有一行**，正式页面表不再混进历史包袱。
+ *
+ * 表里的函数签名与 ROUTES 一致，openRoute 先查 ROUTES，再查这里。
+ */
+const LEGACY_ROUTES = {
+  messages: () => openRoute({ view: 'projects' }),
+  contacts: () => openRoute({ view: 'projects' }),
+  conversation: ({ id } = {}) => openRoute(id ? { view: 'projConv', id } : { view: 'projects' }),
+  group: ({ id } = {}) => openRoute(id ? { view: 'projGroup', id } : { view: 'projects' }),
+  // 员工详情不是一条正式路由（它挂在项目页上开详情），所以这里直接摆栏 + 开详情
+  persona: ({ id } = {}) => {
+    setNav('projects', { skipOpen: true });
+    return openDetail(id);
+  },
 };
 
 
@@ -267,7 +273,7 @@ export const ROUTES = {
  */
 export function openRoute(route) {
   const r = route && typeof route === 'object' && typeof route.view === 'string' ? route : { view: 'projects' };
-  const open = ROUTES[r.view];
+  const open = ROUTES[r.view] ?? LEGACY_ROUTES[r.view];
   if (!open) {
     setNav('projects');
     return Promise.resolve();
@@ -292,7 +298,7 @@ export function setRoute(view, params = {}) {
 
 
 
-/** 启动时回到上次的位置。**回不去就退回消息页**——
+/** 启动时回到上次的位置。**回不去就退回项目页**——
  * 会话可能被移除、技能被删、插件被卸，存着的位置不一定还在。 */
 export async function restorePlace() {
   const p = readPlace();

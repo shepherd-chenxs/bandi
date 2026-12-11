@@ -7,7 +7,7 @@ import { openSettings } from './settings.mjs';
 import { setListTitle } from './flowpages.mjs';
 import { breadcrumb, headRow } from './connectors.mjs';
 import { confirmDo, askCheckbox } from './machine.mjs';
-import { openAddMenu, closeAddMenu, addMenu, renderList, showView, skillAddItems } from './contacts.mjs';
+import { openAddMenu, closeAddMenu, addMenu, renderList, showView, skillAddItems } from './list-pane.mjs';
 import { pickLocalDir, openProjectDetail, openTaskCardDialog, KB_ICON_BACK, KB_ICON_PLUS, TL_ICON_SEARCH } from './projects.mjs';
 /* 手机上的选择一律走任务面板那张全屏选择页（2026-11-06 用户："参考任务面板的新建任务"） */
 import { mbClosePicker, mbOpenPicker } from './chat.mjs';
@@ -1562,30 +1562,23 @@ export async function renderGitRepos(root = $('pluginView')) {
     if (terminalMine && !mine) {
       /*
        * 当前分支的 PR 已经了结（2026-12-10 实报）：以前这里会落到「还没有 PR + 领先 N」，
-       * 让人以为没建过 PR、没合并。现在明确报终态 —— 已合并就写「已合并进 base」，
-       * 已关闭就写「已关闭（未合并）」，都不再给「建 PR」的误导性 CTA。
+       * 让人以为没建过 PR、没合并。现在：已关闭仍明说；**已合并不再补说明**——
+       * 下面 PR 列表里那条自己写着「已合并」，同一件事说两遍是废话（2026-12-11 用户圈掉）。
        *
-       * 但**合并之后又冒出新提交**时不能说「不用再建 PR」（2026-12-10 二次实报）：
-       * 那些提交还没进 base，右上角「建 PR」得能亮。已推送就直接建；没推先把话说明白。
+       * 合并之后又冒出新提交时，那些提交还没进 base，右上角「建 PR」得能亮：
+       * 已推送就直接建；没推的情况弹窗里有现成告警，这里不重复。
        */
       const toBase = terminalMine.baseRef || base;
       const isMerged = terminalMine.state === 'merged';
-      const sameAsBase = state?.ahead === 0;
       const pendingN = pendingCommits.length;
-      const head = `<div class="gr-pr-cta ${isMerged ? 'ok' : 'dim'}">当前分支 <b>${esc(cur)}</b> 的 PR <b>#${terminalMine.number}</b> `;
-      if (isMerged && pendingN > 0) {
-        /* 合并后又有未进 PR 的提交：文案全去掉（提交行自己看得见，按钮就在右上角），
-           只把「建 PR」点亮；没推送 / 没上游的情况，弹窗里有现成的告警，不在这里重复。 */
-        canCreate = true;
+      if (isMerged) {
+        if (pendingN > 0) canCreate = true;
         cta = renderCommitList();
       } else {
-        createWhy = isMerged
-          ? `当前分支的 PR #${terminalMine.number} 已合并进 ${toBase}，不用再建 PR`
-          : `当前分支的 PR #${terminalMine.number} 已关闭（未合并），要重做请从最新 ${toBase} 拉新分支`;
-        const tail = isMerged
-          ? `已合并进 <b>${esc(toBase)}</b>${sameAsBase ? `，与 ${esc(toBase)} 一致（领先 0）` : ''} —— 不用再建 PR`
-          : '已关闭（未合并）—— 如要重做，请从最新 base 拉一条新分支';
-        cta = `${head}${tail}。</div>${renderCommitList()}`;
+        createWhy = `当前分支的 PR #${terminalMine.number} 已关闭（未合并），要重做请从最新 ${toBase} 拉新分支`;
+        cta =
+          `<div class="gr-pr-cta dim">当前分支 <b>${esc(cur)}</b> 的 PR <b>#${terminalMine.number}</b> ` +
+          `已关闭（未合并）—— 如要重做，请从最新 base 拉一条新分支。</div>${renderCommitList()}`;
       }
     } else if (!mine) {
       if (cur && cur !== base) {

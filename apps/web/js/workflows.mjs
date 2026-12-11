@@ -4,7 +4,7 @@ import { esc, setRoute, toast } from './shell.mjs';
 import { ICON_WB_FLOW, api } from './ui.mjs';
 import { setNav } from './state.mjs';
 import { askText, confirmDo } from './machine.mjs';
-import { showView } from './contacts.mjs';
+import { showView } from './list-pane.mjs';
 import { openDesigner, openRunBrowser, setListTitle } from './flowpages.mjs';
 import { $, S } from './core.mjs';
 import { registerUp } from './navstack.mjs';
@@ -31,7 +31,7 @@ export async function openWorkflows(pickId = null, opts = {}) {
   S.flowProjectId = null;
   // **先把一级栏落定再画左栏**：左栏的渲染有"只属于当前一级栏"的守卫，
   // 从工作台进来时 S.nav 还是 plugins，不先切过来就会画出一片空白（踩过）。
-  // keepView：归档视图里删完模板别把自己弹回主清单（消息模块 keepArchiveView 同款）。
+  // keepView：归档视图里删完模板别把自己弹回主清单。
   setNav('workflows', { skipOpen: true, keepFlowArchiveView: !!opts.keepView });
   document.body.classList.remove('no-list');
   // 左栏顶上就是"你在哪儿"：工作台 › 流程编排（面包屑从右页头挪过来，见 setListTitle）

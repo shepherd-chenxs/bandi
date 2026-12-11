@@ -3,7 +3,7 @@
 import { openRoute, savePlace, toast } from './shell.mjs';
 import { api } from './ui.mjs';
 import { openSettings, openMe } from './settings.mjs';
-import { closeAddMenu, renderList, showContactsHome, showView } from './contacts.mjs';
+import { closeAddMenu, renderList, showView } from './list-pane.mjs';
 import { openWorkflows } from './workflows.mjs';
 import { closeRunStream, setListTitle } from './flowpages.mjs';
 import { openExperts, openPlugins } from './experts.mjs';
@@ -36,11 +36,7 @@ export function markAppUrl() {
 /**
  * 拉一遍全量状态（/api/state + /api/skills）。
  *
- * `opts.dotsOnly` —— **只同步忙/闲的点，不重画列表**。
- * 通讯录的 5 秒轮询本来就是为了那颗绿点，但过去每拍都调 renderList()，
- * 整个 #listBody 的 innerHTML 重建一次，头像 <img> 跟着重建、重新解码 ——
- * 用户看到的就是"头像每 5 秒闪一下"（2026-10-31 实报）。
- * 数据照旧全部更新进 S，只是不动 DOM；切走再回来时 renderList 会画出最新的一份。
+ * 拉完直接把界面落到位：数据全部更新进 S 之后调一次 renderList()。
  */
 export async function load(opts = {}) {
   const [s, sk] = await Promise.all([api('/api/state'), api('/api/skills')]);
@@ -109,8 +105,7 @@ export async function load(opts = {}) {
       S.isAdmin = true;
     }
   }
-  if (opts.dotsOnly) syncBusyDots();
-  else renderList();
+  renderList();
   // 详情页开着时，那枚忙/闲徽标也要跟着变（轮询只重画了列表，没重画详情）
   const open = S.persona ? S.personas.find((x) => x.id === S.persona.id) : null;
   const el = $('dBusy');
@@ -122,51 +117,6 @@ export async function load(opts = {}) {
     el.textContent = open.busy ? '工作中' : '空闲';
     el.classList.toggle('busy', !!open.busy);
   }
-}
-
-
-
-/**
- * 只改「忙/闲」那一颗绿的，其余 DOM 一动不动（供 `load({ dotsOnly: true })` 用）。
- *
- * 通讯录行的人头上挂着一颗 `.dot`，行上写死 `data-persona=<id>`；
- * 数据刚从 /api/state 更新进 S.personas，这里只把 class 跟上。
- * 找不到人就跳过 —— 列表可能是别的页面画的（消息列表的行不带 data-persona）。
- */
-function syncBusyDots() {
-  document.querySelectorAll('#listBody [data-persona]').forEach((row) => {
-    const p = S.personas.find((x) => x.id === row.dataset.persona);
-    const dot = row.querySelector(':scope > .dot');
-    if (p && dot) dot.classList.toggle('busy', !!p.busy);
-  });
-}
-
-
-/**
- * 通讯录开着的时候，轻量轮询一下忙/闲。
- *
- * 忙闲是**服务端算的**（看有没有正在跑的活），而全站没有定时刷新 ——
- * 不轮询的话，波哥在群里写代码，通讯录还显示"闲"（用户实报）。
- * 5 秒一次、只在通讯录这一页开着时跑，离开就停。
- */
-export let contactsTimer = null;
-
-
-export function syncContactsPoll() {
-  clearInterval(contactsTimer);
-  contactsTimer = null;
-  if (S.nav !== 'contacts') return;
-  contactsTimer = setInterval(() => {
-    if (S.nav !== 'contacts') {
-      clearInterval(contactsTimer);
-      contactsTimer = null;
-      return;
-    }
-    // 有弹窗开着就跳过这一拍：重画会让背后跳一下，透过遮罩看就是"弹窗在有频率地闪"
-    if (document.querySelector('dialog[open]')) return;
-    // 只同步那颗绿点：整表重画会让头像 <img> 跟着重建，每 5 秒闪一次（用户实报）
-    load({ dotsOnly: true }).catch(() => {});
-  }, 5000);
 }
 
 
@@ -189,16 +139,10 @@ export function setNav(nav, opts = {}) {
   S.nav = nav;
   // 一级栏只是兜底：具体页面的入口函数会在摆好后调 setRoute 覆盖成更具体的那个
   S.route = null;
-  /*
-   * 「已归档」是消息模块里的**子视图**（左栏换一份列表），离开消息、或走任何正常的
-   * setNav('messages') 都要退出它 —— 只有 enterArchiveView 自己带 keepArchiveView 进来。
-   * 不这样收口的话，从归档视图点去别处再回来，左栏还停在归档列表上。
-   */
-  if (!opts.keepArchiveView) S.archivedView = false;
-  // 工作流的「已归档」也是子视图（消息模块同款）：离开工作流、或正常进来都退回主清单。
+  // 工作流的「已归档」是左栏的子视图：离开工作流、或正常进来都退回主清单。
   // 归档视图里删完模板要留在原地，走 openWorkflows(id, {keepView:true}) 把旗子带上。
   if (!opts.keepFlowArchiveView) S.flowArchivedView = false;
-  // 左栏底部固定条是**跨列表**的（消息/工作流的「已归档 N」都挂这儿）：
+  // 左栏底部固定条是**跨列表**的（工作流的「已归档 N」挂这儿）：
   // 切栏先清空，谁的入口谁自己再写 —— 不然从工作流切去代码托管，那行「已归档」还赖在页底。
   const lf = $('listFoot');
   if (lf) lf.innerHTML = '';
@@ -227,10 +171,8 @@ export function setNav(nav, opts = {}) {
   const hl = nav === 'workflows' || nav === 'experts' ? 'plugins' : nav;
   document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.nav === hl));
   setListTitle(
-    nav === 'messages' ? '消息'
-    : nav === 'inbox' ? '信箱'
+    nav === 'inbox' ? '信箱'
     : nav === 'tasks' ? '任务'
-    : nav === 'contacts' ? '通讯录'
     : nav === 'workflows' ? '流程编排'
     : nav === 'plugins' ? '工作台'
     : nav === 'projects' ? '项目'
@@ -239,20 +181,19 @@ export function setNav(nav, opts = {}) {
     : '设置',
   );
   $('listAction').textContent = '＋';
-  $('listAction').title =
-    nav === 'contacts' ? '发起群聊' : '新建项目群';
-  // 消息页没有"新建"：发起群聊的入口在通讯录（那里能一次选"群聊 or 员工"）
+  $('listAction').title = '新建项目群';
+  // 消息/通讯录页已下线：右上角 ＋ 只在项目页露脸（其余整页左栏都收起）
   $('listAction').classList.toggle(
     'hidden',
-    nav === 'settings' || nav === 'inbox' || nav === 'workflows' || nav === 'messages' || nav === 'plugins' || nav === 'experts' || nav === 'me' || nav === 'tasks',
+    nav === 'settings' || nav === 'inbox' || nav === 'workflows' || nav === 'plugins' || nav === 'experts' || nav === 'me' || nav === 'tasks',
   );
   // 工作台：宫格首页左栏整个收掉；进插件后左栏让位给插件自己的列表（搜索框对插件没用）。
   // 专家库是整页卡片墙，搜索框同样没用 —— 一起收掉。我的页同理（整页，见 settings.mjs openMe）。
   // 信箱（2026-11-12）：通知多了翻着找费劲，搜索框放开 —— 过滤在 inbox.mjs 自己做。
   $('search').closest('.list-search')?.classList.toggle('hidden', nav === 'plugins' || nav === 'experts' || nav === 'me' || nav === 'tasks');
   // 换栏顺手清搜索（2026-10-29）：旧关键词是上一个栏的语境（在代码托管搜仓库名，
-  // 切到消息不该还滤着）。只在**真的换了栏**时清 —— 同栏内点行重摆（通讯录点员工详情
-  // 也是一遍 setNav('contacts')）不能把用户正打着字的搜索框清掉。
+  // 切到项目不该还滤着）。只在**真的换了栏**时清 —— 同栏内点行重摆
+  // （比如项目树里点开一段会话）不能把用户正打着字的搜索框清掉。
   if (prevNav !== nav && S.filter) {
     S.filter = '';
     const si = $('search');
@@ -274,10 +215,8 @@ export function setNav(nav, opts = {}) {
   }
   renderList();
   savePlace();   // 换了位置就记下来，刷新后能回来
-  // 通讯录要看实时忙/闲 → 开着这一页时轮询；离开自动停
-  syncContactsPoll();
   // 离开工作流页就把它那条实时流收掉：留着的话跑完会去重画左栏，
-  // 而左栏此刻属于别人（通讯录）—— 两个页面抢着画（踩过）
+  // 而左栏此刻属于别人 —— 两个页面抢着画（踩过）
   if (nav !== 'workflows') closeRunStream();
 
   // 主区要跟着一级栏走，否则会出现「点了技能，右边还停在聊天」这种错位
@@ -298,8 +237,6 @@ export function setNav(nav, opts = {}) {
   // 再连一条就成环了；openRoute 本来就是"整站唯一的分发点"。
   else if (nav === 'tasks') openRoute({ view: 'taskBoard' }).catch((e) => toast(e.message, 'error'));
   else if (nav === 'inbox') openInbox();
-  // 通讯录（2026-10-24 对齐主流通讯录 App）：切过来先落在空态上，不残留上一段聊天 ——
-  // 点左栏的群/员工才进详情。聊天归消息页，这两个模块的主区不共用了。
-  else if (nav === 'contacts') showContactsHome();
+  // 兜底（一级栏之外的老 nav 名）：主区回聊天视图
   else showView('chat');
 }

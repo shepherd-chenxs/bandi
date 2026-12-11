@@ -6,7 +6,7 @@ import { load, setNav } from './state.mjs';
 import { breadcrumb, headRow } from './connectors.mjs';
 import { askText, confirmDo } from './machine.mjs';
 import { openConversationSafe } from './listmenu.mjs';
-import { renderList, showView } from './contacts.mjs';
+import { renderList, showView } from './list-pane.mjs';
 import { openWorkflows, wbCard, workbenchFlowSection } from './workflows.mjs';
 import { openProjectsPage, openTaskBoard, workbenchAutoSection, workbenchProjectSection } from './projects.mjs';
 import { openFlowRun, setListTitle } from './flowpages.mjs';
@@ -94,7 +94,9 @@ export async function openExperts() {
 
 
 
-/** 一张专家卡：头像（沿用 avatarStyle 配色）+ 名字/岗位 + 一句话 + 动作（技能不上卡片，详情弹窗里看） */
+/** 一张专家卡：头像（沿用 avatarStyle 配色）+ 名字/岗位 + 一句话（技能不上卡片，详情弹窗里看）。
+ *  2026-12-11：不再挂「已添加/未添加」状态 —— 通讯录概念已下线，专家库就是整本目录，
+ *  谁进哪个项目群只跟项目绑定有关，跟"是否已添加"无关。 */
 export function expertCard(x) {
   const hired = !!x.hired;
   const name = x.hiredPersona?.name || x.name;
@@ -112,12 +114,6 @@ export function expertCard(x) {
       </div>
     </div>
     <div class="expert-intro">${esc(x.intro || '')}</div>
-    ${hired
-      // 已添加：胶囊本身可点 = 移出入口（2026-10-23）
-      ? '<button type="button" class="pill expert-hired expert-fire" data-expert-fire="' + esc(x.key) + '" title="已添加 —— 点击移出">已添加</button>'
-      // 未添加只是状态（2026-12-10 用户拍板：通讯录没了，「添加好友」这套动作去掉；
-      // 群成员直接从整个专家库里挑，拉进群时才落地成员工）
-      : '<span class="pill expert-hired expert-pending" title="未添加 —— 在群成员里从专家库选他">未添加</span>'}
   </div>`;
 }
 
@@ -131,10 +127,9 @@ export function expertCard(x) {
  * `verification-before-completion` 配一段英文，雇主读完不知道这人会干什么。
  * 现在就是一页「这个人」：
  *   头像 + 花名 + 岗位 + 一句话简介 + **擅长**（三四条中文短语，服务端的 strengths）
- *   已添加的下面只有「移出班底」；未添加的只说明"在群成员里选"（2026-12-10 起不再有添加好友）。
+ *   已经落地成数字员工的，额外给一个「移出班底」入口（清理用；目录里没落地的没有这个动作）。
  * 技能挂载、岗位手册、指令原文一个字没删（都还在服务端、还在生效），只是不再摆到脸上 ——
  * 要看它们去 `data/` 或代码里看，界面上没有"这人的提示词"这种入口。
- * 移出按钮与卡片右上角那枚胶囊**等价**（同一个 fireExpert），
  * 动作完不关弹窗：afterExpertAction 刷新的是墙和 S.experts，这里按新数据原地重画。
  */
 function paintExpertDetail(x) {
@@ -150,10 +145,9 @@ function paintExpertDetail(x) {
       <div class="exd-who">
         <div class="exd-name-row">
           <span class="exd-name">${esc(name)}</span>
-          <span class="exd-role">${esc(x.role || '')}${x.department ? ' · ' + esc(x.department) : ''} · ${hired ? '<span class="exd-on">已添加</span>' : '未添加'}</span>
+          <span class="exd-role">${esc(x.role || '')}${x.department ? ' · ' + esc(x.department) : ''}</span>
         </div>
         ${x.intro ? `<div class="exd-intro">${esc(x.intro)}</div>` : ''}
-        ${hired ? '' : '<div class="dim" style="font-size:12px;margin-top:8px">在群成员里从专家库选他，拉进群时自动创建成数字员工。</div>'}
       </div>
     </div>
     ${str.length
@@ -257,17 +251,9 @@ export function paintExperts() {
       .join('');
 
     $('expertGrid').innerHTML = sections || `<div class="empty" style="padding:36px 12px">没有匹配「${esc(expertQ.trim())}」的专家 —— 试试花名（张坤）、岗位（运维）或技能名。</div>`;
-    // 已雇佣胶囊可点 = 移出（2026-10-23）：走 fireExpert 的确认弹窗，移出完原地退回「未添加」
-    $('expertGrid').querySelectorAll('[data-expert-fire]').forEach((el) => {
-      el.onclick = () => fireExpert(el.dataset.expertFire).catch((e) => toast(e.message, 'error'));
-    });
-    // 点卡片本体 = 弹人物详情卡（2026-10-25）。卡上那两枚胶囊（雇佣 / 已雇佣）各有自己的
-    // onclick，先拦一道 closest('button')，点胶囊不弹详情。
+    // 点卡片本体 = 弹人物详情卡（2026-10-25）；移出班底只在详情弹窗里（2026-12-11 去掉卡片上的状态胶囊）
     $('expertGrid').querySelectorAll('[data-expert-key]').forEach((el) => {
-      el.onclick = (e) => {
-        if (e.target.closest('button')) return;
-        openExpertDetail(el.dataset.expertKey);
-      };
+      el.onclick = () => openExpertDetail(el.dataset.expertKey);
     });
   };
   paintGrid();
@@ -282,7 +268,7 @@ export function paintExperts() {
 
 /**
  * 移出一位数字员工：破坏性动作，先走全站统一的确认弹窗（confirmDo）。
- * 入口在员工详情的「⋯」菜单 + 专家库卡片右上角胶囊。
+ * 入口只剩人物详情弹窗里的「移出班底」（2026-12-11 起卡片上的状态胶囊已去掉）。
  *
  * 2026-12-10 起「添加好友」动作已经撤掉（群成员直接从整个专家库挑），
  * 这里只保留**移出**，用来清理不再需要的员工。
@@ -311,8 +297,8 @@ export async function fireExpert(key, { stayContacts = false, name = null } = {}
 
 
 /**
- * 雇佣/解聘之后的收尾：目录（hired 标记）与通讯录人员两边都要重拉；
- * 专家库还开着就按新数据重画（卡片在两段之间挪）。
+ * 移出数字员工之后的收尾：目录（hired 标记）与员工名单两边都要重拉；
+ * 专家库还开着就按新数据重画（头像/名字退回目录里的那份）。
  */
 export async function afterExpertAction() {
   await Promise.all([loadExperts(), load()]); // load() 刷 personas（通讯录「数字员工」段跟着变）

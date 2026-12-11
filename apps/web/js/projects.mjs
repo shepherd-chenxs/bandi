@@ -5,7 +5,7 @@ import { ICON_FOLDER, ICON_WB_BOARD, ICON_WB_CLOCK, ICON_WB_FLOW, api, createCom
 import { setNav } from './state.mjs';
 import { breadcrumb, headRow } from './connectors.mjs';
 import { confirmDo, askText } from './machine.mjs';
-import { showView } from './contacts.mjs';
+import { showView } from './list-pane.mjs';
 import { wbCard } from './workflows.mjs';
 import { hint, openFlowRun, paintRun, setListTitle } from './flowpages.mjs';
 import { attsHtmlOf, firstMeaningfulLine, isMineHuman, isNarrowPh, mbOpenPicker, openConversation, streamRun, timelineOf } from './chat.mjs';

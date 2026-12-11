@@ -8,7 +8,7 @@ import { api, dt, failHtml, initial, personaAvatar, post, showFail, wireDialogHe
 import { headRow, renderConnectors, renderExtensions, renderMachinePage, renderPlugins, renderRuntimePage } from './connectors.mjs';
 import { openRemotePage, setPluginRerender } from './experts.mjs';
 import { askText, confirmDo } from './machine.mjs';
-import { renderList, showView } from './contacts.mjs';
+import { renderList, showView } from './list-pane.mjs';
 import { setListTitle } from './flowpages.mjs';
 import { openCodeRepoPage, renderSkillCards } from './skills.mjs';
 /* 「这台机器」版本行的「检查更新」（2026-12-02 v1.8.4）：与标题栏那颗共用同一份状态 */
@@ -440,7 +440,7 @@ export async function openMe() {
     if (!isUser) return;
     const v = await askText({
       title: '设置昵称',
-      body: '昵称是全端的显示名：通讯录、聊天署名、派活选人都会用它。账号名和署名匹配不受影响。留空 = 清除。',
+      body: '昵称是全端的显示名：聊天署名、派活选人都会用它。账号名和署名匹配不受影响。留空 = 清除。',
       value: nick,
       placeholder: '最多 20 个字',
       ok: '保存',

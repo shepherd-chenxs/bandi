@@ -305,8 +305,8 @@
   .item {
     position: relative;
     border-radius: 0;
-    /* 上下内边距单独成变量：通讯录要把行压矮一档（见下方 .mb-cv），
-       而状态点的落位跟它算在一起，必须能从同一个地方改。 */
+    /* 上下内边距单独成变量：需要压矮行高的列表（比如将来的紧凑清单）
+       可以从同一个地方改，状态点的落位也跟着算。 */
     padding: var(--mb-item-pad, 12px) var(--mb-pad, 16px);
     gap: 12px;
     /* 单行项（设置分节这种没有头像/副标题的）52px 就够；
@@ -510,45 +510,7 @@
   /* 索引条要相对"列表这一栏"定位：它不能跟着 #listBody 一起滚 */
   .list-panel { position: relative; }
 
-  /*
-   * 这一栏的底压成灰，行留白 —— 入口卡才"浮"得起来。
-   * 全是白底时（改版第一版实测）群聊/部门两行和下面的人混成一片，看不出这是一组入口，
-   * 反而像 C 组的两名成员。
-   *
-   * ⚠️ 不能直接用 --bg：浅色主题下 --bg #f7f8f9 和白行 #ffffff 只差 8/255，
-   *    白卡浮不起来。浅色单独给一档更深的底（--mb-cvbg）。
-   */
-  .list-body.mb-cv-root { background: var(--mb-cvbg, var(--mb-page, var(--bg))); }
-  .list-body.mb-cv-root .item { background: var(--mb-surface, var(--side)); }
-  /* 按压态特异性要跟着抬一格，否则被上面那条白底盖掉（触屏没 hover，这是唯一的点按反馈） */
-  .list-body.mb-cv-root .item:active { background: var(--mb-press, var(--active)); }
-
-  /*
-   * 通讯录的带头像行压矮一档（2026-10-31 用户："人物卡有点高，调小一些"）。
-   * 通用行是 12+48+12 = 72px，一屏（844 高）只能看到 8 个人，扫起来太散；
-   * 这里是 9+42+9 = 60px，跟主流手机通讯录同档，一屏 11 个人。
-   * 只压通讯录（首页 + 群聊/部门子页 + 搜索态都用 .mb-cv）——
-   * 消息列表行里还有时间戳和两行预览，压了反而挤，那边保持 72。
-   * 用变量覆盖而不是重写 padding：分割线起点（--mb-gutter）和状态点的位置
-   * 都是拿 --mb-avatar / --mb-item-pad 算出来的，改一处就全跟着走。
-   */
-  .list-body.mb-cv .item:has(> .avatar) {
-    --mb-avatar: 42px;
-    --mb-item-pad: 8px;
-  }
-  .list-body.mb-cv .item .avatar { font-size: 15px; border-radius: 9px; }
-  /*
-   * 行高真正的瓶颈不是头像，是文字块：名字 17px 的默认行高 26.4 + 副标题 18.2 + 2 = 48px，
-   * 比 42 的头像还高，所以只调 --mb-avatar 行高一点都不变（实测 72 → 66 就卡住了）。
-   * 名字给 22px 行高（够 17px 字上下各留 2.5）、副标题 17px + 1px 间距 = 40px，
-   * 这时行高才由头像决定：42 + 8×2 = 58。
-   */
-  .list-body.mb-cv .item .line1 { line-height: 22px; }
-  .list-body.mb-cv .item .line2 { margin-top: 1px; line-height: 17px; }
-  .list-body.mb-cv .item .who > b { line-height: 22px; }
-  .list-body.mb-cv .item .who > .sub { margin-top: 1px; line-height: 17px; }
-
-  /* 子页（群聊 / 部门 / 某部门）的「←」：钉在页头左侧，标题照旧居中 */
+  /* 子页的「←」（信箱等二级列表页）：钉在页头左侧，标题照旧居中 */
   .mb-head-back {    position: absolute;
     left: 0;
     top: 50%;
@@ -566,160 +528,6 @@
   }
   .mb-head-back svg { width: 22px; height: 22px; }
   .mb-head-back:active { opacity: .55; }
-
-  /* 通讯录首页导航栏的放大镜（2026-11-17）：点进独立搜索页 ——
-     与 #listAction 同款修法（44×44 透明热区、无边框、tint 色），钉在 ＋ 左边 */
-  /* 放大镜走文字色（2026-11-17 用户："改成黑色"）：它是导航动作里唯一新加的图标，
-     黑色跟标题同一档，不再和蓝色的「＋」抢视线 */
-  .mb-head-search {
-    position: absolute;
-    right: 50px;
-    top: calc(env(safe-area-inset-top, 0px) + var(--mb-nav, 44px) / 2);
-    transform: translateY(-50%);
-    width: 44px;
-    height: 44px;
-    display: grid;
-    place-items: center;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--mb-text, var(--text));
-    cursor: pointer;
-  }
-  .mb-head-search svg { width: 22px; height: 22px; }
-  .mb-head-search:active { opacity: .45; }
-  /* 消息页没有 ＋（#listAction 那栏藏了），放大镜独占右格 */
-  .mb-head-search.solo { right: 6px; }
-
-  /* 搜索页（2026-11-17）：页面顶部一条搜索框 + 下面结果列表。
-     输入框沿用 .ls-field 的图标布局，底子用 fill 色、聚焦给外框（同输入区胶囊的配方） */
-  .mb-cv-search {
-    padding: 8px 12px;
-    background: var(--mb-surface, var(--side));
-    border-bottom: 0.5px solid var(--mb-hairline, var(--line));
-  }
-  .mb-cv-search .ls-field { position: relative; display: flex; align-items: center; width: 100%; }
-  .mb-cv-search input {
-    width: 100%;
-    /* 36 → 40（2026-11-17 用户："搜索框高度增加一些"） */
-    height: 40px;
-    padding: 0 30px;
-    border: 0;
-    border-radius: 10px;
-    background: var(--mb-fill, var(--input));
-    color: var(--mb-text, var(--text));
-    font-size: 15px;
-  }
-  .mb-cv-search input:focus {
-    outline: none;
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent);
-  }
-  .mb-cv-search .ls-ico { position: absolute; left: 9px; color: var(--mb-text-3, var(--dim)); }
-  .mb-cv-search .ls-clear {
-    position: absolute;
-    right: 4px;
-    width: 26px;
-    height: 26px;
-    border: 0;
-    background: transparent;
-    color: var(--mb-text-3, var(--dim));
-    font-size: 16px;
-    line-height: 1;
-  }
-  .mb-cv-search .ls-clear[hidden] { display: none; }
-
-  /* ── 入口卡：群聊 / 部门 ── */
-  .mb-cv-entry {
-    margin: 10px 12px 12px;
-    background: var(--mb-surface, var(--side));
-    border-radius: var(--mb-r-card, 12px);
-    overflow: hidden;
-  }
-  .mb-cv-row { padding-right: 30px; }
-
-  /* 能进去的行必须有箭头（跟设置行同一套 chevron，位置也一致） */
-  .mb-cv-row::after {
-    content: '';
-    position: absolute;
-    right: 13px;
-    top: 50%;
-    width: 7px;
-    height: 7px;
-    margin-top: -4px;
-    border-right: 1.8px solid var(--dim);
-    border-bottom: 1.8px solid var(--dim);
-    transform: rotate(-45deg);
-    opacity: .65;
-    pointer-events: none;
-  }
-
-  .mb-cv-ico {
-    width: 36px;
-    height: 36px;
-    flex: 0 0 36px;
-    border-radius: 9px;
-    display: grid;
-    place-items: center;
-    background: color-mix(in srgb, var(--accent) 13%, transparent);
-    color: var(--accent);
-  }
-  .mb-cv-ico svg { width: 21px; height: 21px; }
-
-  /* 分割线跟着图标右侧起（默认是 16px，那样会从图标身上穿过去） */
-  .item:has(> .mb-cv-ico) { --mb-gutter: calc(var(--mb-pad, 16px) + 36px + 12px); }
-
-  /* ── A–Z 组头（吸顶灰条） ── */
-  .mb-az-head {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    padding: 5px var(--mb-pad, 16px) 4px;
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: .5px;
-    color: var(--dim);
-    /* 比页底再深一档：它是"夹在白行之间的灰条"，用 --mb-fill 会跟灰底糊成一片 */
-    background: color-mix(in srgb, var(--text) 8%, var(--mb-cvbg, var(--bg)));
-    border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
-    user-select: none;
-  }
-
-  /*
-   * ── 右侧索引条 ──
-   * 浮在列表上（iOS 索引条就是这个形态：半透明玻璃压着列表，不是另开一列）。
-   * touch-action: none 必须有 —— 手指在条上竖滑是"扫字母"，不能让它同时滚列表。
-   */
-  .mb-az {
-    position: absolute;
-    z-index: 6;
-    right: 1px;
-    top: 50%;
-    transform: translateY(-50%);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    padding: 8px 2px;
-    border-radius: 14px;
-    background: color-mix(in srgb, var(--mb-surface, var(--side)) 88%, transparent);
-    -webkit-backdrop-filter: blur(10px);
-    backdrop-filter: blur(10px);
-    /* 没边没影时它就是一列悬空的字，看不出"这儿能按"；一圈极淡的边 + 投影就够 */
-    box-shadow:
-      0 0 0 0.5px color-mix(in srgb, var(--text) 12%, transparent),
-      0 2px 10px color-mix(in srgb, var(--text) 8%, transparent);
-    touch-action: none;
-    user-select: none;
-  }
-  .mb-az span {
-    width: 19px;
-    text-align: center;
-    font-size: 10.5px;
-    line-height: 1.36;
-    font-weight: 600;
-    color: var(--dim);
-  }
-  /* 高亮只换色 + 加粗：改字号会让条本身抖一下（每个字母高度变了） */
-  .mb-az span.on { color: var(--accent); font-weight: 700; }
 }
 
 /* ============================================================ 4b. 「＋」菜单（导航栏下方下拉） */
@@ -731,7 +539,7 @@
  * 真机那只"半透明 / 只画出一截"的毛病不在样式，在**挂载点**：
  * 菜单原来 append 在 `.list-head` 里，而手机端导航栏带 backdrop-filter（玻璃栏 = 合成层），
  * Android WebView 会把溢出合成层的子元素裁掉不画。JS 已改成挂 body + position:fixed
- * 按视口坐标摆（见 contacts.mjs openAddMenu），这里只补手机端的观感：
+ * 按视口坐标摆（见 list-pane.mjs openAddMenu），这里只补手机端的观感：
  * 实底（跟导航栏同一档 --mb-surface，别用 --panel 那档深色）、发丝描边、浮起阴影。
  */
 @media (max-width: 900px) {
@@ -1815,7 +1623,7 @@ body.mb-chat .chat-head .mb-chat-back {
     transform: translateY(-1px);
   }
 
-  /* 设置列表顶上的「← 我的」行（contacts.mjs 画的）：图标 + 文字，跟 IM 列表行同高 */
+  /* 设置列表顶上的「← 我的」行（list-pane.mjs 画的）：图标 + 文字，跟 IM 列表行同高 */
   body.mb-narrow .mb-set-card .item.mb-set-back {
     min-height: 48px;
     gap: 8px;
@@ -3186,7 +2994,6 @@ body.mb-chat .chat-head .mb-chat-back {
      ⚠️ .me-hero-card 不在列（2026-11-06）：hero 已改横排，它是渐变背景的内容本身，
      带上这圈边就又变回"一张卡"，跟渐变头脱节了。 */
   body.mb-narrow .mb-set-card,
-  body.mb-narrow .mb-cv-entry,
   body.mb-narrow #settingsView .me-entry-sec .set-box,
   body.mb-narrow #settingsView .me-sec-card,
   body.mb-narrow #settingsView .me-out-box,
@@ -3235,24 +3042,6 @@ body.mb-chat .chat-head .mb-chat-back {
 /* ============================================================ 17.2 通讯录 */
 
 @media (max-width: 900px) {
-  /*
-   * A–Z 组头：13 / 次色 / 无下边线。
-   * 底色跟着新页底重算 —— 原来那条 mix 的基色是 var(--text) 8% + 旧 cvbg，
-   * 旧值近黑时看不出问题，换到纯黑后 8% 白压黑会发灰一片。
-   */
-  .mb-az-head {
-    font-size: 13px;
-    font-weight: 500;
-    letter-spacing: 0;
-    color: var(--mb-text-2, var(--dim));
-    background: color-mix(in srgb, var(--text) 6%, var(--mb-cvbg, var(--bg)));
-    border-bottom: 0;
-  }
-
-  /* 右侧索引条：字母次色、当前字母主色（tint）；与桌面 --accent 有意分档 */
-  .mb-az span { color: var(--mb-text-2, var(--dim)); }
-  .mb-az span.on { color: var(--mb-tint, var(--accent)); }
-
   /* 子页「←」：同 .mb-back 一样走文字色（2026-11-17 返回钮统一改黑，不用 tint） */
   .mb-head-back { color: var(--mb-text, var(--text)); }
 

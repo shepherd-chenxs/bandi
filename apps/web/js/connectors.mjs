@@ -6,7 +6,7 @@ import { setNav } from './state.mjs';
 import { openSettings } from './settings.mjs';
 import { mountRemoteAccessCard } from './securityadmin.mjs';
 import { askConfirm, confirmDo, paintLocalRuntimes, renderBackupSection, taskTail } from './machine.mjs';
-import { renderList } from './contacts.mjs';
+import { renderList } from './list-pane.mjs';
 import { openProjectsPage, openTaskBoard } from './projects.mjs';
 import { openPlugins } from './experts.mjs';
 // 「协作」分节 2026-11-02 二十三改搬去 collab.mjs（协作中心页 #clBranchMount）——

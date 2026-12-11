@@ -2214,3 +2214,18 @@ scrollHeight = clientHeight（整页不再多出滚动条）。减到 200 会溢
 - 群设置里的「群名称」行及改名接线撤掉；群名跟随项目名，改名走项目那边。
 
 `sw.js` → v439。
+
+## 2026-12-11 · 清理下线入口的遗留静态（contacts.mjs → list-pane.mjs）
+
+消息 / 通讯录两个一级栏 2026-12-10 下线后，`contacts.mjs` 里约 700 行列表渲染
+（会话列表、按部门/首字母分组的员工索引、手机搜索页、A–Z 索引条）已经不可达：
+`state.setNav` 把这两个 nav 名统一改写成 `projects`。这轮按引用清零：
+
+- 文件改名 `contacts.mjs` → `list-pane.mjs`，只留还在用的左栏调度、`＋` 菜单与视图切换；
+- 删除上述死渲染 + `showPlaceholder` / `showContactsHome` / `contactAddItems` /
+  A–Z 分组工具；`state.mjs` 里的通讯录忙闲轮询与 `dotsOnly` 通道一并撤掉；
+- `shell.mjs` 的 5 条旧路由收进一张 `LEGACY_ROUTES` 表，正式 `ROUTES` 不再混历史重定向；
+- 预缓存清单同步改名，`mobile.css` 删掉 `.mb-cv-*` / `.mb-az*` / `.mb-head-search` 这些
+  再也挂不上的样式。
+
+`sw.js` → v468。

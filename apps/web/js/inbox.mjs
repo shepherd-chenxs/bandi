@@ -21,7 +21,7 @@
  * 输入搜索都会来），不能每次重画都重新拉网络；openInbox / 标记已读后再换新。
  */
 import { esc, setRoute } from './shell.mjs';
-import { showView } from './contacts.mjs';
+import { showView } from './list-pane.mjs';
 import { headRow } from './connectors.mjs';
 import { confirmDo } from './machine.mjs';
 import { api, dtMin } from './ui.mjs';

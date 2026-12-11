@@ -7,7 +7,7 @@ import './js/settings.mjs';
 import './js/connectors.mjs';
 import './js/machine.mjs';
 import './js/listmenu.mjs';
-import './js/contacts.mjs';
+import './js/list-pane.mjs';
 import './js/workflows.mjs';
 import './js/projects.mjs';
 import './js/flowpages.mjs';
@@ -31,7 +31,7 @@ import { load, setNav } from './js/state.mjs';
 import { openSettings } from './js/settings.mjs';
 import { CRUMB_GO, commitConnJson, connEditing, repaintExtensions } from './js/connectors.mjs';
 import { closeCtxMenu, hideConversationRow, openCtxMenu, removeConversationForever, wipeScopeOf } from './js/listmenu.mjs';
-import { addMenu, addMenuAnchor, closeAddMenu, contactAddItems, detailSave, gitAddRepoItems, openAddMenu, renderList } from './js/contacts.mjs';
+import { addMenu, addMenuAnchor, closeAddMenu, detailSave, gitAddRepoItems, openAddMenu, renderList } from './js/list-pane.mjs';
 import { archiveFlowTemplate, deleteFlowTemplate, newTemplateDialog } from './js/workflows.mjs';
 import { kbRepaint, kbRepaintRows, projectDialog } from './js/projects.mjs';
 import { doStartFlow, flowStart, openFlowStart, syncFlowTitle } from './js/flowpages.mjs';
@@ -500,28 +500,6 @@ $('listBody').addEventListener('contextmenu', (e) => {
    */
   e.preventDefault();
   const running = c.status === '跑中';
-  /*
-   * 「已归档」列表里的行（只在 hiddenConversations 里）：它本来就被收着，
-   * 再给「不显示/归档」是废话，所以只留「删除」。
-   */
-  const alreadyHidden = !(S.conversations ?? []).some((x) => x.id === c.id);
-  if (alreadyHidden) {
-    /*
-     * 「已归档」里只会有两种行（见 `archivedConvs`）：已解散的群、员工已删的单聊 ——
-     * 都代表"一整档历史"，删下去是全清，菜单得说实话（`wipeScopeOf` 统一判）。
-     */
-    const wipe = wipeScopeOf(c);
-    openCtxMenu(e.clientX, e.clientY, [
-      {
-        label: wipe ? '删除并清空聊天记录' : '删除',
-        danger: true,
-        disabled: running,
-        why: running ? '这段还在跑，等它跑完或先终止再删' : '',
-        run: () => removeConversationForever(c),
-      },
-    ]);
-    return;
-  }
   if (c.kind === 'group') {
     /*
      * 解散的群（2026-10-20 用户定稿）：这一行代表的是"这个群的**全部历史**"，
@@ -711,10 +689,9 @@ document.addEventListener('keydown', (e) => {
 
 
 $('listAction').onclick = () =>
-  S.nav === 'contacts' ? openAddMenu(contactAddItems())
   // 代码托管（2026-10-26 三改主从版式）：＋ = 添加仓库（从 GitHub 挑 / 手动接入）。
   // 必须按 route 认，抢在 plugins 分支前面 —— 否则会掉进 openPluginAdd()（那是插件 manifest 的添加表单）。
-  : S.route?.view === 'codeRepos' ? openAddMenu(gitAddRepoItems(() => renderGitRepos($('pluginView'))))
+  S.route?.view === 'codeRepos' ? openAddMenu(gitAddRepoItems(() => renderGitRepos($('pluginView'))))
   // 工作台：项目页的 ＋ = 新建项目；插件页的 ＋ = 插件 manifest 里的添加表单
   : S.nav === 'plugins' ? (S.projectList ? projectDialog() : openPluginAdd())
   // 项目（2026-12-05 升成一级栏）：列表态 = 新建项目；看板态（no-list）那颗 ＋ 是隐藏的

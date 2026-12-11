@@ -5,7 +5,7 @@ import { AVATAR_FILE, api, createCombo, cut, dt, failHtml, headerBadgeHtml, init
 import { load, setNav } from './state.mjs';
 import { askText, confirmDo } from './machine.mjs';
 import { convDisplayName, openConversationSafe, toastConvErr } from './listmenu.mjs';
-import { detailSave, refreshDeptSuggest, renderList, showView } from './contacts.mjs';
+import { detailSave, refreshDeptSuggest, renderList, showView } from './list-pane.mjs';
 import { COL_STATUS, openProjectDetail, openTaskCardDialog, prPillOf } from './projects.mjs';
 import { openFlowRun, setListTitle } from './flowpages.mjs';
 import { openChatLogDrawer, openGroupDrawer } from './groups.mjs';
@@ -163,8 +163,7 @@ export function setChatHeadEmpty() {
  * 图标：圆润的说话气泡 + 三个点（2026-11-29 换掉了原先那个方正圆角矩形气泡 —— 它看着像票据，
  * 跟"对话"没什么关系）；尺寸、线宽（1.2）、透明度仍照抄通讯录 / 信箱，别再单开一档。
  *
- * 四处空态都走这一个函数：本文件删员工、experts 解聘、listmenu 的 resetChatPane
- * （默认「还没有对话」）与 enterArchiveView（「左边选一段已归档的会话」）。
+ * 三处空态都走这一个函数：本文件删员工、experts 解聘、listmenu 的 resetChatPane。
  * index.html 首帧还有一份同样的静态 HTML（那时 JS 还没跑），改这里记得同步过去。
  */
 export function chatEmptyHTML(title = '还没有对话') {
@@ -2003,12 +2002,8 @@ export async function openDirectChat(persona) {
     const convId = target
       ? target.id
       : (await post('/api/conversations', { personaId: persona.id, title: `和 ${persona.name}` })).conversation.id;
-    /*
-     * 从通讯录点人开聊的，记下来源栏：手机上按返回要回**通讯录**，
-     * 不是被扔进「会话」列表（主流做法）。桌面窄屏之外没人读这个标记。
-     */
-    if (S.nav === 'contacts') S.mbBackNav = 'contacts';
-    setNav('messages');
+    // 从通讯录/项目树点人开聊：一级栏回到项目页（通讯录与消息栏 2026-12-10 已下线）
+    setNav('projects');
     showView('chat');
     /*
      * 走 `openConversationSafe`：复用分支打开的那段，可能刚好被**另一个窗口**删掉了
@@ -2565,7 +2560,6 @@ function renderDetailMobile(persona, runtimes) {
         if (row) Object.assign(row, p);
         const av = $('detailView')?.querySelector('.p-head .avatar');
         if (av) av.outerHTML = personaAvatar(p);
-        if (S.nav === 'contacts' || S.nav === 'messages') renderList();
       }
       return true;
     } catch (err) {
@@ -2988,11 +2982,6 @@ function paintFeishuPanel(personaId, cfg, seq) {
 }
 
 export function renderDetail({ persona, runtimes, runs, platformRoot, skills: personaSkills = [], allSkills = [] }, taskBoard = null) {
-  // 左栏顶上写「通讯录」（右页头已去掉；名字/岗位/头像/动作都在正文的 p-head 里）。
-  // 只在"左栏就是通讯录"时写 —— 从聊天页头点「查看资料」进来时 S.nav 还是 messages，
-  // 那一栏里是会话，标题写上「通讯录」会跟下面的列表对不上。
-  // 2026-10-20 用户要求：通讯录详情**不做面包屑**，标题就固定「通讯录」。
-  if (S.nav === 'contacts') setListTitle('通讯录');
   // 部门建议列表（2026-12-06 简化：部门锁死不再需要编辑入口，datalist 留作搜索建议用）
   refreshDeptSuggest();
 
@@ -3536,11 +3525,6 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
         // 左栏 / 会话里的名字也跟着变（只跟内存和左栏打交道，不重画详情页）
         (S.conversations || []).forEach((c) => { if (c.personaId === p.id) c.personaName = p.name; });
         if (S.conversation?.personaId === p.id) S.conversation.personaName = p.name;
-        if (S.nav === 'contacts' || S.nav === 'messages') {
-          // 左栏标题固定「通讯录」（不做面包屑，2026-10-20）—— 改名不用再同步标题，
-          // 只有左栏真是通讯录时才要管；在消息页那一栏是会话（从聊天页头点进资料会停在这条路）。
-          renderList();
-        }
       }
       setSaveState(''); // 存成功不出声（2026-10-24 用户："已保存"提示不要了）—— 保存失败才说话
       return true;
