@@ -161,8 +161,8 @@ try {
   workCard = await getTask(workId);
   check('跑完收「待验收」等雇主', workCard?.status === 'review', String(workCard?.status));
   // 一张卡在看板 JSON 里出现两次（columns[].cards 与 rows 各一份，同一个对象）—— 4 次才是多建了一张。
-  // ⚠️ 不能数裸 id：PM 的会话在看板上本有一张「聊天派活」行，行名跟随最新一条消息 ——
-  // 回执消息里带着卡号，裸 id 会被它误伤（2026-10-24 回执上线时踩到）。按 manual_id 数才准。
+  // ⚠️ 不能数裸 id：看板行里有文字提到这张卡（回执消息带着卡号，2026-10-24 踩到）——
+  // 按 manual_id 数才准。
   const boardJson = await boardText(project.id);
   const cardOccurrences = (boardJson.match(new RegExp(`"manual_id":"${workId}"`, 'g')) ?? []).length;
   check('派活带出来的下一环没有再建卡（不滚雪球）', cardOccurrences === 2, `看板上这张卡出现 ${cardOccurrences} 次（1 张卡 = 2 次）`);

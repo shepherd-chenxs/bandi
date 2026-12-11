@@ -1,8 +1,7 @@
 /**
  * 任务看板的数据：把「有哪些活、都什么状态」汇成一张平表 + 一套看板列。
  *
- * 为什么要有它：流程的状态只在「实例页」一条条点得开，按项目横向看"哪些活卡住了"没地方看；
- * 而聊天派出去的活连个列表都没有。
+ * 为什么要有它：流程的状态只在「实例页」一条条点得开，按项目横向看"哪些活卡住了"没地方看。
  *
  * ── 两张面板，一套机制（2026-10-15） ─────────────────────────────
  *   · **项目看板**（`projectTasks`）：一个项目里的活 —— 项目 → 点一行进去；
@@ -12,27 +11,18 @@
  * 每行标出属于哪个项目，以及**没挂项目的活也收**（`NO_PROJECT`，「未归属」）——
  * 那种活在项目看板里根本看不见，而全局面板说的是"所有的活"。
  *
- * 三个来源，一套行（2026-10-14 用户定：**聊天派活也算任务**）：
+ * 两个来源，一套行（2026-12-10：聊天会话**不再**投影成任务行）：
  *
  *   · **流程**：`workflow_runs.projectId = 本项目` → 展开它的 `workflow_tasks`，
  *     **每一次办理一行**（驳回打回会产生第 2、3 次，它们各自是一行）。
- *   · **聊天派活**：会话属于本项目（`conversations.projectId`）；没挂项目的会话，
- *     按**执行人的工作目录**归属（员工的工作目录正好落在本项目根下就算）——
- *     平台里聊天没有"选项目"这一步，所以这是唯一的兜底；一旦会话挂了项目，以会话为准。
- *     一行 = 一个会话的**最近一轮聊天**（谁在办、什么状态、最后一句说了什么）。
- *     ⚠️ 流程的活也派进经办人的 1:1 会话里，所以这里必须**把流程轮次剔掉**
- *     （`store.runBelongsToWorkflow`），否则同一件活会被算两遍、还标错来源。
- *     ⚠️ 聊天行**按会话算，不按项目算**（`chatRows` 遍历会话，归属只是它的一个字段）——
- *     所以全局面板里同一场对话永远不会出现两张卡。
  *   · **手工任务**：看板上直接建的卡（`project_tasks`），一行 = 一张卡。
  *
- * 三张表都只读（除了下面那两个建/改手工卡的口子）。排序按「要不要人管」：
- * 已阻塞 → 失败 → 待验收 → 进行中/没开跑 → 已完成 → 已取消 → 想法。
+ * 2026-10-14 起曾把「聊天派活」也当任务行（一个会话的最近一轮聊天 = 一行），
+ * 2026-12-10 用户否掉："这里不要显示聊天口头派活，不然成聊天记录了" ——
+ * 任务看板 / 员工详情的任务页都是**正式任务**的入口，聊天记录不进这两处。
  *
- * ── 历史数据的一处已知不准 ───────────────────────────────────────
- * "这次执行是不是流程的一步"靠五条线索判（见 `store.runBelongsToWorkflow`）。
- * **2026-10-13 之前**的少数轮次，平台当时既没在触发消息上留标记、也没记 agentRunId，
- * 那几个轮次会被算成「聊天派活」。新数据不用愁：派活时就把 workflowTaskId 写在 runs 上了。
+ * 两张表都只读（除了下面那两个建/改手工卡的口子）。排序按「要不要人管」：
+ * 已阻塞 → 失败 → 待验收 → 进行中/没开跑 → 已完成 → 已取消 → 想法。
  */
 import path from 'node:path';
 import * as store from './store.mjs';
@@ -66,7 +56,6 @@ const FLOW_RANK = { blocked: 0, failed: 1, review: 2, doing: 3, todo: 4, done: 5
  * ⚠️ 只认 `sourceKey`，**不按标题猜** —— 人手建一张正好重名的卡是合法的，不能吞掉。
  */
 const notFlowCard = (t) => !t.sourceKey;
-const CHAT_RANK = { failed: 1, stopped: 2, running: 3, done: 5 };
 const RANK_OTHER = 8;
 
 /**
@@ -115,15 +104,11 @@ const COLUMNS = [
   { key: 'other', label: '其他' },
 ];
 const COL_OF_FLOW = store.FLOW_COL_OF;
-const COL_OF_CHAT = store.CHAT_COL_OF;
 /** 手工任务：状态直接用统一那套词，站列一一对应（「想法」「已取消」只可能手工来） */
 const COL_OF_MANUAL = store.MANUAL_COL_OF;
 
 /** 看板列 → 新建任务时的默认状态（点哪一列的「＋」就默认落在哪一列） */
 export const STATUS_OF_COL = store.TASK_STATUS_OF_COL;
-
-/** 聊天运行态 → 人看的说法（流程/手工卡那套用统一任务八态，不翻译） */
-const CHAT_STATUS_TEXT = store.CHAT_RUN_TEXT;
 
 /** 一行备注的长度上限；行数上限（面板是给人看的，不是导出全量） */
 const NOTE_LIMIT = 90;
@@ -140,21 +125,13 @@ export const NO_PROJECT = '（未归属）';
  * 路径比较：统一解析 + 去尾分隔符 + 小写（Windows 大小写不敏感）。
  *
  * ⚠️ 空/缺失**不能**丢给 `path.resolve`：`path.resolve('')` 返回的是**服务进程的 cwd**，
- * 于是"这个员工查不到、没有工作目录"会被蒙成"他的目录就是平台自己的目录"——
- * 平台恰好跟某个项目同根（班底仓库就是这样）时，幽灵卡就全归到那个项目头上了。
- * 空串返回空串，`under()` 里那句 `if (!c || !r) return false` 才会真的生效。
+ * 于是"这个员工查不到、没有工作目录"会被蒙成"他的目录就是平台自己的目录"。
+ * 空串原样返回空串，调用方据此判"不知道"，别拿进程 cwd 顶上。
  */
 function norm(p) {
   const s = String(p ?? '').trim();
   if (!s) return '';
   return path.resolve(s).replace(/[\\/]+$/, '').toLowerCase();
-}
-/** child 是否在 root 里（含相等） */
-function under(child, root) {
-  const c = norm(child);
-  const r = norm(root);
-  if (!c || !r) return false;
-  return c === r || c.startsWith(r + path.sep) || c.startsWith(r + '/');
 }
 function clip(text, max) {
   const s = String(text ?? '').replace(/\s+/g, ' ').trim();
@@ -408,92 +385,6 @@ export function withTaskUserNames(t) {
   };
 }
 
-/**
- * 一个会话归谁 —— **两张面板共用这一处判据**。
- *
- *   · 会话挂了项目：以项目为准，直接认（最权威）；
- *   · 没挂项目：按**执行人的工作目录**兜底 —— 多个项目都包含它时**选最具体的那个**
- *     （项目目录允许嵌套：在「班底」下面再建一个子项目时，两边的根都包含它）；
- *   · **执行人查不到（员工被删、这条执行没记人）或他没有工作目录 → 不归属**
- *     （进全局面板的「未归属」）。绝不拿服务进程的 cwd 去蒙 —— 那是平台的目录，不是他的。
- *
- * 返回 { project, specificity }，specificity 只用来在嵌套时比"谁更具体"。
- */
-function chatOwnership(conv, chatRun, projects) {
-  if (conv.projectId) {
-    const p = projects.find((x) => x.id === conv.projectId);
-    return p ? { project: p, specificity: Number.MAX_SAFE_INTEGER } : null;
-  }
-  const persona = chatRun.personaId ? store.getPersona(chatRun.personaId) : null;
-  if (!persona?.cwd) return null; // 没有归属依据 = 谁都不认领（别拿进程 cwd 顶上，见 norm 的注释）
-  let best = null;
-  for (const p of projects) {
-    for (const root of store.projectRoots(p) ?? []) {
-      if (!under(persona?.cwd, root)) continue;
-      const specificity = norm(root).length;
-      if (!best || specificity > best.specificity) best = { project: p, specificity };
-    }
-  }
-  return best;
-}
-
-/**
- * 聊天：一个会话的**最近一轮聊天 = 一行**；全被流程占用的会话不算。
- *
- * `scope` = 只看某个项目的 id（项目看板）或 null（全局面板：所有会话都收）。
- * 行上**总是**带 `project_id` / `project_name`（没人认领就是 `NO_PROJECT`）。
- *
- * **聊天行只进员工详情，不进看板**（2026-10-24 用户定的，先做过会话级「上板」开关后否掉）：
- * 看板收的是正式的活 —— 流程、手工卡、仓库值班、PM 建的卡。所以看板那些调用方
- * （projectTasks / allTasks）根本不调这里，只有 personaTasks（"他手上有什么"）要它
- * —— 那页按人筛过，不算噪音。2026-11-16 聊天立卡功能撤了，这条口径不变。
- */
-function chatRows(projects, scope) {
-  const rows = [];
-  // 存量库里**历史上立过卡**的会话仍不再投影：卡进员工详情代表这件事，再投一张
-  // 「聊天派活」是重复。立卡功能 2026-11-16 撤了，但老库里那些卡还在，去重得留着。
-  const withCards = store.conversationIdsWithCards();
-  for (const conv of store.listConversations()) {
-    // 任务卡的工单会话（kind='exec'）**不算「聊天派活」**：它自己就是那张任务卡，
-    // 评论派活 / 开工都归在卡下，再投影一张「聊天派活」卡就是同一件事重复出现（2026-10-19）。
-    if (conv.kind === 'exec') continue;
-    if (withCards.has(conv.id)) continue;
-    const runs = store.listRuns(conv.id); // 已按开始时间倒序
-    if (!runs.length) continue; // 建了会话没派过活，不算任务
-    const chatRun = runs.find((r) => !store.runBelongsToWorkflow(r));
-    if (!chatRun) continue; // 这个会话里的活全是流程派进来的
-
-    const own = chatOwnership(conv, chatRun, projects);
-    const owner = own?.project ?? null;
-    if (scope && owner?.id !== scope) continue; // 项目看板：只要本项目的
-
-    const persona = chatRun.personaId ? store.getPersona(chatRun.personaId) : null;
-    const lastUser = store.lastUserMessage(conv.id);
-    const statusText = CHAT_STATUS_TEXT[chatRun.status] ?? String(chatRun.status || '');
-    const how = conv.projectId ? '' : owner ? ' · 按工作目录归属' : ' · 没挂项目，也没落在任何项目目录下';
-    rows.push({
-      source: 'chat',
-      source_text: '聊天派活',
-      task: clip(lastUser || conv.title || '（没说做什么）', TASK_LIMIT),
-      status: statusText,
-      col: COL_OF_CHAT[statusText] ?? 'other',
-      rank: CHAT_RANK[chatRun.status] ?? RANK_OTHER,
-      assignee: persona?.name ?? conv.personaName ?? '（不知道是谁）',
-      // 聊天行的"执行人"是**真正跑这一轮的人**（群里 @ 谁就是谁），不是会话归属人
-      assignee_id: chatRun.personaId ?? null,
-      at: stamp(chatRun.endedAt ?? chatRun.startedAt ?? conv.updatedAt),
-      created: stamp(conv.createdAt),
-      note: `会话：${conv.title}${conv.kind === 'group' ? '（群）' : ''}${how}`,
-      conversation_id: conv.id,
-      conversation_title: conv.title,
-      run_id: chatRun.id,
-      project_id: owner?.id ?? null,
-      project_name: owner?.name ?? NO_PROJECT,
-    });
-  }
-  return rows;
-}
-
 /* --------------------------------------------------------- 平表 → 看板 */
 
 /**
@@ -520,7 +411,6 @@ function board(rows, extra = {}) {
   return {
     ...extra,
     total: sorted.length,
-    chat_count: count((r) => r.source === 'chat'),
     manual_count: count((r) => r.source === 'manual'),
     repo_count: count((r) => r.source === 'repo'),
     // 跟看板「已阻塞」那一列**同一个口径**：那一列收流程的「已阻塞」和聊天的「已停止」
@@ -550,7 +440,7 @@ export function projectTasks(project) {
   const cardByRun = new Map(cards.filter((c) => c.flowRunId).map((c) => [c.flowRunId, c]));
   const rows = [
     ...runs.flatMap((r) => (cardByRun.has(r.id) ? [flowCardRow(r, cardByRun.get(r.id))] : flowRows(r))),
-    // 聊天派活不进看板（2026-10-24 用户定的）—— 项目看板只收流程、手工卡、仓库值班
+    // 项目看板只收流程和手工卡（聊天会话不投影成任务行，见文件头）
     ...cards.filter(notFlowCard).filter((c) => !cardByRun.has(c.flowRunId)).map(manualRows),
   ];
 
@@ -570,12 +460,12 @@ export function projectTasks(project) {
  * 「全部」面板（`allTasks`）与「某个人的任务」（`personaTasks`）**共用这一处** ——
  * 两页说的是同一批事，只是筛的范围不同；各写一遍的话，一边多收一类活、另一页看不见，
  * 就成了"看板上 3 件、他详情里 2 件"这种没人说得清的分歧。
- * 唯一的分歧是**聊天行**：看板不收（2026-10-24，见 chatRows 的注释），员工详情收 ——
- * `opts.withChat` 就是这道岔口，默认不收。
+ * 聊天会话**不投影成任务行**（2026-12-10 用户："这里不要显示聊天口头派活，不然成聊天记录了"）
+ * —— 员工详情跟看板一个口径，都只收正式的活：流程、手工卡、仓库值班。
  *
  * `runs` 由调用方传：两个调用方都要拿它数 `flow_count`，别为了这点事再查一遍库。
  */
-function allRows(projects, byId, runs, { withChat = false } = {}) {
+function allRows(projects, byId, runs) {
   const tag = (r, p) => ({ ...r, project_id: p?.id ?? null, project_name: p?.name ?? NO_PROJECT });
   // 每个项目的卡取一次（下面既要按实例认领判重，也要摊出真正的手工卡）
   const cardsByProject = new Map(projects.map((p) => [p.id, store.listProjectTasks(p.id)]));
@@ -589,7 +479,6 @@ function allRows(projects, byId, runs, { withChat = false } = {}) {
       const card = cardByRun.get(run.id);
       return (card ? [flowCardRow(run, card)] : flowRows(run)).map((r) => tag(r, byId.get(run.projectId)));
     }),
-    ...(withChat ? chatRows(projects, null) : []), // 自己就带好了 project_id / project_name
     ...projects.flatMap((p) =>
       cardsByProject
         .get(p.id)
@@ -613,16 +502,14 @@ function allRows(projects, byId, runs, { withChat = false } = {}) {
  * 每行只算一次：流程行按实例算，手工卡按卡算 ——
  * 所以全局的 total 不会因为"归属算了两遍"而虚高。
  *
- * **聊天派活不进看板**（2026-10-24 用户定的）：看板收正式的活。
- * 员工详情（personaTasks）才收聊天行 —— 那页按人筛过。
+ * **聊天会话不投影成任务行**（2026-12-10 口径）：看板和员工详情都只收正式的活。
  */
 export function allTasks() {
   const projects = store.listProjects();
   const byId = new Map(projects.map((p) => [p.id, p]));
   const runs = store.listWorkflowRuns({ limit: 500 });
 
-  // 看板视图：不收聊天行（2026-10-24，见 chatRows 的注释）
-  const rows = [...allRows(projects, byId, runs)];
+  const rows = allRows(projects, byId, runs);
   const boarded = board(rows, {
     scope: 'all',
     project_count: projects.length,
@@ -660,20 +547,22 @@ export function allTasks() {
  * **一个人的任务**（员工详情 → 任务）：跟全局面板**同一批行**，按执行人筛一遍。
  *
  * 为什么按 `assignee_id` 而不是名字：员工改名后旧卡还在他名下，两个人撞名也不会串。
- * 三种行这版都补了 `assignee_id`（流程行的经办人、手工卡的执行人、聊天行的实际执行人）。
+ * 两种行都带 `assignee_id`（流程行的经办人、手工卡的执行人）。
  *
  * ⚠️ 一行 = **一件事的当前状态**，不是"他干过的所有事"：
- *   · 聊天行按会话只留最近一轮（见 `chatRows`）—— 所以他聊过 20 段会话，最多 20 行；
  *   · 流程行是**每次办理**一行（驳回打回会有第 2 次）。
  * 这跟看板的口径一致是有意的：两处数字对不上，人就不知道该信哪个。
+ *
+ * 聊天会话**不进这一页**（2026-12-10 用户："这里不要显示聊天口头派活，不然成聊天记录了"）：
+ * 以前每个聊过的会话按最近一轮投一行「聊天派活」，聊得越多这张"任务"表越像聊天记录。
+ * 这一页是员工的任务入口，只收正式的活。
  */
 export function personaTasks(persona) {
   if (!persona?.id) return null;
   const projects = store.listProjects();
   const byId = new Map(projects.map((p) => [p.id, p]));
   const runs = store.listWorkflowRuns({ limit: 500 });
-  // 员工详情是聊天行唯一的宿主（看板不收，见 chatRows 的注释）—— "他手上有什么"要连聊天接的活一起看见
-  const rows = allRows(projects, byId, runs, { withChat: true }).filter((r) => r.assignee_id === persona.id);
+  const rows = allRows(projects, byId, runs).filter((r) => r.assignee_id === persona.id);
 
   return board(rows, {
     scope: 'persona',
@@ -1345,7 +1234,7 @@ export function findRecentSameTitle({ projectId, title, exceptPersonaId, withinM
  */
 export function onTaskRunFinished(run, { notify = true } = {}) {
   if (!run?.id) return;
-  const task = store.getProjectTaskByRunId(run.id);
+  const task = store.getProjectTaskByRunId(run.id) ?? cardOfRunConversation(run);
   if (!task) return;
   /*
    * 卡不在「进行中」→ 人已经动过（拖到别的列 / 点了验收），**不覆盖**：卡的状态是人的指令。
@@ -1692,7 +1581,23 @@ function notifyCardOwner(task, why) {
 }
 
 /**
- * **仓库值班写卡**（2026-10-17）：巡检（本机脚本，或平台里的定时任务）把"要人管的事"写进看板。
+ * 卡在跑的那条运行**没记在卡上**时，用会话反查卡（2026-12-10 实报：嘉辉做完、卡已是
+ * 「待验收」，群里却没有「@贺韬 请验收」，人只能自己去翻看板）。
+ *
+ * 病根：那一轮不是 `startProjectTask` 起的（退回后经队列/续跑进来），卡的 `runId` 是空的，
+ * `getProjectTaskByRunId` 找不到卡 → 收尾钩子整段 return，补交代和回执全丢。
+ * 工单会话的 `execScope` 本来就写着 `task:<卡id>`（`ensureExecConversation`），
+ * 从运行所在会话反查是唯一不靠猜的兜底。群的会话没有 execScope，不受影响。
+ */
+function cardOfRunConversation(run) {
+  const conv = run?.conversationId ? store.getConversation(run.conversationId) : null;
+  const scope = String(conv?.execScope ?? '');
+  if (!scope.startsWith('task:')) return null;
+  return store.getProjectTask(scope.slice('task:'.length));
+}
+
+/**
+ * 仓库值班写卡**（2026-10-17）：巡检（本机脚本，或平台里的定时任务）把"要人管的事"写进看板。
  *
  * 两条规矩，缺一不可：
  *   · **去重** —— 按 `projectId + externalKey` 找同一张卡（`pr:5` / `issue:2` / `note:x`）；

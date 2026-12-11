@@ -1,9 +1,11 @@
 /*
- * 聊天派活与看板关系的验收（2026-10-24 用户定的口径，先做过会话级「上板」开关后否掉）：
- *   · 聊天派活**不进看板**（项目看板 / 全局面板都收不到）—— 看板收正式的活：
- *     流程、手工卡、仓库值班、PM 建的卡；PUT 也不再认 onBoard（开关已删）；
- *   · 员工详情的「任务」**照收**聊天行（那页按人筛过，"他手上有什么"要连聊天接的活一起看见）；
- *   · 2026-11-16 起「立成卡」整条链路撤了（入口 / 接口 / 业务逻辑），这段验收只留上两条。
+ * 聊天派活与看板关系的验收（2026-12-10 口径）：
+ *   · 聊天会话**不投影成任务行** —— 项目看板 / 全局面板 / 员工详情的「任务」都收不到
+ *     （用户："这里不要显示聊天口头派活，不然成聊天记录了"）；任务入口只收正式的活：
+ *     流程、手工卡、仓库值班、PM 建的卡；
+ *   · PUT 也不再认 onBoard（会话级「上板」开关 2026-10-24 就删了）；
+ *   · 2026-11-16 起「立成卡」整条链路撤了（入口 / 接口 / 业务逻辑）。
+ *   曾有一段时间员工详情照收聊天行（2026-10-24 ~ 2026-12-10），现已一并收掉。
  *
  * 用 fixtures/fake-agent.js 当运行时；隔离：临时数据目录 + 临时端口 + 临时项目目录。
  * 跑法：node apps/server/src/smoke-chat-to-board.mjs
@@ -119,11 +121,11 @@ try {
     JSON.stringify(asstMsgs.map((m) => String(m.text ?? '').slice(0, 24))));
   check('回话正文还在（FAKE-OK 没被一起剥掉）', asstMsgs.some((m) => String(m.text ?? '').includes('FAKE-OK')));
 
-  console.log('\n① 聊天派活不进看板（没有开关可开），员工详情照收');
+  console.log('\n① 聊天派活哪都不进（看板 / 员工详情都没有任务行）');
   check('项目看板没有聊天行', (await boardSources(`/api/projects/${project.id}/tasks`)).chat === 0);
   check('全局面板没有聊天行', (await boardSources('/api/tasks')).chat === 0);
   const mine = (await req('GET', `/api/personas/${dev.id}/tasks`)).body;
-  check('员工详情有聊天行（照收）', (mine.rows ?? []).filter((r) => r.source === 'chat').length === 1);
+  check('员工详情也不收聊天行（不然"任务"页就成了聊天记录）', (mine.rows ?? []).filter((r) => r.source === 'chat').length === 0);
   const put = await req('PUT', `/api/conversations/${conv}`, { onBoard: true });
   check('onBoard 开关已删（PUT 不认它 → E1037）', put.status === 400 && put.body.code === 'E1037', `${put.status} ${put.body.code}`);
   check('空改体同样被拒（E1037）', (await req('PUT', `/api/conversations/${conv}`, {})).body.code === 'E1037');

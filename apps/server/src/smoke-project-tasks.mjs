@@ -1,12 +1,11 @@
 /**
  * 任务看板的验收：`GET /api/projects/{id}/tasks`（项目）与 `GET /api/tasks`（全局）
  *
- * 验的是用户定的两条（2026-10-24 改过口径：聊天派活**不进看板**；
- * 2026-11-16 立成卡撤了，看板口径不变）：
+ * 验的是用户定的两条（2026-12-10 口径：**聊天会话不投影成任务行**，
+ * 看板和员工详情的「任务」都只收正式的活）：
  *   · 看板上的任务 = **流程的每一次办理** + **手工卡**（含仓库值班 / PM 建），各一行；
  *     排序按"要不要人管"（已阻塞 → 失败 → 待验收 → …）；
- *     聊天派的活只在**员工详情**（personaTasks）里出现，那页注明来源、写清执行人；
- *     流程的活派进经办人的 1:1 会话，**不许被当成聊天派活算第二遍**。
+ *     流程的活派进经办人的 1:1 会话，**也不许被当成任务行算一遍**。
  *   · 工作台那个**全局面板**说的是"所有的活"（2026-10-15）：跟项目看板**同一套行与列**，
  *     范围换成所有项目；每行标出属于哪个项目，没归属的收在「（未归属）」。
  *
@@ -110,21 +109,18 @@ store.finishRun(strayRun.id, { status: 'done', exitCode: 0 });
    ghostProj/ghostConv/ghostRun 那三条 setup 只服务那条断言，一并删。 */
 
 /* ------------------------------------------------------------ ① 模块层 */
-console.log('⓪ 口径（2026-10-24 用户定的）：聊天派活不进看板，员工详情照收');
+console.log('⓪ 口径（2026-12-10 用户定的）：聊天会话不投影成任务行 —— 看板、员工详情都没有');
 check('项目看板没有聊天行', projectTasks(proj).rows.filter((r) => r.source === 'chat').length === 0);
 check('全局面板没有聊天行', allTasks().rows.filter((r) => r.source === 'chat').length === 0);
 const mineDev = personaTasks(store.getPersona(dev.id));
-check('员工详情照收聊天行', mineDev.rows.filter((r) => r.source === 'chat').length === 1);
+check('员工详情也不收聊天行（不然"任务"页就成了聊天记录）', mineDev.rows.filter((r) => r.source === 'chat').length === 0);
 
-console.log('① 聚合：流程 + 手工卡一套行（聊天派活只在员工详情）');
+console.log('① 聚合：流程 + 手工卡一套行');
 const data = projectTasks(proj);
 check('项目能查到', data?.project_id === proj.id, data?.project_name);
 check('流程行 3 条（三次办理）', data.rows.filter((r) => r.source === 'flow').length === 3, String(data.rows.filter((r) => r.source === 'flow').length));
 check('看板上没有聊天派活', data.rows.filter((r) => r.source === 'chat').length === 0);
 check('流程来源标「流程」', data.rows.filter((r) => r.source === 'flow').every((r) => r.source_text === '流程'));
-check('员工详情里聊天行标「聊天派活」', mineDev.rows.find((r) => r.source === 'chat')?.source_text === '聊天派活', mineDev.rows.find((r) => r.source === 'chat')?.source_text);
-check('员工详情里聊天行写清执行人', mineDev.rows.find((r) => r.source === 'chat')?.assignee === '波哥', mineDev.rows.find((r) => r.source === 'chat')?.assignee);
-check('员工详情里聊天行的任务名 = 最后一句用户话', mineDev.rows.find((r) => r.source === 'chat')?.task === '把首页那句文案改掉', mineDev.rows.find((r) => r.source === 'chat')?.task);
 check('流程行带流程名与节点', data.rows.some((r) => r.task.startsWith('添加测试 · 测试')), data.rows.map((r) => r.task).join(' | '));
 check('没点名的那行执行人写「未分配」', data.rows.find((r) => r.status === 'blocked')?.assignee === '未分配', data.rows.find((r) => r.status === 'blocked')?.assignee);
 
@@ -133,14 +129,13 @@ const ranks = data.rows.map((r) => r.rank);
 check('rank 单调不减', ranks.every((v, i) => i === 0 || ranks[i - 1] <= v), ranks.join(','));
 check('第一条就是「已阻塞」', data.rows[0]?.status === 'blocked', data.rows[0]?.status);
 
-console.log('\n③ 不能算错的会话（聊天行看员工详情那一页）');
+console.log('\n③ 聊天会话不算任务（流程派进会话的轮次更不许算成任务）');
 const mineQa = personaTasks(store.getPersona(qa.id));
-check('全被流程占用的会话不算聊天派活', !mineQa.rows.some((r) => r.conversation_id === flowConv.id));
-check('别的项目的聊天派活不混到别的执行人头上', !mineDev.rows.some((r) => r.conversation_id === convB.id));
+check('全被流程占用的会话不出任务行', !mineQa.rows.some((r) => r.conversation_id === flowConv.id));
+check('别的项目的聊天不出现在这本人的任务里', !mineDev.rows.some((r) => r.conversation_id === convB.id));
 
 console.log('\n④ 概览数字');
 check('流程实例 1 条', data.flow_count === 1, String(data.flow_count));
-check('聊天派活不进看板（chat_count 0）', data.chat_count === 0, String(data.chat_count));
 check('已阻塞 1 条', data.blocked_count === 1, String(data.blocked_count));
 check('待验收 1 条', data.waiting_count === 1, String(data.waiting_count));
 
@@ -153,16 +148,11 @@ check('待验收那张卡在「待验收」列里', colOf('review')?.cards.some(
 check('卡数之和 = 平表行数', data.columns.reduce((n, c) => n + c.count, 0) === data.rows.length, `${data.columns.reduce((n, c) => n + c.count, 0)} vs ${data.rows.length}`);
 check('每张卡都带列 key', data.rows.every((r) => !!r.col));
 check('流程卡带 template_id（点得进实例）', data.rows.filter((r) => r.source === 'flow').every((r) => !!r.template_id));
-check('员工详情的聊天行带 conversation_id（点得进会话）', mineDev.rows.filter((r) => r.source === 'chat').every((r) => !!r.conversation_id));
 
-// 「已阻塞」这一列收两种状态（流程的已阻塞 / 聊天的已停止）。聊天行不进看板了，
-// 但列的归堆口径还在：员工详情里已停止的聊天行落「blocked」列（2026-10-24）
+// 「已阻塞」这一列/概览的归堆口径：列里几张卡，概览就报几（乙项目现在没有任务行）
 const boardB = projectTasks(projB);
 const blockedB = boardB.columns.find((c) => c.key === 'blocked');
-const mineQaRows = mineQa.rows;
-check('员工详情里「已停止」的聊天行落「已阻塞」列', mineQaRows.some((r) => r.conversation_id === convB.id && r.col === 'blocked'),
-  JSON.stringify(mineQaRows.find((r) => r.conversation_id === convB.id)?.col));
-check('概览的「已阻塞」= 那一列的卡数（同一个口径）', boardB.blocked_count === blockedB?.count,
+check('概览的「已阻塞」= 那一列的卡数（同一个口径）', boardB.blocked_count === (blockedB?.count ?? 0),
   `${boardB.blocked_count} vs ${blockedB?.count}`);
 
 /* ------------------------------------------------ ② 全局面板（同一套机制） */
@@ -176,10 +166,9 @@ check('= 两个项目看板的行数之和（没有重复行）',
 check('每行都标了属于哪个项目', all.rows.every((r) => 'project_id' in r && !!r.project_name),
   all.rows.map((r) => `${r.source}:${r.project_name}`).join(' | '));
 check('甲项目的行标「甲项目」', all.rows.filter((r) => r.project_id === proj.id).every((r) => r.project_name === '甲项目'));
-check('员工详情里：乙项目的聊天行标「乙项目」', mineQa.rows.find((r) => r.conversation_id === convB.id)?.project_name === '乙项目',
-  String(mineQa.rows.find((r) => r.conversation_id === convB.id)?.project_name));
-check('员工详情里：没归属的聊天行收在「（未归属）」',
-  personaTasks(store.getPersona(strayPersona.id)).rows.find((r) => r.conversation_id === strayConv.id)?.project_name === '（未归属）');
+check('员工详情里没有聊天行（乙项目 / 未归属的会话都不算任务）',
+  mineQa.rows.filter((r) => r.source === 'chat').length === 0 &&
+  personaTasks(store.getPersona(strayPersona.id)).rows.filter((r) => r.source === 'chat').length === 0);
 check('项目看板的行不带项目标签（卡片上不会多一枚章）',
   data.rows.every((r) => !r.project_name) && boardB.rows.every((r) => !r.project_name));
 check('全局跟项目看板是同一套列', all.columns.map((c) => c.key).join('>') === data.columns.map((c) => c.key).join('>'),
@@ -227,9 +216,10 @@ try {
   check('任务接口 200（/api/projects/{id}/tasks）', res.status === 200, String(res.status));
   check('接口的行数与聚合一致', res.body?.rows?.length === data.rows.length, `${res.body?.rows?.length} vs ${data.rows.length}`);
   check('接口也带看板列', (res.body?.columns?.length ?? 0) >= 6, String(res.body?.columns?.length));
-  check('接口也带概览数字（聊天派活不进看板）', res.body?.flow_count === 1 && res.body?.chat_count === 0, JSON.stringify({ f: res.body?.flow_count, c: res.body?.chat_count }));
-  check('员工任务接口里聊天行标了来源（GET /api/personas/:id/tasks）',
-    (await api(`/api/personas/${encodeURIComponent(dev.id)}/tasks`)).body?.rows?.some((r) => r.source_text === '聊天派活'));
+  check('接口也带概览数字（没有聊天行，chat_count 字段一并撤掉）',
+    res.body?.flow_count === 1 && !('chat_count' in (res.body ?? {})), JSON.stringify({ f: res.body?.flow_count, c: res.body?.chat_count }));
+  check('员工任务接口里没有聊天行（GET /api/personas/:id/tasks）',
+    !(await api(`/api/personas/${encodeURIComponent(dev.id)}/tasks`)).body?.rows?.some((r) => r.source === 'chat'));
   const old = await api(`/api/status/projects/${encodeURIComponent(proj.id)}/tasks`);
   check('旧插件路径已撤（/api/status/... 404）', old.status === 404, String(old.status));
 
@@ -406,11 +396,11 @@ try {
   check('并发到顶：再派一件被挡（busy）', capErr?.code === 'busy' && /件活在跑/.test(String(capErr.message ?? '')), String(capErr?.message ?? '没挡住'));
   store.finishRun(r1.id, { status: 'done' });
 
-  // 任务卡的工单会话（kind=exec）里派活，**不该**投影成「聊天派活」卡 —— 它自己就是那张任务卡（2026-10-19）
+  // 任务卡的工单会话（kind=exec）里派活，**不该**出现在任务行里 —— 它自己就是那张任务卡（2026-10-19）
   const execRun = store.createRun({ conversationId: execB.id, runtime: 'codex', personaId: dev.id });
   store.finishRun(execRun.id, { status: 'done', exitCode: 0 });
   const afterExec = projectTasks(proj);
-  check('任务卡工单会话不投影成聊天派活卡', !afterExec.rows.some((r) => r.conversation_id === execB.id),
+  check('任务卡工单会话不投影成任务行', !afterExec.rows.some((r) => r.conversation_id === execB.id),
     String(afterExec.rows.filter((r) => r.source === 'chat').map((r) => r.conversation_id).join(',')));
 
   const del = await api(`/api/projects/tasks/${encodeURIComponent(tid)}`, { method: 'DELETE' });

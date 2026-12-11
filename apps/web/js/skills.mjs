@@ -1414,6 +1414,26 @@ export async function renderGitRepos(root = $('pluginView')) {
     if (openMine) createWhy = '当前分支已经有 PR —— 去下面「PR 列表」看';
 
     /*
+     * 提交清单只摆**还没进 PR** 的提交（2026-12-10 用户："只显示没有建PR的提交，
+     * 已经建PR的提交不显示"）。`ahead` 是"分支比 base 多几条"的 git 事实 —— 已经随
+     * 旧 PR 合进 base 的提交，在本地引用没刷新、或合并不是快进时照样算在 ahead 里，
+     * 摆到「合并请求」卡上就像"还没提"。这里按 PR 覆盖范围剔掉：
+     *   · 这条分支自己的 PR → 覆盖到它的 headSha 为止（清单新→旧，从那个 sha 起往后都算）；
+     *   · 别的分支提的 PR（tmp/pr-xxx 这类工作流）→ 只认提交号完全相同的那个。
+     * 只影响展示，不动 ahead —— "领先 N" 仍是分支事实。
+     */
+    const aheadList = state?.aheadCommits ?? [];
+    const inPr = new Set();
+    for (const p of prs) {
+      if (!p?.headSha) continue;
+      const i = aheadList.findIndex((c) => p.headSha.startsWith(c.sha));
+      if (i < 0) continue;
+      if (p.headRef && p.headRef === cur) for (const c of aheadList.slice(i)) inPr.add(c.sha);
+      else inPr.add(aheadList[i].sha);
+    }
+    const pendingCommits = aheadList.filter((c) => !inPr.has(c.sha));
+
+    /*
      * gate 一句话（2026-10-30 用户："检查改成状态。有未开始、进行中、未通过"）：
      * 未通过时操作区多一颗「处理」—— 点开就是建卡修复弹窗（选人 → 确定），见 openGateDlg。
      */
@@ -1522,10 +1542,9 @@ export async function renderGitRepos(root = $('pluginView')) {
     /* 提交全部铺在「合并请求」卡片上，不再包一层 <ul> 当独立区块（2026-11-23 用户：
        "清单直接放到外层卡片上。不要自己单独做一个区"）。每条就是卡片里的一行，
        和上面的说明文字同属一个滚动容器（.gr-pulls-card）；建 PR 弹窗里那张清单另算。 */
-    const renderCommitList = (state) => {
-      const list = state?.aheadCommits;
-      if (!list?.length) return '';
-      return list.map((c) => `<div class="gr-pr-commit"><code>${esc(c.sha)}</code><span title="${esc(c.subject)}">${esc(c.subject)}</span></div>`).join('');
+    const renderCommitList = () => {
+      if (!pendingCommits.length) return '';
+      return pendingCommits.map((c) => `<div class="gr-pr-commit"><code>${esc(c.sha)}</code><span title="${esc(c.subject)}">${esc(c.subject)}</span></div>`).join('');
     };
 
     const aheadCount = Number(state?.ahead ?? 0);
@@ -1545,17 +1564,29 @@ export async function renderGitRepos(root = $('pluginView')) {
        * 当前分支的 PR 已经了结（2026-12-10 实报）：以前这里会落到「还没有 PR + 领先 N」，
        * 让人以为没建过 PR、没合并。现在明确报终态 —— 已合并就写「已合并进 base」，
        * 已关闭就写「已关闭（未合并）」，都不再给「建 PR」的误导性 CTA。
+       *
+       * 但**合并之后又冒出新提交**时不能说「不用再建 PR」（2026-12-10 二次实报）：
+       * 那些提交还没进 base，右上角「建 PR」得能亮。已推送就直接建；没推先把话说明白。
        */
       const toBase = terminalMine.baseRef || base;
       const isMerged = terminalMine.state === 'merged';
       const sameAsBase = state?.ahead === 0;
-      createWhy = isMerged
-        ? `当前分支的 PR #${terminalMine.number} 已合并进 ${toBase}，不用再建 PR`
-        : `当前分支的 PR #${terminalMine.number} 已关闭（未合并），要重做请从最新 ${toBase} 拉新分支`;
-      const tail = isMerged
-        ? `已合并进 <b>${esc(toBase)}</b>${sameAsBase ? `，与 ${esc(toBase)} 一致（领先 0）` : ''} —— 不用再建 PR`
-        : '已关闭（未合并）—— 如要重做，请从最新 base 拉一条新分支';
-      cta = `<div class="gr-pr-cta ${isMerged ? 'ok' : 'dim'}">当前分支 <b>${esc(cur)}</b> 的 PR <b>#${terminalMine.number}</b> ${tail}。</div>${renderCommitList(state)}`;
+      const pendingN = pendingCommits.length;
+      const head = `<div class="gr-pr-cta ${isMerged ? 'ok' : 'dim'}">当前分支 <b>${esc(cur)}</b> 的 PR <b>#${terminalMine.number}</b> `;
+      if (isMerged && pendingN > 0) {
+        /* 合并后又有未进 PR 的提交：文案全去掉（提交行自己看得见，按钮就在右上角），
+           只把「建 PR」点亮；没推送 / 没上游的情况，弹窗里有现成的告警，不在这里重复。 */
+        canCreate = true;
+        cta = renderCommitList();
+      } else {
+        createWhy = isMerged
+          ? `当前分支的 PR #${terminalMine.number} 已合并进 ${toBase}，不用再建 PR`
+          : `当前分支的 PR #${terminalMine.number} 已关闭（未合并），要重做请从最新 ${toBase} 拉新分支`;
+        const tail = isMerged
+          ? `已合并进 <b>${esc(toBase)}</b>${sameAsBase ? `，与 ${esc(toBase)} 一致（领先 0）` : ''} —— 不用再建 PR`
+          : '已关闭（未合并）—— 如要重做，请从最新 base 拉一条新分支';
+        cta = `${head}${tail}。</div>${renderCommitList()}`;
+      }
     } else if (!mine) {
       if (cur && cur !== base) {
         const ahead = state?.ahead;
@@ -1570,14 +1601,14 @@ export async function renderGitRepos(root = $('pluginView')) {
             createWhy = !state?.upstream
               ? '当前分支还没设上游，先在「推送」卡推送'
               : '当前分支有未推送的提交，先在「推送」卡推送';
-            cta = `<div class="gr-pr-cta">当前分支 <b>${esc(cur)}</b> 还没有 PR —— 先去上面「推送」卡推送，推完右上角「建 PR」就能点。</div>${renderCommitList(state)}`;
+            cta = `<div class="gr-pr-cta">当前分支 <b>${esc(cur)}</b> 还没有 PR —— 先去上面「推送」卡推送，推完右上角「建 PR」就能点。</div>${renderCommitList()}`;
           } else {
             const n = ahead === null ? '' : `（领先 ${esc(base)} ${ahead} 个提交）`;
             const extra = state?.dirtyCount
               ? `；未提交的 ${state.dirtyCount} 个改动不会进这条 PR`
               : '';
             canCreate = true;
-            cta = `<div class="gr-pr-cta">当前分支 <b>${esc(cur)}</b> 还没有 PR${state?.dirtyCount ? `；未提交的 ${state.dirtyCount} 个改动不会进这条 PR` : ''}</div>${renderCommitList(state)}`;
+            cta = `<div class="gr-pr-cta">当前分支 <b>${esc(cur)}</b> 还没有 PR${state?.dirtyCount ? `；未提交的 ${state.dirtyCount} 个改动不会进这条 PR` : ''}</div>${renderCommitList()}`;
           }
         } else if (state?.dirtyCount) {
           createWhy = '当前分支有未提交改动，先在「提交」里提交';
@@ -1596,7 +1627,7 @@ export async function renderGitRepos(root = $('pluginView')) {
         const dirtyHint = state?.dirtyCount
           ? `另外还有 ${state.dirtyCount} 个改动没提交，建 PR 时不会带上。`
           : '';
-        cta = `<div class="gr-pr-cta">当前就在主干 <b>${esc(base)}</b> 上 —— 直接推主干多半会被保护拒收。${dirtyHint}点右上角「建 PR」，系统会从当前 HEAD 拉一条新分支推上去。</div>${renderCommitList(state)}`;
+        cta = `<div class="gr-pr-cta">当前就在主干 <b>${esc(base)}</b> 上 —— 直接推主干多半会被保护拒收。${dirtyHint}点右上角「建 PR」，系统会从当前 HEAD 拉一条新分支推上去。</div>${renderCommitList()}`;
       } else if (cur === base && state?.dirtyCount) {
         createWhy = '在 base 上有未提交改动，先在「提交」里提交';
         cta = `<div class="gr-pr-cta">当前就在 base（<b>${esc(base)}</b>）上，有 ${state.dirtyCount} 个未提交改动 —— 先在「提交」里提交，提交完右上角「建 PR」就能点。</div>`;

@@ -166,12 +166,6 @@ export function createProgressCard({ startedAt = Date.now(), lastEventAt = null 
     el.classList.toggle('link', !!v.link);
     el.classList.toggle('done', false);
     el.classList.toggle('error', !!v.error);
-    /*
-     * 开跑头一秒还没有任何事件：只留底部的「三点 + 正在工作」，不先支一个空的「准备中」
-     * 卡片（2026-12-10 用户刷新页面实拍：上下两行都像在说"没动静"）。
-     * 一旦有了状态 / 动作 / 意图，或者 20 秒没回话该报警了，卡片再出现。
-     */
-    el.hidden = v.phase === 'running' && !v.stepCount && !String(v.intent ?? '').trim() && !v.info && v.idleMs < 20000;
 
     /*
      * 只有"真的在跑"的工具有资格占这一行（2026-11-08 二版）：
@@ -230,9 +224,8 @@ export function createProgressCard({ startedAt = Date.now(), lastEventAt = null 
     el.querySelector('.rp-head').classList.toggle('rp-wrap', !!phaseEl && phaseEl.offsetHeight > 24);
     // 悬停仍给全量意图（第二行会截断）
     el.querySelector('.rp-phase').title = v.intent || logText;
-    // 走出右端的两个数字（2026-12-10 用户：跟主流一致）—— 用时统一由消息底部的
-    // 「三点 + 正在工作」报；步数不是进度（工具调用没有分母），运行中不再露，
-    // 只在收尾折叠头 / 展开明细里出现。中间态这一行只剩"此刻在做什么"。
+    // 用时统一由底下那行「三点 + 正在工作」报（2026-12-10 用户："这个时间去掉，三点+正在工作加回来"）；
+    // 收尾的折叠头仍留总用时（paintFinished 会再打开）
     el.querySelector('.rp-time').hidden = true;
     el.querySelector('.rp-meta').textContent = '';
 

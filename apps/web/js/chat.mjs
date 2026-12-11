@@ -9,7 +9,7 @@ import { detailSave, refreshDeptSuggest, renderList, showView } from './contacts
 import { COL_STATUS, openProjectDetail, openTaskCardDialog, prPillOf } from './projects.mjs';
 import { openFlowRun, setListTitle } from './flowpages.mjs';
 import { openChatLogDrawer, openGroupDrawer } from './groups.mjs';
-import { closeDrawer, fireExpert } from './experts.mjs';
+import { closeDrawer } from './experts.mjs';
 import { $, S, statusText } from './core.mjs';
 import { registerLayer } from './navstack.mjs';
 import { sandboxItems } from './misc.mjs';
@@ -582,6 +582,41 @@ function activityHtml(meta, runId) {
   return `<button type="button" class="act-sum" data-run="${esc(runId)}" data-open="0" title="展开每一步">${mark}<span class="act-text">${esc(text + dur)}</span><span class="act-chev">›</span></button><div class="act-detail" hidden></div>`;
 }
 
+/*
+ * @数字员工 蓝色强调（2026-12-10 用户）。
+ * 只认专家库里的员工名 —— "@群主" 这种指人的提及不跟着变蓝；人名手工拼出来的
+ * 正则要求前面是句首/空白/标点（避免把邮箱 a@b.com 里的 @ 认成提及）、后面不再接汉字
+ * （避免员工名恰好是别人名字的前缀时标错，如“张三”标进“@张三丰”）。
+ * 在渲染后的 HTML 上处理：只动文本节点，跳过 code/pre/a 里的内容。
+ */
+let atNamesCache = null;
+function atNames() {
+  const key = (S.personas ?? []).map((p) => `${p.id}:${p.name}`).join(',');
+  if (atNamesCache?.key === key) return atNamesCache.names;
+  const names = [...new Set((S.personas ?? []).map((p) => String(p.name ?? '').trim()).filter(Boolean))]
+    .sort((a, b) => b.length - a.length); // 长的先匹配，"张三丰" 不会被 "张三" 截胡
+  atNamesCache = { key, names };
+  return names;
+}
+function highlightAts(html) {
+  const names = atNames();
+  if (!names.length) return html;
+  const rx = new RegExp(
+    '(^|[\\s（(【「，,：:。！？!?])@(' + names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')(?![\\w\\u4e00-\\u9fa5])',
+    'g',
+  );
+  let skip = 0;
+  return String(html).replace(/(<[^>]*>)|([^<]+)/g, (_m, tag, text) => {
+    if (tag) {
+      if (/^<(code|pre|a)\b/i.test(tag)) skip += 1;
+      else if (/^<\/(code|pre|a)>/i.test(tag)) skip = Math.max(0, skip - 1);
+      return tag;
+    }
+    if (skip > 0) return text;
+    return text.replace(rx, '$1<span class="md-at">@$2</span>');
+  });
+}
+
 export function bubble(role, text, name, who, showName = false, at = '', atts = null, meta = null, senderName = null, opts = null) {
   /*
    * 真人署名（2026-10-31 用户概念落地）：消息带 senderUserName 且**不是自己** → 按别人画
@@ -657,7 +692,7 @@ export function bubble(role, text, name, who, showName = false, at = '', atts = 
    */
   const bodyHtml = legacyReceipt ? ''
     : String(text ?? '').trim()
-      ? renderMarkdown(text)
+      ? highlightAts(renderMarkdown(text))
       : '<span class="bubble-empty">（这一轮没有回话 —— 模型输出为空或运行被中断，可以让他重跑一次）</span>';
   /*
    * 「证据」按钮（2026-11-09 P2）已于 2026-11-10 按用户口径移除：
@@ -1348,25 +1383,19 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
   };
 
   /*
-   * 「正在工作」指示（2026-12-10 用户：看不到员工是不是回复完了，要一个任务进行时间 /
-   * 三颗点的闪动；随后统一两种形态 —— 中间态右边的时间去掉，改成这一行）：
-   * 从**开跑**就挂在消息最底部（呼吸点 + 已运行时长 + 「正在工作」）。中间态上方是
-   * 进度卡（只报当前动作，不带用时和步数）；正文落泡后进度卡被摘掉，这一行仍在；收尾时
-   * 随 stop() 撤掉，再由整页重画接手（历史里不落这行）。
+   * 中间态：上面是单行扫光的进度卡（不报用时），底下常驻「三点 + 正在工作 + 用时」
+   * （2026-12-10 用户："这个时间去掉，三点+正在工作加回来"）。
+   * 收尾时这行随 stop() 撤掉，再由整页重画接手。
    */
   const workTime = document.querySelector('#' + id + ' .working-time');
-  const beganMs = Number.isFinite(begun) ? began : Date.now();
+  const beganMs = Number.isFinite(begun) ? begun : Date.now();
   if (workTime) workTime.textContent = fmtElapsed(Date.now() - beganMs);
   let stopped = false;
   const tick = setInterval(() => {
     if (stopped) return;
-    /*
-     * 先走时间，再画卡片（2026-12-10 实报「时间咋不变」）：
-     * 以前 card.paint() 在前，一旦它抛异常（哪怕只是某个节点没找到），
-     * 这一行的时间就永远停在 00:00 —— 计时不该被卡片拖累。
-     */
     if (workTime) workTime.textContent = fmtElapsed(Date.now() - beganMs);
     try { card.paint(); } catch { /* 卡片画不出来，计时照走 */ }
+    if (chatPinned) scrollDown();
   }, 1000);
 
   /**
@@ -1384,7 +1413,7 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
     setHeaderBadge(status);
     // 「正在工作」先撤：收尾那 300ms 里不能还挂着"在动"的假信号
     document.querySelector('#' + id + ' .working-line')?.remove();
-    // 先把"完成/停止/失败 + 总用时 + N 步"留一帧，再由 300ms 后的整页重画接手
+    // 先把"完成/停止/失败 + 总用时"留一帧，再由 300ms 后的整页重画接手
     card.finish(status);
     setTimeout(() => openConversation(convId).then(load).catch(() => {}), 300);
     // 告诉「停止生成」：这一轮真的收尾了（它会等这个信号再决定要不要自己补画）
@@ -1396,9 +1425,15 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
     // 每个原始事件都喂给进度卡：codex 的 tool、claude 的 status 都靠它 ——
     // 旧的 onText/onTool 只覆盖了其中一部分。
     onEvent: (evt) => {
-      // 事件到了也校一次时间：即使定时器被节流，界面上的秒数也不会停在 00:00
+      // 事件到了也校一次时间：即使定时器被节流，秒数也不会停在 00:00
       if (workTime) workTime.textContent = fmtElapsed(Date.now() - beganMs);
       live.applyEvent(evt); card.applyEvent(evt);
+      /*
+       * 卡片会随事件**长高**（长命令折行、意图/错误多出一行）—— 贴着底看的时候
+       * 不跟这一下，新长出来的几行就掉到聊天区下沿外面，看着像"回复被盖住了"
+       * （2026-12-10 用户实拍：一屏 PowerShell 命令只露出上半截）。翻历史时不拽。
+       */
+      if (chatPinned) scrollDown();
     },
     onText: (chunk) => live.pushText(chunk),
     onRunError: (msg) => {
@@ -1829,7 +1864,7 @@ export function personaTasksHtml(b, filter = 'all') {
   if (!b.total) {
     return `<div class="empty" style="padding:30px 4px;line-height:1.9">
       ${esc(b.persona_name || '他')}手上还没有任务<br />
-      <span class="dim">看板上建的卡指定他做、流程走到点他名的节点、或者他直接在会话里接了活 —— 都会算在这里。</span>
+      <span class="dim">看板上建的卡指定他做，或者流程走到点他名的节点 —— 都会算在这里。</span>
     </div>`;
   }
 
@@ -3069,16 +3104,17 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
         </div>
         <div class="hero-actions">
           <button class="primary" id="dMsg" title="打开和TA的聊天 —— 有会话就接着最近那段聊，不会另开新会话">${S.detailFrom === 'messages' && (S.conversations ?? []).some((c) => c.kind === 'direct' && c.personaId === persona.id) ? '回到聊天' : '发消息'}</button>
-          <div class="hero-more">
+          <!-- 「移除好友」已撤（2026-12-10 用户：没啥用了）。专家库雇来的员工要解聘，
+               去专家库那张卡片上的「已雇佣」胶囊操作（同一个 fireExpert）；详情页只剩
+               自建员工的「⋯ → 删除」。专家员工连这个 ⋯ 入口都不画（点了也没有可做的事）。 -->
+          ${persona.id.startsWith('p-expert-')
+            ? ''
+            : `<div class="hero-more">
             <button type="button" class="hero-more-btn" id="dMore" title="更多操作">⋯</button>
             <div class="hero-more-menu" id="dMoreMenu" hidden>
-              ${persona.id.startsWith('p-expert-')
-                ? // 专家库加来的（固定 id p-expert-<key>）：走「移除好友」—— 服务端同一条
-                  // fire 路由（群助手占用会给 409 人话），再添加同一个 id 接上旧会话
-                  '<button class="danger" id="dFire">移除这个好友</button>'
-                : '<button class="danger" id="dDelete">删除这个数字员工</button>'}
+              <button class="danger" id="dDelete">删除这个数字员工</button>
             </div>
-          </div>
+          </div>`}
         </div>
       </div>
 
@@ -3549,17 +3585,6 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
    * 「删掉数字员工「X」？」从正文提到了**标题**：正文被定稿成三行后，
    * 不点明删谁的破坏性弹窗只剩一句「该操作」，用户得自己回想刚才点了什么。
    */
-  /**
-   * 解聘（专家库雇来的员工，⋯菜单里那项）。走专家域的 fire 路由（群助手占用、
-   * 固定 id 再雇佣接旧会话都是它管），收尾跟删除一样：别留指向已解聘员工的面板。
-   */
-  $('dFire')?.addEventListener('click', async () => {
-    const key = String(persona.id).slice('p-expert-'.length);
-    const ok = await fireExpert(key, { stayContacts: true, name: persona.name });
-    if (ok === false) return;
-    setNav('contacts');
-  });
-
   $('dDelete') && ($('dDelete').onclick = async () => {
     const ok = await confirmDo(
       `该操作将清空其配置、技能、群关联。\n` +

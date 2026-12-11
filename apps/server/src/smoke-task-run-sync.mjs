@@ -245,6 +245,32 @@ check('群卡（一卡一会话不成立）不瞎数轮次', (() => {
   return /【卡片回执】/.test(t) && !/第 \d+ 轮/.test(t);
 })());
 
+/*
+ * ⑨ 2026-12-10 实报：嘉辉做完、卡已经是「待验收」，群里却没有「@贺韬 请验收」。
+ * 病根：那一轮不是 `startProjectTask` 起的（退回后经队列/续跑进来），卡的 `runId` 是空的 →
+ * 收尾钩子按 runId 找不到卡，整段 return（既不补交代，也不发回执）。
+ * 兜底：用运行所在工单会话的 execScope（`task:<卡id>`）反查。
+ */
+console.log('\n⑨ runId 没落到卡上：靠工单会话的 execScope 反查，照样补交代');
+const orphanCard = store.createProjectTask({ projectId: project.id, title: '没绑 runId 的卡', status: 'review' });
+store.updateProjectTask(orphanCard.id, { statusAt: new Date().toISOString() });
+const orphanConv = store.ensureExecConversation({
+  personaId: pmPersona.id,
+  scope: `task:${orphanCard.id}`,
+  title: '任务 · 没绑 runId 的卡',
+  projectId: project.id,
+});
+pt.onTaskRunFinished({
+  id: 'r-orphan-run',
+  status: 'done',
+  finalText: '',
+  conversationId: orphanConv.id,
+  startedAt: new Date(Date.now() - 60000).toISOString(),
+}, { notify: false });
+const orphanAfter = store.getProjectTask(orphanCard.id);
+check('按会话反查到卡，状态仍是「待验收」', orphanAfter.status === 'review', orphanAfter.status);
+check('补上了「[运行结束]」交代', /\[运行结束\]/.test(orphanAfter.description ?? ''), JSON.stringify((orphanAfter.description ?? '').slice(-40)));
+
 try {
   fs.rmSync(tmp, { recursive: true, force: true });
 } catch {
