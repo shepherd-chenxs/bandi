@@ -43,9 +43,6 @@
   border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; line-height: 1.6;
 }
 
-/* 会话条数：只在 >0 时有内容（为 0 时模板给的是空串，不占位） */
-.pj-grp-n { flex: 0 0 auto; margin-left: auto; font-size: 11px; color: var(--dim); }
-
 /* 组头右缘两颗钮：平时隐着，悬停组头才浮出来 —— 组名长的时候不该被两颗钮挤掉 */
 .pj-grp-btn {
   flex: 0 0 auto; width: 20px; height: 20px; padding: 0;
@@ -57,9 +54,8 @@
 .pj-grp-head:hover .pj-grp-btn,
 .pj-grp-btn:focus-visible { opacity: 1; }
 .pj-grp-btn:hover { background: var(--chip); color: var(--text); }
-/* 有会话条数时，两颗钮要贴在条数右边；没有条数时它们自己把剩余空间吃掉 */
-.pj-grp-head .pj-grp-n + .pj-grp-btn { margin-left: 0; }
-.pj-grp-head .pj-grp-n:empty + .pj-grp-btn { margin-left: auto; }
+/* 2026-12-11 用户去掉组头右侧的会话条数：两颗钮自己把剩余空间吃掉，永远靠右 */
+.pj-grp-head .pj-grp-btn:first-of-type { margin-left: auto; }
 
 /* 会话行：缩进一级，跟组头错开半个字宽（一眼看出从属关系） */
 .pj-sess-list { padding: 1px 0 5px 15px; }

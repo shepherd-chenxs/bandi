@@ -263,7 +263,7 @@ function pjSessHtml(c) {
 }
 
 /** 一个项目分组（组头 + 展开时的会话行）；`p` 为 null = 「未归属」那一组 */
-function pjGroupHtml(p, { all, shown, forceOpen = false }) {
+function pjGroupHtml(p, { shown, forceOpen = false }) {
   const isLoose = !p;
   const id = isLoose ? '__none' : p.id;
   const open = forceOpen || pjOpen().has(id);
@@ -272,13 +272,11 @@ function pjGroupHtml(p, { all, shown, forceOpen = false }) {
     ? `<div class="pj-grp-head is-loose" data-pj-grp="${id}">
          ${chev}
          <span class="pj-grp-name">未归属</span>
-         <span class="pj-grp-n">${all.length}</span>
        </div>`
     : `<div class="pj-grp-head" data-pj-grp="${esc(p.id)}" title="${esc(p.root ?? '')}">
          ${chev}
          <span class="pj-grp-name">${esc(p.name)}</span>
          ${p.builtIn ? '<i class="b-inline">内置</i>' : ''}
-         <span class="pj-grp-n">${all.length || ''}</span>
          <button type="button" class="pj-grp-btn" data-pj-new="${esc(p.id)}" title="在这个项目里开一段会话" aria-label="新建会话">＋</button>
          <button type="button" class="pj-grp-btn" data-pj-more="${esc(p.id)}" title="更多操作" aria-label="更多操作">⋯</button>
        </div>`;
@@ -380,10 +378,10 @@ export function renderProjectList() {
     const hp = hitProj(p);
     const shown = hp ? all : all.filter(hitConv);
     if (!hp && !shown.length) continue;
-    groups.push(pjGroupHtml(p, { all, shown, forceOpen: !!q }));
+    groups.push(pjGroupHtml(p, { shown, forceOpen: !!q }));
   }
   const looseShown = q ? loose.filter(hitConv) : loose;
-  if (looseShown.length) groups.push(pjGroupHtml(null, { all: loose, shown: looseShown, forceOpen: !!q }));
+  if (looseShown.length) groups.push(pjGroupHtml(null, { shown: looseShown, forceOpen: !!q }));
 
   const body = $('listBody');
   if (!groups.length) {
