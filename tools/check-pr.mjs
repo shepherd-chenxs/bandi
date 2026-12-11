@@ -191,6 +191,11 @@ const ASSERT_WAIVERS = {
   'apps/server/src/smoke-steward.mjs': '内置 steward 收编为专家包张三（2026-12-06）：ensureSteward / syncSteward 语义重写，旧断言转成专家包断言（净减 1）；替代验收 = smoke-experts + smoke-persona-contract',
   'apps/server/src/smoke-report-skill.mjs': '助理岗位退场（2026-12-06）：「助理技能包里有 bandi-report」断言随岗位删除（净减 1）；报告技能仍由本文件其余断言覆盖',
   'apps/server/src/smoke-experience.mjs': 'memoryBlock / 技能内联注入退场（2026-12-06）：「召回依据与技能内联用同一份 matchText」断言随对象删除（净减 1）；经验簿注入由本文件余下断言覆盖',
+  // 本批（2026-12-11）：**自主交付整体退场**（用户拍板「这个流程我从来都没有用过，比较耗费 token，
+  // 流程太长；班底交付基本够用了」，见 store/db.mjs SCHEMA_VERSION 21）—— self-delivery.mjs
+  // （模板播种 / 自动流转 / 信箱汇报）连同这条冒烟一起删除，`workflow_templates.autonomous` 列一并 drop。
+  // 删掉的是被测对象，不是放松：替代验收 = run-smokes 全绿 + check-contracts 路由对账。
+  'apps/server/src/smoke-self-delivery.mjs': '自主交付整体退场（2026-12-11 用户拍板）：self-delivery.mjs 已删，无可测对象，无替代',
 };
 
 /*
