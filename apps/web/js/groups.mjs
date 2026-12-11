@@ -422,48 +422,31 @@ export function hasAnyMessage(c) {
  * 行数据**每次现算**（`S.conversations` 过滤），不缓存副本；**不排序** ——
  * `listConversations` 已经 `ORDER BY updatedAt DESC`。**不显示条数**（PRD v1.1 砍掉了）。
  */
-export function paintChatLogDrawer() {
-  /*
-   * 数据来源两处（2026-10-20 去掉会话归档之后）：
-   *   · `S.conversations`        —— 列表里的（含当前这段）
-   *   · `S.hiddenConversations`  —— 被「不显示」收走的
-   * 两者都是"这个人的历史"，所以合并后按 updatedAt 倒序；不合并的话，
-   * 「不显示」就等于永久消失，与用户要的"列表不显示、聊天记录还能看到"相反。
-   *
-   * 群走另一套口径（`S.logGroupId`）：取**这个群自己**的全部会话（含被「不显示」的），
-   * 一个群可以有多段（每次「发消息」一段）。只取一条的话，群藏起来之后剩下的入口
-   * 就只能看到"最近那一段"，更早的全看不见了。
-   *
-   * **零消息的会话两边都不进抽屉**（2026-10-20 用户要求：群跟单聊同一条业务口径）——
-   * 只点开、一个字没发的空壳（每次「发消息」都会建一段）不该占历史列表的位置。
-   * 判据统一走 `hasAnyMessage()`，群不再有例外。
-   */
+/**
+ * 聊天记录抽屉要列的行（单聊 / 群两种口径，见下面 paintChatLogDrawer 的注释）。
+ * 现算，不缓存副本；`listConversations` 已经按 updatedAt 倒序。
+ */
+function logTargetRows() {
   const isGroupTarget = !!S.logGroupId;
-  const rows0 = [...(S.conversations ?? []), ...(S.hiddenConversations ?? [])]
+  return [...(S.conversations ?? []), ...(S.hiddenConversations ?? [])]
     .filter((c) =>
       (isGroupTarget
         ? (c.projectId || c.id) === S.logGroupId && c.kind === 'group'
         : c.kind === 'direct' && c.personaId === S.logPersonaId) && hasAnyMessage(c),
     )
     .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
-  /*
-   * 抽屉标题里那个人/群的名字：
-   *   · 群 → `S.logGroupTitle`（不依赖 rows，空抽屉也知道在看哪个群）
-   *   · 单聊 → 员工现在的名字（可能改过）
-   *   · 员工已删的归档会话 → S.personas 里查不到，退回这段会话自己的标题，
-   *     否则标题只剩「聊天记录」四个字，看不出是谁的
-   */
-  const name = isGroupTarget
-    ? S.logGroupTitle || rows0[0]?.title || ''
-    : S.personas.find((p) => p.id === S.logPersonaId)?.name ||
-      (S.conversation?.personaId === S.logPersonaId ? S.conversation.title : '') ||
-      '';
-  /*
-   * 标题里那个「和 X」只用在**员工还在**的时候；员工已删的归档会话用的是会话标题
-   * （「王鹏，你结婚了吗」），再拼个「和」就成了「和 王鹏，你结婚了吗」——不像话。
-   */
-  const personaAlive = !isGroupTarget && (S.personas ?? []).some((p) => p.id === S.logPersonaId);
-  const nameLabel = name ? (isGroupTarget || !personaAlive ? esc(name) : '和 ' + esc(name)) : '';
+}
+
+/**
+ * 聊天记录抽屉的正文。分流由 `paintDrawer()` 首行负责，这里只管画。
+ *
+ * 行数据**每次现算**（`logTargetRows`），不缓存副本；**不显示条数**（PRD v1.1 砍掉了）。
+ * 标题只写「聊天记录」：后面的「和 X」（2026-12-11 用户：去掉）已撤，名字在聊天头 /
+ * 左栏里都有，抽屉头不必再复述一遍。
+ */
+export function paintChatLogDrawer() {
+  const isGroupTarget = !!S.logGroupId;
+  const rows0 = logTargetRows();
 
   let lastSec = '';
   const rows = [];
@@ -505,12 +488,16 @@ export function paintChatLogDrawer() {
 
   $('drawer').innerHTML = `
     <div class="drawer-head">
-      <b>聊天记录${nameLabel ? ` <span class="dim" style="font-weight:400;font-size:12px">${nameLabel}</span>` : ''}</b>
-      <button class="mini" id="drawerClose" title="关闭">×</button>
+      <b>聊天记录</b>
+      <div class="drawer-head-acts">
+        <button class="mini auto" id="logClear" title="清空这里的全部聊天记录">清除聊天记录</button>
+        <button class="mini" id="drawerClose" title="关闭">×</button>
+      </div>
     </div>
     <div class="drawer-body">${body}</div>`;
 
   $('drawerClose').onclick = closeDrawer;
+  $('logClear').onclick = clearChatLog;
   $('drawer').querySelectorAll('[data-log]').forEach((el) => {
     el.onclick = () => {
       // **先关抽屉再开会话**：openConversation 里有"换了会话就关抽屉"的判断，
@@ -520,6 +507,49 @@ export function paintChatLogDrawer() {
       openConversationSafe(el.dataset.log);
     };
   });
+}
+
+/**
+ * 「清除聊天记录」（2026-12-11 用户：抽屉头加按钮）：把这个抽屉里的会话**全部物理删掉**。
+ *
+ * 服务端没有批量接口，一段段走 `DELETE /api/conversations/:id`（与右键删除同一条路）；
+ * 有任何一段还在跑就整体拒绝（跟右键删除同一条规矩，服务端也会兜底回 409）。
+ * 清完关抽屉、刷左栏；右边正停在被清掉的任何一段上就复位。
+ */
+async function clearChatLog() {
+  const rows = logTargetRows();
+  if (!rows.length) return;
+  if (rows.some((c) => c.status === '跑中')) {
+    toast('还有一段在跑，等它跑完或先终止再清', 'error');
+    return;
+  }
+  const isGroup = !!S.logGroupId;
+  const name = isGroup
+    ? S.logGroupTitle || ''
+    : (S.personas ?? []).find((p) => p.id === S.logPersonaId)?.name || '';
+  const ok = await confirmDo(
+    isGroup
+      ? '清空这个群的全部聊天记录？删除后不可恢复。请确认是否操作？'
+      : `清空与「${name || '这位员工'}」的全部聊天记录？删除后不可恢复。请确认是否操作？`,
+    { title: '清除聊天记录', ok: '清空', danger: true },
+  );
+  if (!ok) return;
+  const ids = new Set(rows.map((c) => c.id));
+  let lastErr = null;
+  let done = 0;
+  for (const c of rows) {
+    try {
+      const r = await api(`/api/conversations/${encodeURIComponent(c.id)}`, { method: 'DELETE' });
+      S.conversations = r.conversations ?? (S.conversations ?? []).filter((x) => x.id !== c.id);
+      if (r.hiddenConversations) S.hiddenConversations = r.hiddenConversations;
+      done += 1;
+    } catch (err) { lastErr = err; }
+  }
+  if (S.conversation && ids.has(S.conversation.id)) resetChatPane();
+  closeDrawer();
+  renderList();
+  if (done) toast(isGroup ? '已清空这个群的聊天记录' : '已清空聊天记录');
+  if (lastErr) toastConvErr(lastErr);
 }
 
 

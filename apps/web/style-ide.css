@@ -1482,6 +1482,9 @@ dialog.sch-dlg > form { flex: 1 1 auto; min-height: 0; display: flex; flex-direc
 .drawer-head { display: flex; align-items: center; justify-content: space-between;
                padding: 14px 16px; border-bottom: 1px solid var(--line); background: var(--side); }
 .drawer-head b { font-size: var(--t-page); font-weight: var(--w-title); }
+/* 抽屉头右侧动作（2026-12-11：聊天记录抽屉的「清除聊天记录」+ 关闭） */
+.drawer-head-acts { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.drawer-head-acts .mini.auto { padding: 0 12px; font-size: 12px; white-space: nowrap; }
 .drawer-body { overflow: auto; padding: 14px; }
 
 .dcard { background: var(--side); border: 1px solid var(--line); border-radius: 8px;

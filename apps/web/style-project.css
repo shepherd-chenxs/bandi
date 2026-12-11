@@ -95,16 +95,8 @@
 .pj-home .blank-sub { opacity: .8; }
 .pj-home-acts { margin-top: 18px; display: flex; align-items: center; gap: 10px; }
 
-/* ---------------- 「开一段会话」挑人弹窗 ---------------- */
+/* ---------------- 「私聊」挑人弹窗 ---------------- */
 
-.pj-pick-hint {
-  font-size: 12px; color: var(--dim); line-height: 1.7; margin: 2px 0 10px;
-}
-.pj-pick-hint code {
-  font-family: inherit; font-size: 11.5px;
-  background: var(--chip); border-radius: 4px; padding: 1px 4px;
-  word-break: break-all;
-}
 /* 人可能很多：列表自己滚，弹窗高度不跟着长 */
 .pj-pick-list {
   display: flex; flex-direction: column; gap: 2px;
