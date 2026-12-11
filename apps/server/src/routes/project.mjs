@@ -25,7 +25,7 @@ import { ATT_MAX, safeName, validateAtts, uploadsRoot } from './conversation.mjs
  * 四个请求各自鉴权、各自出错，页面就会一块一块地跳。这里合成一份，只读、不写。
  *
  * 口径（与看板同源，别再另算一套）：
- *   · 任务数 / 各列 / 阻塞 / 待验收 / 聊天派活 —— 全部取自 `projectTasks()` 的 board；
+ *   · 任务数 / 各列 / 阻塞 / 待验收 —— 全部取自 `projectTasks()` 的 board；
  *   · 流程实例 total = `board.flow_count`（= 这个项目下的实例数，不是看板行数）；
  *   · 实例的进行中 / 待验收 / 卡住 **按实例分、且三档互斥**（见下面 tally）——
  *     2026-12-05 之前 total 按实例、失败按步，页面上就出现了"实例 4 · 卡住 2"的怪组合。
@@ -96,7 +96,6 @@ function projectOverview(p) {
       blocked_count: board.blocked_count,
       failed_count: board.failed_count,
       waiting_count: board.waiting_count,
-      chat_count: board.chat_count,
       flow_count: board.flow_count,
     },
     /*
@@ -148,7 +147,7 @@ export async function handleProject(req, res, url) {
   }
 
   /*
-   * 一个项目的**任务看板**：流程的每一次办理 + 这个项目下的聊天派活 + 手工建的任务，各一张卡。
+   * 一个项目的**任务看板**：流程的每一次办理 + 手工建的任务，各一张卡（聊天会话不进任务行）。
    * 这是**平台的一等功能**（项目 → 任务），不是某个插件的私有接口 ——
    * 界面在「项目」详情页里（[项目] → 点一行进去），插件只是另一个消费者。
    */

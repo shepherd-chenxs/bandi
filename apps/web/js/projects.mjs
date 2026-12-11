@@ -182,9 +182,13 @@ function pjConvProject(c) {
 
 /**
  * 会话在左栏的名字。
- * 1:1 会话建的时候标题是「和 XX」，而**第一条消息**会被服务端自动改成那句话的前 20 字
- * （见 store/messages.mjs 的 addMessage）—— 所以这里只管把「和 」前缀剥掉：
- * 没聊过就显示对面那个人的名字，聊过就显示他自己说的那句话，跟主流 agent 工具一个观感。
+ *
+ * 1:1 / 工单会话**一律显示数字员工的名字**（2026-12-10 用户："统一显示数字员工的名字，
+ * 因为期望就是数字员工的入口，不是消息"）。以前显示会话标题，而服务端会把 1:1 会话的标题
+ * 改成**第一条消息**的前 20 字（见 store/messages.mjs 的 addMessage）—— 于是左栏出现
+ * 「提交代码」「你好，请回复一下」这种像消息摘要的入口，跟"点进去找这个员工"的语义对不上。
+ * 员工已被解聘（JOIN 不出名字）才退回会话标题，不显示空白。
+ * 群会话仍用群名 —— 群不是某一个员工。
  */
 /**
  * 项目树里**一个群只留一行**（2026-12-10 用户实报「点击发起会话，出现多个群记录」，
@@ -205,7 +209,18 @@ function pjCollapseGroupSessions(list) {
   });
 }
 
+/**
+ * 任务卡的工单会话（`execScope = task:<卡id>`）**不进左栏**（2026-12-10 用户：
+ * "两个形态有点奇怪"——卡点开已经是评论区那一套，左栏再并一条聊天式会话就是重复入口）。
+ * 会话数据照留，卡页讨论区跑的就是它；流程的工单会话（`wf:`）不在此列。
+ */
+const pjHideConv = (c) => c.kind === 'exec' && String(c.execScope ?? '').startsWith('task:');
+
 function pjConvTitle(c) {
+  if (c?.kind !== 'group') {
+    const name = String(c?.personaName ?? (S.personas ?? []).find((p) => p.id === c?.personaId)?.name ?? '').trim();
+    if (name) return name;
+  }
   const t = String(c?.title ?? '').trim().replace(/^和\s+/, '');
   if (t) return t;
   return c?.personaName ? `和 ${c.personaName}` : '未命名会话';
@@ -325,7 +340,7 @@ export function renderProjectList() {
   const byProj = new Map();   // 项目 id → 这个项目的会话（已按更新时间倒序）
   const loose = [];           // 没挂项目的
   for (const c of S.conversations ?? []) {
-    if (c.hiddenAt) continue;
+    if (c.hiddenAt || pjHideConv(c)) continue;
     const pid = pjConvProject(c);
     if (pid && projects.some((p) => p.id === pid)) {
       if (!byProj.has(pid)) byProj.set(pid, []);
@@ -386,7 +401,7 @@ function renderProjectListPhone(raw) {
   const byProj = new Map();   // 项目 id → 这个项目的会话（按更新时间倒序）
   const loose = [];
   for (const c of S.conversations ?? []) {
-    if (c.hiddenAt) continue;
+    if (c.hiddenAt || pjHideConv(c)) continue;
     const pid = pjConvProject(c);
     if (pid && projects.some((p) => p.id === pid)) {
       if (!byProj.has(pid)) byProj.set(pid, []);

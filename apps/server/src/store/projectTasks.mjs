@@ -138,19 +138,8 @@ export function getProjectTaskBySourceKey(sourceKey) {
   return db.prepare('SELECT * FROM project_tasks WHERE sourceKey = ? LIMIT 1').get(sourceKey) ?? null;
 }
 
-/* 「这场会话是否立过卡」的单条查询随立卡功能 2026-11-16 撤了（它只服务幂等判断）。
-   批量版 conversationIdsWithCards() 留着：存量库里历史上立过的卡仍要去重。 */
-
-/** 这批会话里哪些历史上立过卡（chatRows 去重用，一趟查完省得逐会话问） */
-export function conversationIdsWithCards() {
-  return new Set(
-    db
-      .prepare('SELECT DISTINCT conversationId FROM project_tasks WHERE conversationId IS NOT NULL')
-      .all()
-      .map((r) => r.conversationId),
-  );
-}
-
+/* 「会话维度的立卡查询」两条都撤了：单条随立卡功能 2026-11-16 撤（只服务幂等判断）；
+   批量版唯一的消费者是聊天行投影（chatRows），2026-12-10 聊天会话不再投影成任务行后一并删掉。 */
 
 export function listProjectTasks(projectId) {
   return db
