@@ -135,7 +135,11 @@ export async function handleGroup(req, res, url) {
     const added = [];
     const skipped = [];
     for (const pid of ids) {
-      if (!store.getPersona(pid)) { skipped.push(pid); continue; }
+      /*
+       * 目录里还没落地的专家：**进群这一刻才建**（惰性实例化的唯一入口，2026-12-11）。
+       * 前端不再先调一次 /hire 再进群 —— 它只说"把这些人拉进群"，实例化归服务端。
+       */
+      if (!experts.materializePersona(pid)) { skipped.push(pid); continue; }
       if (already.has(pid)) { skipped.push(pid); continue; }
       added.push(pid);
     }

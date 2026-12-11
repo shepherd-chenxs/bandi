@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { db, ensureColumn, newId, nowIso } from './db.mjs';
+import { db, dropColumn, ensureColumn, newId, nowIso } from './db.mjs';
 import { getConversation } from './conversations.mjs';
 import { getWorkflowRun } from './workflows.mjs';
 import { createGroupInTx, getGroup } from './groups.mjs';
@@ -24,20 +24,26 @@ function ensureProjects() {
   ensureColumn('projects', 'builtIn', 'builtIn INTEGER NOT NULL DEFAULT 0');
 
   /*
-   * **项目档案**（2026-10-23，PRD「项目面板改造」）：打开项目先要知道它是干什么的、谁在管。
+   * **项目档案**（2026-10-23，PRD「项目面板改造」）：打开项目先要知道它是干什么的。
    * 各列都**存平台**、可空；可空 = 没填，界面明说「未填写」，不猜也不写空串。
    *   · summary          一句话简介（「干什么」，2026-10-24 起在「基础信息」里编辑）；
-   *   · pmPersonaId      项目经理，绑一个员工（单选，人可以换）；
-   *   · memberPersonaIds 成员，员工 id 的 JSON 数组（多选，按点选顺序显示）；
    *   · startedAt / endedAt  项目起止（`YYYY-MM-DD`）。不填开始时间就退回 `createdAt`
    *     并**标明出处**（见 status.projectDetail）—— 建档时间和真正开工可能差很远，混成一个数等于骗人。
-   * 员工被删**不级联清空**：这里留的是"当时是谁"的事实，读的时候标「那个人已经不在了」。
    */
   ensureColumn('projects', 'summary', 'summary TEXT');
-  ensureColumn('projects', 'pmPersonaId', 'pmPersonaId TEXT');
-  ensureColumn('projects', 'memberPersonaIds', 'memberPersonaIds TEXT');
   ensureColumn('projects', 'startedAt', 'startedAt TEXT');
   ensureColumn('projects', 'endedAt', 'endedAt TEXT');
+
+  /*
+   * **「项目经理 / 成员」两列删除（2026-12-11 Phase 3 数据模型收敛）**。
+   *
+   * 产品口径：**项目就是一个群** —— 协调人是群助手（`groups.assistantPersonaId`），
+   * 成员是群名单（`group_members`）。这两列是"项目还不是群"那会儿留下的第二份名单：
+   * 前端从 2026-11-19 起就不再渲染、也不再提交它们（只剩接口层一道校验在空转），
+   * 库里实测全为空。留着就是同一个事实存两处，迟早对不上。
+   */
+  dropColumn('projects', 'pmPersonaId');
+  dropColumn('projects', 'memberPersonaIds');
   // 消息归属哪一步：**按标记取，不再靠时间窗口切**
   // （1:1 会话被多条流程共用，按时间切会把别的流程的派活也捞进来，用户实报）
   ensureColumn('messages', 'taskId', 'taskId TEXT');
@@ -317,32 +323,15 @@ export function createProjectWithGroup({
 
 /**
  * 空串归一成 NULL —— 「没填」和「填了个空」在库里是同一件事，存两副样子迟早要分叉。
- * `memberPersonaIds` 落库是 JSON 数组串：空数组 / 没传都归成 `'[]'`，读的地方不用判 null。
  */
 function emptyToNull(v) {
   const s = String(v ?? '').trim();
   return s || null;
 }
 
-function membersToJson(v) {
-  if (v === undefined) return undefined;
-  if (v === null) return '[]';
-  const list = Array.isArray(v) ? v : [];
-  // 去重、保序、剔空 —— 同一个人点两次不该在成员里占两格
-  const seen = new Set();
-  const out = [];
-  for (const x of list) {
-    const s = String(x ?? '').trim();
-    if (!s || seen.has(s)) continue;
-    seen.add(s);
-    out.push(s);
-  }
-  return JSON.stringify(out);
-}
-
 /**
  * 改项目。**PATCH 语义**：字段不传 = 不动；传空串 / null = 明确清掉。
- * （档案那几个字段和名字/目录走同一张单，界面上也是一起自动存的。）
+ * （档案字段和名字/目录走同一张单，界面上也是一起自动存的。）
  */
 export function updateProject(id, fields) {
   const cur = getProject(id);
@@ -351,20 +340,18 @@ export function updateProject(id, fields) {
     name: fields.name ?? cur.name,
     root: fields.root ?? cur.root,
     extraRoots: fields.extraRoots === undefined ? cur.extraRoots : JSON.stringify(fields.extraRoots ?? []),
-    // 档案五列：同样"不传不动、传空清掉"
+    // 档案三列：同样"不传不动、传空清掉"
     summary: fields.summary === undefined ? cur.summary : emptyToNull(fields.summary),
-    pmPersonaId: fields.pmPersonaId === undefined ? cur.pmPersonaId : emptyToNull(fields.pmPersonaId),
-    memberPersonaIds: membersToJson(fields.memberPersonaIds) ?? cur.memberPersonaIds,
     startedAt: fields.startedAt === undefined ? cur.startedAt : emptyToNull(fields.startedAt),
     endedAt: fields.endedAt === undefined ? cur.endedAt : emptyToNull(fields.endedAt),
   };
   db.prepare(
     `UPDATE projects SET name = ?, root = ?, extraRoots = ?,
-       summary = ?, pmPersonaId = ?, memberPersonaIds = ?, startedAt = ?, endedAt = ?, updatedAt = ?
+       summary = ?, startedAt = ?, endedAt = ?, updatedAt = ?
      WHERE id = ?`,
   ).run(
     next.name, next.root, next.extraRoots,
-    next.summary, next.pmPersonaId, next.memberPersonaIds, next.startedAt, next.endedAt, nowIso(), id,
+    next.summary, next.startedAt, next.endedAt, nowIso(), id,
   );
   return getProject(id);
 }

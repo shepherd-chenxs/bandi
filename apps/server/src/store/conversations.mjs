@@ -6,6 +6,7 @@ import { getPersona, purgePersonaHistory } from './personas.mjs';
 import { listGroups, listMembers, purgeDissolvedGroup } from './groups.mjs';
 import { addMessage } from './messages.mjs';
 import { createWorkflowRun } from './workflows.mjs';
+import { detachConversationFromTasks } from './projectTasks.mjs';
 import { emitConv } from '../events.mjs';
 
 export function setConversationSandbox(id, sandbox) {
@@ -242,7 +243,8 @@ export function purgeConversation(id) {
   db.prepare('UPDATE workflow_tasks SET conversationId = NULL WHERE conversationId = ?').run(id);
   // 实测恒为 NULL（createWorkflowRun 从不传 threadId），仍然写一条防御
   db.prepare('UPDATE workflow_runs SET threadId = NULL WHERE threadId = ?').run(id);
-  db.prepare('UPDATE project_tasks SET conversationId = NULL WHERE conversationId = ?').run(id);
+  // 卡上的会话引用：走 project_tasks 自己的写入口（见 detachConversationFromTasks）
+  detachConversationFromTasks(id);
 
   // ② 运行侧：run_events 靠 runId 子查询，**必须在删 runs 之前**
   db.prepare('DELETE FROM run_events WHERE runId IN (SELECT id FROM runs WHERE conversationId = ?)').run(id);

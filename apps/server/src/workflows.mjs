@@ -20,7 +20,7 @@ import * as runtimes from './runtimes.mjs';
 import { dispatchToThread } from './dispatch.mjs';
 // 专家库（2026-12-09）：流程节点可以**点名整个专家库**，不只通讯录里已添加的人。
 // 预置的专家平时不进通讯录（像外包），流程真走到那一步、或人主动指派时才落地成员工。
-import { expertOfRole, getExpertByPersonaId, hireExpert } from './experts.mjs';
+import { expertOfRole, getExpertByPersonaId, materializePersona } from './experts.mjs';
 // 交付声明（2026-11-09 P4/P5）：标记的判据统一在 delivery-claim.mjs（首行/末行都认）；
 // 这里保留 blockedMark 同名导出（老调用方/冒烟兼容），引擎自己的受阻判定改用 claimOf。
 import { blockedMark, blockedReasonOf, claimOf, stripClaimMarks } from './delivery-claim.mjs';
@@ -277,9 +277,8 @@ export function assigneeFor(node) {
 function materializeAssignee(id) {
   if (!id) return null;
   if (store.getPersona(id)) return id;
-  const x = getExpertByPersonaId(id);
-  if (!x) return id;
-  return hireExpert(x.key).persona.id;
+  // 目录认得的 id（还没添加进通讯录）→ 派活前落地；认不得的原样返回（见上面的说明）
+  return materializePersona(id)?.id ?? id;
 }
 
 /* ------------------------------------------------------------------ 发布 */

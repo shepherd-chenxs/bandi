@@ -130,8 +130,11 @@ db.exec(`PRAGMA busy_timeout = 5000;`);
  *     baoluo 这种没配 CI 的仓库，GitHub 一条 check-run 都不会有，checks.state 恒为 none，
  *     前端 blockReason 就永远灰着合并按钮（2026-11-24 用户实报）。按仓库关掉后 none 不拦，
  *     真有 gate 的仓库仍照旧等绿，不用为个别仓库放宽全局规则。
+ *   · 18（2026-12-07）：`personas.builtin` 删列，内置员工机制作废（专家库是唯一来源）。
+ *   · 19（2026-12-11）：`projects.pmPersonaId` / `memberPersonaIds` 删列 —— 项目就是一个群，
+ *     协调人是群助手、成员是群名单（迁移在 store/projects.mjs，那边 dropColumn）。
  */
-export const SCHEMA_VERSION = 18; // 18（2026-12-07）：personas.builtin 删列，内置员工机制作废
+export const SCHEMA_VERSION = 19; // 19（2026-12-11）：项目档案的「项目经理 / 成员」两列删除
 
 const dbVersion = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0);
 if (dbVersion > SCHEMA_VERSION) {

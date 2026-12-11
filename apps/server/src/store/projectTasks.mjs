@@ -259,6 +259,17 @@ export function deleteProjectTask(id) {
   return db.prepare('DELETE FROM project_tasks WHERE id = ?').run(id).changes > 0;
 }
 
+/**
+ * 摘掉所有指向这段会话的卡的引用（**会话被物理抹掉时用**，2026-12-11 收敛写入口）。
+ *
+ * 卡本身必须留着：看板上那张卡还在、结论还要看 —— 只是不该再指向一段不存在的会话。
+ * 这段 SQL 原先写在 conversations.mjs 的 purgeConversation 里，属于"别的域的表从旁边
+ * 伸进去改一句"。现在 `project_tasks` 的写入口只有本文件，那边的清理动作也从这里走。
+ */
+export function detachConversationFromTasks(conversationId) {
+  return db.prepare('UPDATE project_tasks SET conversationId = NULL WHERE conversationId = ?').run(conversationId).changes;
+}
+
 /** 项目的工作根：主目录 + 附加根（给沙箱的 writable_roots 用） */
 
 export function listProjectTasksWithPr() {

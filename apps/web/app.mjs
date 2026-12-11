@@ -377,13 +377,10 @@ $('mOk').onclick = async (e) => {
   const personaIds = picked.map((p) => p.id);
   try {
     /*
-     * 2026-12-10：候选扩到整个专家库后，「拉进来」对**还没落地**的专家是两步：
-     * 先按目录 key 创建成员工（固定 id 与目录一致，见服务端 experts.mjs），再走群加人。
-     * 两步都是"把他拉进群"这一个动作的一部分 —— 失败就原地报错，用户重试即可。
+     * 2026-12-11 收敛：不再由前端两步走（先按目录 key 调 /hire，再拉进群）。
+     * 「群加人」接口对**目录里还没落地**的专家会自己建出来（服务端唯一入口
+     * experts.materializePersona）—— 客户端只说"把这些人拉进群"。
      */
-    for (const p of picked) {
-      if (p.pendingHire) await post(`/api/experts/${encodeURIComponent(p.expertKey)}/hire`);
-    }
     await post(`/api/groups/${encodeURIComponent(threadId)}/members`, { personaIds });
     /*
      * 拉完成**不关弹窗**（2026-11-19 用户：「点击拉进来，窗口不要消失，要能继续拉人。

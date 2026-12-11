@@ -967,7 +967,9 @@ export function consumeMemberCandidates(ids) {
  * 群成员候选：**整个专家库**（2026-12-10 用户拍板 —— 通讯录没了，添加好友那套也不再有）。
  *
  *   · `S.personas`：已经落过地的数字员工（名字可能被改过，优先用这份）；
- *   · `S.experts`：目录里还没落地的专家 —— 勾选并「拉进来」时才创建成员工（见 app.mjs 的 mOk）。
+ *   · `S.experts`：目录里还没落地的专家 —— 勾选「拉进来」时**服务端**会按目录建出来
+ *     （见 app.mjs 的 mOk 与 experts.materializePersona）；`pendingHire` 只用来让
+ *     前端在拉完后丢掉过期的目录缓存，不再有"先 hire 再进群"的两步编排。
  *
  * 目录没拉过就先补拉一次；拉不到只列已落地的，不至于整个弹窗打不开。
  */

@@ -565,14 +565,16 @@ export async function handleProject(req, res, url) {
      * 2026-12-10：一个项目就是一个群。建项目时一起把群和第一段群会话落库，
      * 不再要求用户另走一次「建群 → 关联项目」。
      *
-     * 群助手的默认顺序：请求里显式指定的项目经理 → 第一位 PM 员工 → 第一位员工。
+     * 群助手的默认顺序：请求里显式指定的 `assistantPersonaId` → 第一位 PM 员工 → 第一位员工。
+     * （2026-12-11：以前这个入参叫 `pmPersonaId`，跟着项目档案的「项目经理」列一起删了；
+     * 项目就是群，群助手就是协调人，入参名跟群域对齐。）
      * 新建弹窗仍然只问名字和目录（用户 2026-10-18 定的分工），不把内部实现漏到 UI；
      * 但一个群不能没有助手（否则没人接没 @ 的话），所以真的一位员工都没有时要当场说清。
      */
     const personas = store.listPersonas();
-    const pmFromBody = String(body.pmPersonaId ?? '').trim();
+    const assistantFromBody = String(body.assistantPersonaId ?? '').trim();
     const assistantPersonaId =
-      (pmFromBody && store.getPersona(pmFromBody) ? pmFromBody : '') ||
+      (assistantFromBody && store.getPersona(assistantFromBody) ? assistantFromBody : '') ||
       (personas.find((p) => p.roleKey === 'pm')?.id ?? '') ||
       (personas[0]?.id ?? '');
     if (!assistantPersonaId) {
@@ -589,24 +591,15 @@ export async function handleProject(req, res, url) {
   }
 
   /*
-   * 改项目。**档案五列跟名字/目录走同一张单**（界面上是一起自动存的）：
+   * 改项目。**简介 / 起止跟名字、目录走同一张单**（界面上是一起自动存的）：
    * 校验摆在这里而不是 store —— store 只管落库，能不能落是接口的事。
-   * 三类错分开报码，人一眼知道是哪一格错了：
-   *   · 项目经理绑了个不存在的人 → E1080（别等打开面板才发现是空的）
-   *   · 成员里有不存在的人 → E1081（整单拒掉，不写半截名单）
-   *   · 日期不是 YYYY-MM-DD → E1082（"10月10日"这种存进去，界面没法排序也没法算）
+   *
+   * 2026-12-11：项目档案里的「项目经理 / 成员」两列已删（项目就是群，协调人是群助手、
+   * 成员是群名单）—— 这里的 E1080 / E1081 两道校验随列一起撤掉，改人请走群设置。
    */
   if (req.method === 'PUT' && detail) {
     const id = decodeURIComponent(detail[1]);
     const body = await readBody(req);
-    if (body.pmPersonaId && !store.getPersona(String(body.pmPersonaId))) {
-      return fail(res, 400, 'E1080', '选的项目经理已经不在了，换一个');
-    }
-    if (body.memberPersonaIds !== undefined) {
-      if (!Array.isArray(body.memberPersonaIds)) return fail(res, 400, 'E1081', '成员要传一个员工 id 数组');
-      const missing = body.memberPersonaIds.map(String).filter((x) => x && !store.getPersona(x));
-      if (missing.length) return fail(res, 400, 'E1081', `名单里有人已经不在了：${missing.join('、')}`);
-    }
     for (const key of ['startedAt', 'endedAt']) {
       const v = String(body[key] ?? '').trim();
       // 空 = 清掉，允许；非空就必须是 YYYY-MM-DD。
@@ -627,8 +620,6 @@ export async function handleProject(req, res, url) {
       root: body.root === undefined ? undefined : String(body.root).trim(),
       extraRoots: body.extraRoots,
       summary: body.summary,
-      pmPersonaId: body.pmPersonaId,
-      memberPersonaIds: body.memberPersonaIds,
       startedAt: body.startedAt,
       endedAt: body.endedAt,
     });

@@ -1524,8 +1524,12 @@ function notifyCardOwner(task, why) {
   if (task.parentTaskId) return notifyParentCoordinator(task, why);
   if (task.notifiedFor === task.status) return; // 这个状态已经报过
   if (task.createdBy === task.assigneePersonaId) return; // 自己派的活自己干，不用自己通知自己
-  const project = store.getProject(task.projectId);
-  const targetId = task.createdBy || project?.pmPersonaId || null;
+  /*
+   * 找谁回执：建卡人 → 这个项目的**群助手**（2026-12-11）。
+   * 以前退到 `projects.pmPersonaId`，但那列已随「项目档案」一起删掉 ——
+   * 项目就是群，协调人本来就是群助手（`groups.assistantPersonaId`），现读即可。
+   */
+  const targetId = task.createdBy || store.getGroupByProject(task.projectId)?.assistantPersonaId || null;
   if (!targetId || targetId === task.assigneePersonaId) return;
   const persona = store.getPersona(targetId);
   if (!persona) return;
