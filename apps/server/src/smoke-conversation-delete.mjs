@@ -6,8 +6,8 @@
  *   · 引用过它的**任务卡 / 流程办理记录必须留着**，只是 `conversationId` 变空
  *     —— 删会话不能顺手删别人的卡；只动四列（workflow_runs.threadId / workflow_steps /
  *     workflow_tasks / project_tasks 的 conversationId），schedule 配置一概不动；
- *   · `direct` / `group` 都能删；群删的是**这一段会话**（2026-10-20 用户定：
- *     「删除不是删除群，是删除这次会话」），删到零段才连空群一起收掉；
+ *   · `direct` / `group` 都能删；团队会话删的是**这一段会话**（2026-10-20 用户定：
+ *     「删除不是删除团队，是删除这次会话」），删到零段**项目/成员仍在**（团队就是项目）；
  *     exec 归任务卡/流程；
  *   · 有 `status='running'` 的 run 时拒绝（409 + E4002，不是 500），且**库内数据完整**；
  *   · **不新增只读接口**：聊天记录用 `/api/state` 里现成的 conversations 过滤（反向断言住在 ②）。
@@ -108,9 +108,10 @@ const hidden = store.createConversation({ title: '和 波哥', personaId: dev.id
 store.addMessage({ conversationId: hidden.id, role: 'user', text: '这段被收起来了' });
 store.hideConversation(hidden.id);
 
-// ④ 工单会话 / 群（都不许从这条接口删）
+// ④ 工单会话 / 项目团队会话（工单不许从这条接口删）
 const execConv = store.ensureExecConversation({ personaId: dev.id, scope: 'task:smoke', title: '任务 · A', projectId: proj.id });
-const groupConv = store.createGroup({ title: '测试群', assistantPersonaId: dev.id, memberIds: [] });
+const groupTeam = store.createProjectWithTeam({ name: '测试项目团队', root: projRoot, coordinatorPersonaId: dev.id, memberIds: [] });
+const groupConv = groupTeam.conversation;
 
 /* ------------------------------------------------- ① 标题自命名（P1-1） */
 console.log('① 首条用户消息顺手把默认标题改成那句话的前 20 字');
@@ -159,7 +160,9 @@ const evtLeft = runIdsBefore.reduce(
 );
 check('run_events 清零（按删前的 runId 清单查）', evtLeft === 0, String(evtLeft));
 check('member_sessions 无该 threadId', countOf(db1, 'SELECT COUNT(*) c FROM member_sessions WHERE threadId = ?', doomed.id) === 0);
-check('thread_members 无该 threadId', countOf(db1, 'SELECT COUNT(*) c FROM thread_members WHERE threadId = ?', doomed.id) === 0);
+// 会话成员快照表（thread_members）在群并入项目那一版已经退场 —— 团队成员实时读 project_members
+check('会话成员快照表 thread_members 已不存在',
+  countOf(db1, "SELECT COUNT(*) c FROM sqlite_master WHERE type = 'table' AND name = 'thread_members'") === 0);
 
 console.log('\n④ 别人的行必须留着，只是不再指向这段会话');
 const cardAfter = rowOf(db1, 'SELECT * FROM project_tasks WHERE id = ?', card.id);
@@ -265,15 +268,17 @@ db4.close();
 // 收尾：把这段跑中的运行结掉，别让后面的接口用例被它挡住
 store.finishRun(busyRun.id, { status: 'stopped', exitCode: 1 });
 
-/* ------------------------- ⑦b 群会话可以删（2026-10-20 新口径：删**这段**，不是删群） */
-console.log('\n⑦b 群会话删除：删一段只没这一段，群/成员/别的段不动；删到零段群才一并收掉');
-const dev2 = store.createPersona({ name: '群员甲', runtime: 'codex' });
-const delGroup = store.createGroup({ title: '待删群', assistantPersonaId: dev.id, memberIds: [dev2.id] });
-store.addMessage({ conversationId: delGroup.id, role: 'user', text: '第一段的话' });
-const groupRun = store.createRun({ conversationId: delGroup.id, runtime: 'codex', personaId: dev.id });
+/* ------------------------- ⑦b 团队会话可以删（2026-10-20 新口径：删**这段**，不是删团队） */
+console.log('\n⑦b 团队会话删除：删一段只没这一段，项目/成员/别的段不动');
+const dev2 = store.createPersona({ name: '团队成员甲', runtime: 'codex' });
+const delTeam = store.createProjectWithTeam({ name: '待删项目团队', root: projRoot, coordinatorPersonaId: dev.id, memberIds: [dev2.id] });
+const gid = delTeam.project.id;
+const delSeg1 = delTeam.conversation;
+store.addMessage({ conversationId: delSeg1.id, role: 'user', text: '第一段的话' });
+const groupRun = store.createRun({ conversationId: delSeg1.id, runtime: 'codex', personaId: dev.id });
 store.finishRun(groupRun.id, { status: 'done', exitCode: 0 });
-// 这个群的第二段会话（删第一段不能把它带走）
-const groupSeg2 = store.createGroupSession(delGroup.groupId ?? delGroup.id);
+// 这个团队的第二段会话（删第一段不能把它带走）
+const groupSeg2 = store.createTeamConversation(gid);
 store.addMessage({ conversationId: groupSeg2.id, role: 'user', text: '第二段的话' });
 // 成员会话状态（真实链路由 run 建立；这里直接落一行，测的是删除时清不清）
 // 注意 `openDb()` 是**只读**连接（专门用来绕开 store 验事实），写夹具要另开一个可写连接
@@ -282,51 +287,49 @@ const dbW = new DatabaseSyncW(process.env.BANDI_DB);
 dbW.exec('PRAGMA busy_timeout = 5000'); // 同上：与活着的 server 共库，写前先等锁
 dbW
   .prepare('INSERT INTO member_sessions (threadId, personaId, scope, sessionId) VALUES (?, ?, ?, ?)')
-  .run(delGroup.id, dev2.id, 'smoke', 's-smoke-group');
+  .run(delSeg1.id, dev2.id, 'smoke', 's-smoke-team');
 dbW.close();
 const dbG = await openDb();
-const gMsgs = countOf(dbG, 'SELECT COUNT(*) c FROM messages WHERE conversationId = ?', delGroup.id);
-const gMembers = countOf(dbG, 'SELECT COUNT(*) c FROM thread_members WHERE threadId = ?', delGroup.id);
-const gSessions = countOf(dbG, 'SELECT COUNT(*) c FROM member_sessions WHERE threadId = ?', delGroup.id);
-const gRows = countOf(dbG, 'SELECT COUNT(*) c FROM groups WHERE id = ?', delGroup.groupId ?? delGroup.id);
+const gMsgs = countOf(dbG, 'SELECT COUNT(*) c FROM messages WHERE conversationId = ?', delSeg1.id);
+const gMembers = countOf(dbG, 'SELECT COUNT(*) c FROM project_members WHERE projectId = ?', gid);
+const gSessions = countOf(dbG, 'SELECT COUNT(*) c FROM member_sessions WHERE threadId = ?', delSeg1.id);
+const gRows = countOf(dbG, 'SELECT COUNT(*) c FROM projects WHERE id = ?', gid);
 dbG.close();
-check('夹具齐了（有消息/成员/成员会话/运行/群行，共两段）', gMsgs > 0 && gMembers > 0 && gSessions > 0 && gRows === 1, `${gMsgs}/${gMembers}/${gSessions}/${gRows}`);
+check('夹具齐了（有消息/成员/成员会话/项目行，共两段）', gMsgs > 0 && gMembers > 0 && gSessions > 0 && gRows === 1, `${gMsgs}/${gMembers}/${gSessions}/${gRows}`);
 
-const rDelGroup = store.deleteConversation(delGroup.id);
-check('群会话可以删 → ok, changes=1', rDelGroup.ok === true && rDelGroup.changes === 1, JSON.stringify(rDelGroup));
+const rDelGroup = store.deleteConversation(delSeg1.id);
+check('团队会话可以删 → ok, changes=1', rDelGroup.ok === true && rDelGroup.changes === 1, JSON.stringify(rDelGroup));
 
 const dbG2 = await openDb();
-const gid = delGroup.groupId ?? delGroup.id;
-check('被删的那段没了', countOf(dbG2, 'SELECT COUNT(*) c FROM conversations WHERE id = ?', delGroup.id) === 0);
-check('那段的消息清零', countOf(dbG2, 'SELECT COUNT(*) c FROM messages WHERE conversationId = ?', delGroup.id) === 0);
-check('那段的成员关系清零', countOf(dbG2, 'SELECT COUNT(*) c FROM thread_members WHERE threadId = ?', delGroup.id) === 0);
-check('那段的成员会话状态清零', countOf(dbG2, 'SELECT COUNT(*) c FROM member_sessions WHERE threadId = ?', delGroup.id) === 0);
-check('那段的运行清零', countOf(dbG2, 'SELECT COUNT(*) c FROM runs WHERE conversationId = ?', delGroup.id) === 0);
+check('被删的那段没了', countOf(dbG2, 'SELECT COUNT(*) c FROM conversations WHERE id = ?', delSeg1.id) === 0);
+check('那段的消息清零', countOf(dbG2, 'SELECT COUNT(*) c FROM messages WHERE conversationId = ?', delSeg1.id) === 0);
+check('那段的成员会话状态清零', countOf(dbG2, 'SELECT COUNT(*) c FROM member_sessions WHERE threadId = ?', delSeg1.id) === 0);
+check('那段的运行清零', countOf(dbG2, 'SELECT COUNT(*) c FROM runs WHERE conversationId = ?', delSeg1.id) === 0);
 check('那段的运行事件清零', countOf(dbG2, 'SELECT COUNT(*) c FROM run_events WHERE runId = ?', groupRun.id) === 0);
-check('**群还在**（groups 行没动）', countOf(dbG2, 'SELECT COUNT(*) c FROM groups WHERE id = ?', gid) === 1);
-check('**成员名单还在**（group_members 没动：群助手+群员甲 = 2 行）', countOf(dbG2, 'SELECT COUNT(*) c FROM group_members WHERE groupId = ?', gid) === 2);
-check('**第二段还在**（物理），消息原样', countOf(dbG2, 'SELECT COUNT(*) c FROM conversations WHERE groupId = ?', gid) === 1 &&
+check('**项目还在**（projects 行没动）', countOf(dbG2, 'SELECT COUNT(*) c FROM projects WHERE id = ?', gid) === 1);
+check('**成员名单还在**（project_members 没动：协调人+团队成员甲 = 2 行）', countOf(dbG2, 'SELECT COUNT(*) c FROM project_members WHERE projectId = ?', gid) === 2);
+check('**第二段还在**（物理），消息原样', countOf(dbG2, "SELECT COUNT(*) c FROM conversations WHERE projectId = ? AND kind = 'group'", gid) === 1 &&
   countOf(dbG2, 'SELECT COUNT(*) c FROM messages WHERE conversationId = ?', groupSeg2.id) === 1);
 // 2026-10-23 新口径：删一段后**其余段一起「不显示」**——入口立刻消失（用户拍板方案 A）。
 // 物理还在（聊天记录抽屉能找回），只是 hiddenAt 打上了、消息列表不再出现。
 check('第二段已被收起（hiddenAt 非空）', countOf(dbG2, 'SELECT COUNT(*) c FROM conversations WHERE id = ? AND hiddenAt IS NOT NULL', groupSeg2.id) === 1);
-check('消息列表里这个群的入口消失', countOf(dbG2, "SELECT COUNT(*) c FROM conversations WHERE groupId = ? AND kind = 'group' AND hiddenAt IS NULL", gid) === 0);
+check('消息列表里这个团队的入口消失', countOf(dbG2, "SELECT COUNT(*) c FROM conversations WHERE projectId = ? AND kind = 'group' AND hiddenAt IS NULL", gid) === 0);
 check('聊天记录抽屉里第二段还在（listHiddenConversations 能找回）', store.listHiddenConversations().some((c) => c.id === groupSeg2.id));
-check('别的群不受影响', countOf(dbG2, 'SELECT COUNT(*) c FROM conversations WHERE id = ?', groupConv.id) === 1);
+check('别的团队不受影响', countOf(dbG2, 'SELECT COUNT(*) c FROM conversations WHERE id = ?', groupConv.id) === 1);
 dbG2.close();
 
-// 删到**零段** → 群仍然在（2026-10-20 用户报「通讯录里群也没了」：
-// 群是容器，通讯录读 groups 表，容器不该因为片段删光就消失）
+// 删到**零段** → 项目仍在（2026-10-20 用户报「通讯录里团队也没了」：
+// 团队就是项目，项目的行不该因为片段删光就消失）
 const rDelLast = store.deleteConversation(groupSeg2.id);
 const dbG3 = await openDb();
 check('最后一段也能删', rDelLast.ok === true && rDelLast.changes === 1, JSON.stringify(rDelLast));
-check('零段后：**群还在**（groups 行不动）', countOf(dbG3, 'SELECT COUNT(*) c FROM groups WHERE id = ?', gid) === 1);
-check('零段后：**成员名单还在**', countOf(dbG3, 'SELECT COUNT(*) c FROM group_members WHERE groupId = ?', gid) === 2);
-check('零段后：会话清零', countOf(dbG3, 'SELECT COUNT(*) c FROM conversations WHERE groupId = ?', gid) === 0);
+check('零段后：**项目还在**（projects 行不动）', countOf(dbG3, 'SELECT COUNT(*) c FROM projects WHERE id = ?', gid) === 1);
+check('零段后：**成员名单还在**', countOf(dbG3, 'SELECT COUNT(*) c FROM project_members WHERE projectId = ?', gid) === 2);
+check('零段后：会话清零', countOf(dbG3, "SELECT COUNT(*) c FROM conversations WHERE projectId = ? AND kind = 'group'", gid) === 0);
 dbG3.close();
-// 零段的群照样能继续用（通讯录 → 群详情 → 发消息 = 开新的一段）
-const reopened = store.createGroupSession(gid);
-check('零段群还能开新一段（容器还在就能继续用）', !!reopened && reopened.groupId === gid, String(reopened?.id));
+// 零段的团队照样能继续用（项目 → 发消息 = 开新的一段）
+const reopened = store.createTeamConversation(gid);
+check('零段团队还能开新一段（项目还在就能继续用）', !!reopened && reopened.projectId === gid, String(reopened?.id));
 // 新段没有 hiddenAt → 消息列表入口自己回来（和「不显示」的"新消息顶回来"同一条路）
 const dbG4 = await openDb();
 check('开新段后入口自己回来（新段 hiddenAt 为空）', countOf(dbG4, "SELECT COUNT(*) c FROM conversations WHERE id = ? AND hiddenAt IS NULL", reopened.id) === 1);
@@ -470,16 +473,17 @@ try {
   check('刚删掉的那段也不在 /api/state 里', !(state?.conversations ?? []).some((c) => c.id === apiDirect.id));
 
   /*
-   * 通讯录的群列表**读 /api/state 的 groups**（2026-10-20 用户报「通讯录里群也没了」）。
-   * 关键一条：**零段会话的群也在**——群是容器，不该因为片段删光就从通讯录消失。
+   * 通讯录的团队列表**读 /api/state 的 teams**（2026-10-20 用户报「通讯录里群也没了」，
+   * 2026-12-11 起团队就是项目，字段名跟着改）。
+   * 关键一条：**零段会话的团队也在**——项目是容器，不该因为片段删光就从通讯录消失。
    */
-  const zeroSegGroup = store.createGroup({ title: '零段群', assistantPersonaId: dev.id, memberIds: [] });
-  store.deleteConversation(zeroSegGroup.id);
+  const zeroSeg = store.createProjectWithTeam({ name: '零段团队', root: projRoot, coordinatorPersonaId: dev.id, memberIds: [] });
+  store.deleteConversation(zeroSeg.conversation.id);
   const state2 = await (await fetch(BASE + '/api/state')).json();
-  const g0 = (state2.groups ?? []).find((g) => g.id === zeroSegGroup.groupId);
-  check('/api/state 带 groups（通讯录群列表的来源，不再从会话推）', Array.isArray(state2.groups), String((state2.groups ?? []).length));
-  check('零段会话的群也在 groups 里（通讯录不会"群消失"）', !!g0, String(g0?.title));
-  check('群行的 memberCount 取 group_members（助手 1 人）', g0?.memberCount === 1, String(g0?.memberCount));
+  const g0 = (state2.teams ?? []).find((g) => g.id === zeroSeg.project.id);
+  check('/api/state 带 teams（通讯录团队列表的来源，不再从会话推）', Array.isArray(state2.teams), String((state2.teams ?? []).length));
+  check('零段会话的团队也在 teams 里（通讯录不会"团队消失"）', !!g0, String(g0?.title));
+  check('团队行的 memberCount 取 project_members（协调人 1 人）', g0?.memberCount === 1, String(g0?.memberCount));
 
   /*
    * ⑨「不显示」的新语义（2026-10-20 去掉会话归档）：

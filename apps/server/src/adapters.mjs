@@ -9,7 +9,16 @@ import { runTask as runCodex } from './codex.mjs';
 import { runTask as runClaude } from './claude.mjs';
 
 export const ADAPTERS = {
-  codex: (opts) => runCodex(opts),
+  /**
+   * codex 的返回字段叫 `finalText`，claude 叫 `text` —— 调用方（commit-msg.mjs）
+   * 统一读 `text`。2026-12-11 实报「生成提交说明老是失败」：这台机器只启用了
+   * Codex，`out.text` 永远是 undefined，模型其实已经给出了说明，却被当成空。
+   * 在注册表这一处对齐字段，别让每个调用方各写一遍 fallback。
+   */
+  codex: async (opts) => {
+    const r = await runCodex(opts);
+    return r && r.text === undefined ? { ...r, text: r.finalText ?? '' } : r;
+  },
   claude: (opts) => runClaude(opts),
 };
 

@@ -99,14 +99,14 @@ console.log('\n①c 老库 id 迁移：十几张表的引用一次搬齐，旧�
   // 清场，摆出「喜儿时代」的样子
   db.prepare('DELETE FROM persona_skills WHERE personaId = ?').run(ZH);
   db.prepare('DELETE FROM conversations WHERE id IN (?,?)').run('c-mig-test', 'c-res-test');
-  db.prepare('DELETE FROM groups WHERE id = ?').run('g-mig-test');
-  db.prepare("UPDATE personas SET id = 'p-xier', name = '喜儿', avatar = 'p-xier.png' WHERE id = ?").run(ZH);
+  db.prepare('UPDATE personas SET id = \'p-xier\', name = \'喜儿\', avatar = \'p-xier.png\' WHERE id = ?').run(ZH);
   db.prepare(`INSERT INTO conversations (id, title, personaId, createdAt, updatedAt)
               VALUES ('c-mig-test', '迁移测试会话', 'p-xier', '2026-10-23T00:00:00Z', '2026-10-23T00:00:00Z')`).run();
   db.prepare(`INSERT INTO persona_skills (personaId, skillName, addedAt)
               VALUES ('p-xier', 'bandi-secretary', '2026-10-23T00:00:00Z')`).run();
-  db.prepare(`INSERT INTO groups (id, title, assistantPersonaId, createdAt, updatedAt)
-              VALUES ('g-mig-test', '迁移测试群', 'p-xier', '2026-10-23T00:00:00Z', '2026-10-23T00:00:00Z')`).run();
+  // 群已并入项目：协调人记在 projects.coordinatorPersonaId 上（原 groups.assistantPersonaId）
+  db.prepare(`INSERT INTO projects (id, name, root, extraRoots, coordinatorPersonaId, createdAt, updatedAt)
+              VALUES ('pj-mig-test', '迁移测试团队', ?, '[]', 'p-xier', '2026-10-23T00:00:00Z', '2026-10-23T00:00:00Z')`).run(repoRoot);
 
   experts.migrateLegacySteward();
   const moved = store.getPersona(ZH);
@@ -114,7 +114,7 @@ console.log('\n①c 老库 id 迁移：十几张表的引用一次搬齐，旧�
   check('avatar 跟着换到 expert-zhangsan.png', moved?.avatar === 'expert-zhangsan.png', moved?.avatar);
   check('两个旧 id 都不再有行', !store.getPersona('p-xier') && !store.getPersona('p-cuilaosan'));
   check('会话归属跟着走', db.prepare("SELECT personaId FROM conversations WHERE id = 'c-mig-test'").get()?.personaId === ZH);
-  check('群助手指向跟着走', db.prepare("SELECT assistantPersonaId FROM groups WHERE id = 'g-mig-test'").get()?.assistantPersonaId === ZH);
+  check('项目协调人指向跟着走', db.prepare("SELECT coordinatorPersonaId FROM projects WHERE id = 'pj-mig-test'").get()?.coordinatorPersonaId === ZH);
   check('技能挂载跟着走', db.prepare('SELECT COUNT(*) AS n FROM persona_skills WHERE personaId = ?').get(ZH)?.n >= 1);
 
   // 旧版快照把 p-xier 又 seed 出来 → 引用并回现任、复活行删掉

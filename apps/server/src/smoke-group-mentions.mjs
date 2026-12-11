@@ -10,7 +10,7 @@
  *   ② 第一个跑完，第二个**自动**起 run（收尾钩子补派），不用任何人再发消息；
  *   ③ 触发消息只落一条（不会给每个人复制一份），两个人的回复都在群里；
  *   ④ 排队的人在补派那一刻才算上下文 —— 他能看到前面那个人已经回进群里的东西；
- *   ⑤ 老规则不回退：@ 一个人照旧单人跑；没 @ 照旧归群助手。
+ *   ⑤ 老规则不回退：@ 一个人照旧单人跑；没 @ 照旧归项目协调人。
  *
  * 用 fixtures/fake-agent.js 当运行时（不烧 token、不依赖真 CLI）。
  * 隔离：临时数据目录 + 临时端口 + 临时工作目录。
@@ -115,10 +115,11 @@ try {
   const shen = await mk('沈丹青');
   const jia = await mk('嘉辉');
 
-  const g = await req('POST', '/api/groups', {
-    title: '派活验收群', assistantPersonaId: daliang.id, memberIds: [daliang.id, shen.id, jia.id],
+  const g = await req('POST', '/api/projects', {
+    name: '派活验收项目', root: workDir,
+    coordinatorPersonaId: daliang.id, memberPersonaIds: [shen.id, jia.id],
   });
-  check('建群拿到第一段会话', g.status === 201 && !!g.body.conversation?.id, `${g.status}`);
+  check('建项目团队拿到第一段会话', g.status === 201 && !!g.body.conversation?.id, `${g.status}`);
   const convId = g.body.conversation.id;
 
   console.log('\n① 一条消息 @ 两人：第一个当场派，第二个进队列');
@@ -178,21 +179,21 @@ try {
   check('身份说明单独成行（「嘉辉」是你自己，别抄进回话）',
     /上面名单里「嘉辉」是你自己/.test(jiaReply) && /别抄进回话/.test(jiaReply), '身份说明行在回显里');
 
-  console.log('\n⑤ 老规则不回退：@ 一个人照旧；没 @ 照旧归群助手');
+  console.log('\n⑤ 老规则不回退：@ 一个人照旧；没 @ 照旧归项目协调人');
   const single = await req('POST', `/api/conversations/${convId}/messages`, { text: '@嘉辉 单独补一句文案' });
   check('@ 一个人 → 当场派、没有排队', single.status === 202 && (single.body.queued ?? []).length === 0,
     `${single.status} ${JSON.stringify(single.body.queued)}`);
   await waitAllDone(convId);
   const noAt = await req('POST', `/api/conversations/${convId}/messages`, { text: '在吗' });
-  check('没 @ → 群助手（贺韬）接', noAt.status === 202 && noAt.body.personaName === '贺韬',
+  check('没 @ → 协调人（贺韬）接', noAt.status === 202 && noAt.body.personaName === '贺韬',
     `${noAt.status} ${noAt.body.personaName}`);
   await waitAllDone(convId);
 
-  console.log('\n⑥ 会话级权限覆盖（2026-11-14 群聊输入框的权限下拉）：覆盖群 → 每个成员的 spawn 都按它走');
+  console.log('\n⑥ 会话级权限覆盖（2026-11-14 团队会话输入框的权限下拉）：覆盖团队 → 每个成员的 spawn 都按它走');
   // 盖成「仅可查看」（codex blocked 档）→ 任务里会注入权限提醒 —— 假 agent 全文回显任务，
   // 所以回话里断言到提醒 = 覆盖真的穿到了 spawn（而不是只存进库）。
   const setSb = await req('PUT', `/api/conversations/${convId}`, { sandbox: 'read-only' });
-  check('群里设「仅可查看」→ 会话存下覆盖', setSb.status === 200 && setSb.body.conversation?.sandbox === 'read-only',
+  check('团队会话设「仅可查看」→ 会话存下覆盖', setSb.status === 200 && setSb.body.conversation?.sandbox === 'read-only',
     JSON.stringify({ s: setSb.status, sb: setSb.body.conversation?.sandbox }));
   const ov = await req('POST', `/api/conversations/${convId}/messages`, { text: '@嘉辉 只读档下跑一轮' });
   check('覆盖中派活 → 202', ov.status === 202, String(ov.status));
@@ -205,7 +206,7 @@ try {
   // 上一轮的"权限不足"提醒，员工照旧账自报"跑不动命令"（2026-11-14 李俊实报）——
   // 得把话说破。assert「权限更新」出现（本轮首次出现，历史里没有这个短语，不受污染）。
   const elev = await req('PUT', `/api/conversations/${convId}`, { sandbox: 'danger-full-access' });
-  check('群里改设「完全权限」→ 覆盖更新', elev.status === 200 && elev.body.conversation?.sandbox === 'danger-full-access',
+  check('团队会话改设「完全权限」→ 覆盖更新', elev.status === 200 && elev.body.conversation?.sandbox === 'danger-full-access',
     JSON.stringify({ sb: elev.body.conversation?.sandbox }));
   const beforeElev = slog.length;
   const e0 = await req('POST', `/api/conversations/${convId}/messages`, { text: '@嘉辉 完全权限下再跑一轮' });

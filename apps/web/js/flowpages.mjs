@@ -7,7 +7,7 @@ import { api, createCombo, renderMarkdown } from './ui.mjs';
 import { load, setNav } from './state.mjs';
 import { headRow } from './connectors.mjs';
 import { confirmDo } from './machine.mjs';
-import { ICON_FILE, ICON_LINK, showView } from './contacts.mjs';
+import { ICON_FILE, ICON_LINK, showView } from './list-pane.mjs';
 import { openWorkflows, renderFlowList } from './workflows.mjs';
 import { openTaskCardDialog } from './projects.mjs';
 import { convPermCombo, isNarrowPh, streamRun } from './chat.mjs';
@@ -204,8 +204,9 @@ async function flowDirectLeave() {
   try {
     await openRoute(dest);
   } catch {
-    // 上一层画不出来也不能把人困在实例页：退回工作台
-    try { setNav('workbench'); } catch { /* 再不行就停在这儿 */ }
+    // 上一层画不出来也不能把人困在实例页：退回工作台宫格
+    // （原来写的 'workbench' 不是合法的栏名，靠 setNav 的兜底落到项目页 —— 2026-12-11 改正）
+    try { setNav('plugins'); } catch { /* 再不行就停在这儿 */ }
   } finally {
     document.body.classList.remove('flow-direct-open');
     // mb-chat 是来路是会话时留下的（聊天页渲染时打上的），去看板不摘会歪
@@ -1731,19 +1732,22 @@ export function assigneeLabel(n, bare = false) {
 
 /**
  * 「谁来办」下拉的清单（**整本专家库**，2026-12-09）：
- *   · 通讯录：已经添加的数字员工（雇主常用的那几位）；
- *   · 专家库（未添加）：选中**只指派、不添加** —— 流程真走到这一步才落地成员工。
- * 两个分区共用一个 `createCombo`（带搜索、键盘上下键、✓ 标记、点外面收起）。
+ * 员工和还没落地成员工的专家合成一份名单（按 id 去重），选中**只指派、不落地** ——
+ * 流程真走到这一步才创建对应的数字员工。2026-12-11 起不再区分「已添加 / 未添加」。
+ * 用现成的 `createCombo`（带搜索、键盘上下键、✓ 标记、点外面收起）。
  */
 function assigneeComboItems() {
-  const personas = S.personas ?? [];
-  const hiredIds = new Set(personas.map((p) => p.id));
   const items = [{ id: '', label: '未分配' }];
-  for (const p of personas) items.push({ id: p.id, label: personLabel(p) });
-  const rest = (Array.isArray(S.experts) ? S.experts : []).filter((x) => !x.hired && !hiredIds.has(x.id));
-  if (rest.length) {
-    items.push({ header: '专家库（未添加）' });
-    for (const x of rest) items.push({ id: x.id, label: `${x.name}（${x.role || roleNameOf(x)}）`, hint: '未添加' });
+  const seen = new Set(['']);
+  for (const p of S.personas ?? []) {
+    if (seen.has(p.id)) continue;
+    seen.add(p.id);
+    items.push({ id: p.id, label: personLabel(p) });
+  }
+  for (const x of Array.isArray(S.experts) ? S.experts : []) {
+    if (!x?.id || seen.has(x.id)) continue;
+    seen.add(x.id);
+    items.push({ id: x.id, label: `${x.name}（${x.role || roleNameOf(x)}）` });
   }
   return items;
 }
@@ -1756,7 +1760,7 @@ function assigneeComboItems() {
  * **只选人，不按技能顶人**（用户 2026-10-14 定）：值就是 `personaId`，
  * 既不拿"技能解析出来的人"预填，也不从技能反推候选。
  * 没选 = 这一步故意留空，到站即「已阻塞」，等人来指派。
- * 2026-12-09：候选扩到整个专家库；没添加的专家选中只记 id，不立刻进通讯录。
+ * 2026-12-09：候选扩到整个专家库；选中只记 id，真走到这一步才创建数字员工。
  */
 export function mountAssigneePicker(view, sel) {
   const mount = view.querySelector('[data-vd-pick-mount]');

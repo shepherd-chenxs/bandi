@@ -202,8 +202,8 @@ const noIntentRun = await schedules.runNow(noIntentJob.id);
 check('没写「做什么」→ 跑不起来（发起必须有起因）', noIntentRun.ok === false && /做什么/.test(noIntentRun.error ?? ''), noIntentRun.error);
 for (const j of [flowJob, badFlowJob, noIntentJob]) store.deleteSchedule(j.id);
 
-/* ----------------- ②d 「团队协作」：执行方式三选一（2026-11-11），到点建卡派进群 */
-console.log('\n②d 执行方式之三「团队协作」：建卡 → 派进群 → 群助手忙了排队（节拍自己再试）');
+/* ----------------- ②d 「团队协作」：执行方式三选一（2026-11-11），到点建卡派进项目团队 */
+console.log('\n②d 执行方式之三「团队协作」：建卡 → 派进项目团队 → 协调人忙了排队（节拍自己再试）');
 const cat2 = schedules.actionCatalogue();
 check(
   '执行方式三种都在（指派人 / 团队协作 / 流程任务），内置动作收进「系统动作」',
@@ -225,24 +225,27 @@ check(
   JSON.stringify(cat2.find((a) => a.id === 'team-task')?.fields?.map((f) => [f.type, f.required])),
 );
 check('没写做什么 → 拦下并说人话', /做什么/.test(schedules.ACTIONS['team-task'].validate({ groupId: 'g-x', projectId: 'p-x' }) ?? ''));
-check('没选群 → 拦下并说人话', /执行对象/.test(schedules.ACTIONS['team-task'].validate({ instruction: '干活', projectId: 'p-x' }) ?? ''));
+check('没选团队 → 拦下并说人话', /执行对象/.test(schedules.ACTIONS['team-task'].validate({ instruction: '干活', projectId: 'p-x' }) ?? ''));
 check('没选项目 → 拦下（每次触发都要落一张卡）', /关联项目/.test(schedules.ACTIONS['team-task'].validate({ instruction: '干活', groupId: 'g-x' }) ?? ''));
 
-// 造一个合规的群：群助手是项目经理岗（与任务面板团队协作同一份判据）。
-// ⚠️ createGroup 返回的是**群会话行**（kind:'group'），真正的群 id 在 `.groupId` 上。
+// 造一个合规的团队：协调人有承接团队卡的权限（与任务面板团队协作同一份判据）。
+// ⚠️ createProjectWithTeam 返回 { project, team, conversation }；团队 id 就是项目 id。
 const pmSmoke = store.createPersona({ name: '协作经理', role: '项目经理', runtime: 'codex', cwd: tmp, instructions: '' });
 const mateSmoke = store.createPersona({ name: '组员小陈', runtime: 'codex', cwd: tmp, instructions: '' });
-const grpConv = store.createGroup({ title: '冒烟协作群', assistantPersonaId: pmSmoke.id, memberIds: [mateSmoke.id] });
-const grpId = grpConv.groupId ?? grpConv.id;
+const grpTeam = store.createProjectWithTeam({
+  name: '冒烟协作团队', root: path.join(tmp, 'team-root'),
+  coordinatorPersonaId: pmSmoke.id, memberIds: [mateSmoke.id],
+});
+const grpId = grpTeam.project.id;
 const projSmoke = store.createProject({ name: '协作冒烟项目', root: path.join(tmp, 'proj-team') });
 check(
-  '合规的群能过预检；不存在的群过不了',
+  '合规的团队能过预检；不存在的团队过不了',
   schedules.ACTIONS['team-task'].validate({ instruction: '干活', groupId: grpId, projectId: projSmoke.id }) === null &&
     /不在了/.test(schedules.ACTIONS['team-task'].validate({ instruction: '干活', groupId: 'g-nope', projectId: projSmoke.id }) ?? ''),
 );
 check(
-  '卡片说明照新口径拼（团队协作 · 群名）',
-  /团队协作 · 群「冒烟协作群」/.test(
+  '卡片说明照新口径拼（团队协作 · 团队名）',
+  /团队协作 · 群「冒烟协作团队」/.test(
     schedules.ACTIONS['team-task'].describe({ instruction: '把本周的 PR 过一遍', groupId: grpId, projectId: projSmoke.id }),
   ),
 );
@@ -253,20 +256,20 @@ const teamJob = store.createSchedule({
   everyMinutes: 30,
   config: { instruction: '把本周的 PR 按模块分工过一遍', groupId: grpId, projectId: projSmoke.id },
 });
-// 让群助手正忙（群会话里挂一条「跑中」）→ 派发必须退回排队，而不是硬塞
-const sessSmoke = store.listGroupSessions(grpId)[0];
+// 让协调人正忙（团队会话里挂一条「跑中」）→ 派发必须退回排队，而不是硬塞
+const sessSmoke = store.listProjectSessions(grpId)[0];
 store.createRun({ conversationId: sessSmoke.id, runtime: 'codex', personaId: pmSmoke.id });
 const teamRun = await schedules.runNow(teamJob.id);
-check('群助手正忙 → 这次没派出去，原话如实记', teamRun.ok === false && /排上队了/.test(teamRun.error ?? ''), teamRun.error ?? teamRun.summary);
-const teamCard = store.listProjectTasks(projSmoke.id).find((t) => t.assigneeGroupId === grpId);
+check('协调人正忙 → 这次没派出去，原话如实记', teamRun.ok === false && /排上队了/.test(teamRun.error ?? ''), teamRun.error ?? teamRun.summary);
+const teamCard = store.listProjectTasks(projSmoke.id).find((t) => t.assigneeProjectId === grpId);
 check(
-  '卡建出来了：挂在群上、标题是任务名、退回「待办」且标了排队',
+  '卡建出来了：挂在团队上、标题是任务名、退回「待办」且标了排队',
   !!teamCard && teamCard.title === '定时协作' && teamCard.status === 'todo' && !!teamCard.queuedAt,
   JSON.stringify({ status: teamCard?.status, q: teamCard?.queuedAt }),
 );
-// 节拍扫过一遍：群卡的排队标记必须还在 —— 2026-11-11 修的回归点（原来群卡会被摘掉标记、再也不试）
+// 节拍扫过一遍：团队卡的排队标记必须还在 —— 2026-11-11 修的回归点（原来群卡会被摘掉标记、再也不试）
 await schedules.tick({ actions: {} });
-check('节拍扫过之后群卡还在排队（不是被摘掉标记装没事）', !!store.getProjectTask(teamCard.id)?.queuedAt, store.getProjectTask(teamCard.id)?.status);
+check('节拍扫过之后团队卡还在排队（不是被摘掉标记装没事）', !!store.getProjectTask(teamCard.id)?.queuedAt, store.getProjectTask(teamCard.id)?.status);
 store.deleteSchedule(teamJob.id);
 
 /* ------------------------------------------- ③ PR 巡检：假 fetch 喂 GitHub，验"卡怎么写、状态怎么收" */
@@ -631,7 +634,7 @@ try {
       method: 'POST',
       body: JSON.stringify({ name: '协作', action: 'team-task', everyMinutes: 30, config: { instruction: '过一遍 PR' } }),
     });
-    check('团队协作没选群 → 400 且说清原因', teamNoGroup.status === 400 && /执行对象/.test(teamNoGroup.b?.error ?? ''), teamNoGroup.b?.error);
+    check('团队协作没选团队 → 400 且说清原因', teamNoGroup.status === 400 && /执行对象/.test(teamNoGroup.b?.error ?? ''), teamNoGroup.b?.error);
     check(
       '团队协作没选项目 → 400（每次触发都要落一张卡）',
       (await req('/api/schedules', {
@@ -640,7 +643,7 @@ try {
       })).status === 400,
     );
     check(
-      '团队协作选了不存在的群 → 400',
+      '团队协作选了不存在的团队 → 400',
       (await req('/api/schedules', {
         method: 'POST',
         body: JSON.stringify({ name: '协作', action: 'team-task', everyMinutes: 30, config: { instruction: '过一遍 PR', groupId: 'g-nope', projectId: projId } }),

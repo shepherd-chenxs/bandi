@@ -329,18 +329,6 @@
   </form>
 </dialog>
 
-<dialog id="groupDlg">
-  <form method="dialog">
-    <b>新建项目群</b>
-    <input id="gTitle" placeholder="群名" />
-    <!-- 群助手默认贺韬，建群后可在群设置里更换；加人走「拉人进群」。 -->
-    <div class="dlg-actions">
-      <button type="button" value="cancel">取消</button>
-      <button class="primary" id="gOk" value="ok">创建</button>
-    </div>
-  </form>
-</dialog>
-
 <!-- 群设置抽屉 -->
 <div id="scrim"></div>
 <aside id="drawer"></aside>
@@ -388,7 +376,7 @@
 
 <dialog id="assistantDlg">
   <form method="dialog">
-    <b>换群助手</b>
+    <b>换协调人</b>
     <!-- 说明行换搜索框（2026-11-15 用户实报）：成员多时直接打字找人，
          布局/手感与「拉人进群」的 #mSearch 同一套。 -->
     <input id="aSearch" placeholder="搜索群成员" style="margin-top:12px" />
@@ -621,7 +609,7 @@
 
 <!-- 岗位不建议列表（2026-11-11）：岗位是系统内置的固定清单，详情页只读展示，
      不再有自由输入 —— 原 #roleSuggest 随「新建员工」一起撤掉。 -->
-<!-- 部门的建议列表（2026-10-25）：没有出厂清单 —— 由 js/contacts.mjs 的 refreshDeptSuggest
+<!-- 部门的建议列表（2026-10-25）：没有出厂清单 —— 由 js/list-pane.mjs 的 refreshDeptSuggest
      按库里已用的部门名现填（自由文本字段，靠建议列表防止同一个部门写出两个名字） -->
 <datalist id="deptSuggest"></datalist>
 

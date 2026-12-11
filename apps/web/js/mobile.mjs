@@ -5,7 +5,7 @@
  *      mobile.css 的 @media，行为相关折叠走这两个状态类）；
  *   ② 主从折叠：窄屏下"左栏列表 + 右栏详情"变两级导航 —— 点列表行进详情
  *      （body.mb-detail-open），顶部「← 返回」栏回列表，滚动位置保留；
- *   ③ 底部导航（P1-1）：≤900px 四 tab「工作台 / 通讯录 / 会话 / 我的」，详情页自动隐藏；
+ *   ③ 底部导航（P1-1）：≤900px 四 tab「工作台 / 项目 / 任务 / 我的」，详情页自动隐藏；
  *   ④ 键盘适配：visualViewport 高度喂给 --mb-vh，对话页输入栏不挡；
  *   ⑤ 401 引导（PRD P0-3）：会话失效（E4010/E4012）→ **壳里交给壳**静默重签票
  *      （`BandiShell.sessionExpired`），浏览器才重载一次拿中枢登录页。
@@ -20,7 +20,7 @@
  * 的输出结构；不动 #listBody 的 innerHTML；搜索/筛选照旧只重画结果块。
  */
 import { load, setNav } from './state.mjs';
-import { $, S } from './core.mjs';
+import { $ } from './core.mjs';
 import { closeDrawer } from './experts.mjs';
 import { back as stackBack, canGoUp, registerHomeUp, registerLayer } from './navstack.mjs';
 
@@ -98,16 +98,6 @@ function leaveDetail(alreadyPopped) {
   document.body.classList.remove('mb-detail-open');
   // 聊天页自带的返回按钮（chat.mjs 的 .mb-chat-back）随页面一起退场
   document.body.classList.remove('mb-chat');
-  /*
-   * 从通讯录点人开聊的（chat.mjs 的 openDirectChat 会记下来源栏）：
-   * 返回要回**通讯录**，否则落在「会话」列表上 —— 用户是从通讯录进来的，
-   * 退出去却看到另一个模块，等于"回来的路不对"。
-   */
-  const backNav = S.mbBackNav;
-  if (backNav) {
-    S.mbBackNav = '';
-    setNav(backNav);
-  }
   requestAnimationFrame(() => {
     if ($('listBody')) $('listBody').scrollTop = listScroll;
   });
@@ -131,10 +121,10 @@ $('listBody').addEventListener('click', (e) => {
   // 标了 data-nodetail 的行没有详情页 —— 点了不该摆出一个空详情态
   // （原来只有通讯录的真人「成员」行用；2026-11-21 成员段退场后暂时无人挂，留作通用护栏）
   if (e.target.closest('[data-nodetail]')) return;
-  // 手机通讯录的"入口行"（群聊 / 部门）和部门行是**列表内换页**，不是进详情 ——
+  // 手机通讯录的"入口行"和部门行是**列表内换页**，不是进详情 ——
   // 让它们走折叠的话，列表会被藏起来换成一页空的主区（2026-10-31）。
   // 设置页顶部那条「← 我的」同理（2026-11-01）：它是回上一级，不是进详情。
-  if (row.matches('[data-cv], [data-cv-dept], [data-me-back]')) return;
+  if (row.matches('[data-me-back]')) return;
   /*
    * 信箱通知（`[data-notice]`）的返回栏写「详情」（2026-11-11 用户截图）。
    * 通知标题是整句告警，塞进返回栏只会被截成半句、正文里又原样重复一次；
@@ -218,12 +208,6 @@ document.addEventListener('keydown', (e) => {
     }
     leaveDetail();
   }
-  // 通讯录子页（contacts.mjs 的 .mb-cv-sub）：在详情之下、列表之上 —— Esc 先收详情，
-  // 详情关完才轮到它。走事件回去（contacts.mjs 不反向 import 本文件），自己收自己那一格
-  if (document.body.classList.contains('mb-cv-sub')) {
-    e.preventDefault();
-    document.dispatchEvent(new CustomEvent('mb-cv-sub-leave'));
-  }
 });
 
 // 浏览器返回键（手机上的手势返回）也走同一条路：history 里推进一格，popstate 时收起。
@@ -250,10 +234,6 @@ window.addEventListener('popstate', (e) => {
     leaveDetail(true);
     return;
   }
-  // 通讯录子页（contacts.mjs 的 .mb-cv-sub）：自己收自己那一格（contacts.mjs 的 popstate
-  // 看落地格的 mbCvSub 标记收画面）。放行必须排在详情检查**之后**：子页上盖着详情时，
-  // 这次 popstate 是退详情那格的，放行会把它整个吞掉、详情关不上（2026-11-17）。
-  if (document.body.classList.contains('mb-cv-sub')) return;
   // 详情没开却退到一格带 mbDetail 标记的 = 上一场会话 / reload 前攒下的幽灵格：
   // 标记就地清掉，免得下次 leaveDetail 把它错当成"自己压的格"又多退一格
   if (e.state?.mbDetail) {
@@ -324,7 +304,7 @@ $('listBody').addEventListener(
     if (e.target.closest('[data-nodetail]')) return;
     // 列表内换页的行（通讯录入口 / 部门 / 设置页的「← 我的」）不压历史：
     // 它们不是"进详情"，没有可返回的上一层
-    if (row.matches('[data-cv], [data-cv-dept], [data-me-back]')) return;
+    if (row.matches('[data-me-back]')) return;
     // 从聊天页跳到别的详情页：先摘掉 mb-chat，聊天头那个返回按钮不该继续占着
     document.body.classList.remove('mb-chat');
     // 详情已经开着就别再压历史（2026-10-28）：连点几次行会攒出多层"返回"，
@@ -351,10 +331,10 @@ $('listBody').addEventListener(
  * 「我的」（2026-11-01 改）：以前这个 tab 直接 `setNav('settings')` 进设置页，
  * 手机上点"我的"看到的是一串开关，没有"我是谁"。现在进的是 openMe 的个人中心
  * （登录卡 + 设置入口），设置页成为它的下一级 —— 见 settings.mjs 的 openMe
- * 与 contacts.mjs 里那条「← 我的」返回行。
+ * 与 list-pane.mjs 里那条「← 我的」返回行。
  *
  * 高亮同步：nav 还会从面包屑/深链接进来，靠 1s 轮询对齐（改 setNav 本体违反"最小改动"，
- * 轮询只是读 S.nav 一个字段，代价为零）。
+ * 轮询只读 DOM 上那一格 active，代价为零）。
  */
 const tabbar = document.createElement('nav');
 tabbar.className = 'mb-tabbar';
@@ -382,36 +362,24 @@ tabbar.querySelectorAll('.mb-tab').forEach((b) => {
   b.addEventListener('click', () => {
     // 点 tab 先退出详情折叠态：换一级页是回到"一级页"。
     // 历史格要跟折叠态一起回收（2026-11-05）：只摘类不退格，那格成幽灵 ——
-    // 手势返回先无声吞掉一格，再按就跨文档退出去。tab 明确换栏，不走 leaveDetail
-    // 的"来源栏回跳"（S.mbBackNav），只做格子回收。
+    // 手势返回先无声吞掉一格，再按就跨文档退出去。tab 明确换栏，只做格子回收。
     const wasOpen = document.body.classList.contains('mb-detail-open');
     // 「我的 › 个人资料 / 更改昵称」子页（settings.mjs）：换栏就把子页视觉态跟折叠态一起收
     const wasMeProfile = document.body.classList.contains('mb-me-profile');
     const wasNickEdit = document.body.classList.contains('mb-me-nickedit');
-    // 通讯录子页（contacts.mjs）：换栏就是走了，视觉态跟历史格一起收（同 me-profile 规矩）
-    const wasCvSub = document.body.classList.contains('mb-cv-sub');
     document.body.classList.remove('mb-detail-open');
     document.body.classList.remove('mb-chat');
     document.body.classList.remove('mb-me-profile');
     document.body.classList.remove('mb-me-nickedit');
-    document.body.classList.remove('mb-cv-sub');
     // 流程实例页那套「整页」标记也一起收（flowpages.mjs）：换栏就是走了，别再让返回键往看板拽
     document.body.classList.remove('flow-direct-open');
     if (wasOpen && history.state?.mbDetail) history.back();
-    if (wasCvSub && history.state?.mbCvSub) history.back();
     // 当前在更改昵称页：state 是 mbNickEdit，profile 那格还压在下面 —— 换栏要两格一起退，
     // 否则回到别的 tab 后历史里还埋着 profile 格，按返回会"没反应"（幽灵格）。
     if (wasNickEdit && history.state?.mbNickEdit) history.go(-2);
     else if (wasMeProfile && history.state?.mbMeProfile) history.back();
     // 抽屉是 fixed 覆盖层，换一级页时必须一起关，否则新页面被旧抽屉盖住
     closeDrawer();
-    // 手动换栏就不再是"从通讯录进来又返回"那条路了，来源标记作废
-    S.mbBackNav = '';
-    // 点「通讯录」= 明确要回一级页：通知通讯录把手机端的子页（部门/群聊）退掉。
-    // 走事件而不是 import，避免 contacts.mjs 反向依赖本文件。
-    if (b.dataset.tab === 'contacts') document.dispatchEvent(new CustomEvent('mb-cv-home'));
-    // 点「消息」同理：停在搜索页时点 tab = 退回会话列表（2026-11-17 消息搜索页）
-    if (b.dataset.tab === 'messages') document.dispatchEvent(new CustomEvent('mb-msg-home'));
     setNav(b.dataset.tab);
     syncTabs();
   });
@@ -419,11 +387,11 @@ tabbar.querySelectorAll('.mb-tab').forEach((b) => {
 document.body.append(tabbar);
 
 /*
- * 「我的」↔「设置」互跳（2026-11-01）：settings.mjs / contacts.mjs 派 `mb-nav` 事件过来，
+ * 「我的」↔「设置」互跳（2026-11-01）：settings.mjs / inbox.mjs 派 `mb-nav` 事件过来，
  * 这里统一转成 setNav。
  * 为什么不让他们直接 `import { setNav } from './state.mjs'` —— state.mjs 自己 import 了
  * settings.mjs（setNav 的 settings 分支调 openSettings），反向再 import 就成环了。
- * 事件是本站既有的解环手法（通讯录的 mb-cv-home 同款）。
+ * 事件是本站既有的解环手法。
  */
 document.addEventListener('mb-nav', (e) => {
   const nav = e.detail?.nav;
@@ -433,15 +401,11 @@ document.addEventListener('mb-nav', (e) => {
   const wasOpen = document.body.classList.contains('mb-detail-open');
   const wasMeProfile = document.body.classList.contains('mb-me-profile');
   const wasNickEdit = document.body.classList.contains('mb-me-nickedit');
-  // 通讯录子页同款：换栏收视觉态 + 退它压的那格历史
-  const wasCvSub = document.body.classList.contains('mb-cv-sub');
   document.body.classList.remove('mb-detail-open');
   document.body.classList.remove('mb-me-profile');
   document.body.classList.remove('mb-me-nickedit');
-  document.body.classList.remove('mb-cv-sub');
   document.body.classList.remove('flow-direct-open');
   if (wasOpen && history.state?.mbDetail) history.back();
-  if (wasCvSub && history.state?.mbCvSub) history.back();
   // 更改昵称页换栏：把 nickedit + profile 两格一起退，别埋幽灵格（与 tabbar 同款）
   if (wasNickEdit && history.state?.mbNickEdit) history.go(-2);
   else if (wasMeProfile && history.state?.mbMeProfile) history.back();
@@ -450,16 +414,14 @@ document.addEventListener('mb-nav', (e) => {
 });
 
 function syncTabs() {
-  // 高亮以左栏 .nav-btn.active 为准（state.mjs setNav 维护的那份，含"工作流 → 工作台"映射）
+  // 高亮以左栏 .nav-btn.active 为准 —— setNav 已经把 workflows / experts 折算到「工作台」
+  // 那一格（见 state.mjs 的 hl），所以这里只读 DOM，**不再做第二套映射**：
+  // 2026-12-11 之前这里还留着一条「tasks → 亮工作台」的老规则，而任务早就是自己的 tab 了，
+  // 结果是停在任务页时「工作台」和「任务」一起亮。
   const activeNav = document.querySelector('.nav-btn.active')?.dataset.nav ?? '';
   tabbar.querySelectorAll('.mb-tab').forEach((b) => {
     const hit =
       activeNav === b.dataset.tab ||
-      (b.dataset.tab === 'plugins' && activeNav === 'workflows') ||
-      // 「任务」是桌面 rail 上的一级栏（2026-12-04），手机上没有这一格：
-      // 停在任务页时亮「工作台」—— 那边宫格里有同一块磁贴，不算错认来源；
-      // 不亮的话窄屏上五个 tab 全灰，看着像"哪儿都没选中"。
-      (b.dataset.tab === 'plugins' && activeNav === 'tasks') ||
       // 设置页是「我的」的下一级（2026-11-01）：停在设置上时 tab 仍亮「我的」。
       // 不然手机上从「我的」点进设置后，底部 tab 一个都不亮 —— 看着像"哪儿都没选中"。
       // 信箱（2026-11-11 起入口在「我的」页）同理：它现在是「我的」的下一级，

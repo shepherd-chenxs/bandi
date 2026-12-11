@@ -3,7 +3,6 @@
 import { db, newId, nowIso } from './db.mjs';
 import { purgeConversation } from './conversations.mjs';
 import { activeRun } from './runs.mjs';
-import { dissolveGroup, listMembers, purgeDissolvedGroup } from './groups.mjs';
 // 岗位 key（2026-11-11）：建人/改人时从旧 role 文本兜底映射一次（迁移期过渡，Phase 2 删）
 import { legacyRoleKey } from '../roles.mjs';
 
@@ -97,10 +96,9 @@ export function deletePersona(id) {
     const persona = db.prepare('SELECT name FROM personas WHERE id = ?').get(id);
 
     db.prepare('DELETE FROM persona_skills WHERE personaId = ?').run(id);
-    db.prepare('DELETE FROM thread_members WHERE personaId = ?').run(id);
     db.prepare('DELETE FROM member_sessions WHERE personaId = ?').run(id);
-    // 群成员名单也要清（2026-10-20 起成员真源在 group_members，不清就是一排"查无此人"）
-    db.prepare('DELETE FROM group_members WHERE personaId = ?').run(id);
+    // 项目成员名单也要清（成员真源在 project_members，不清就是一排"查无此人"）
+    db.prepare('DELETE FROM project_members WHERE personaId = ?').run(id);
 
     const convs = db.prepare("SELECT id, title FROM conversations WHERE kind = 'direct' AND personaId = ?").all(id);
     for (const c of convs) {
@@ -270,17 +268,14 @@ export function purgePersonaHistory(personaId) {
  */
 const PERSONA_ID_REFS = [
   ['conversations', 'personaId'],
-  // 群会话的助手列（现役）与旧群主列（2026-10-20 起不读，但值还是人）—— 换/并 id 时一并搬，
-  // 不然迁移后的旧列还指着旧 id，下次旧代码按旧 id 找人就能找到影子
-  ['conversations', 'assistantPersonaId'],
+  // 会话上的历史列（创建人 / 旧群主）—— 换/并 id 时一并搬，别让旧列还指着旧 id
   ['conversations', 'ownerPersonaId'],
   ['messages', 'personaId'],
   ['runs', 'personaId'],
-  ['thread_members', 'personaId'],
+  ['project_members', 'personaId'],
   ['member_sessions', 'personaId'],
   ['persona_skills', 'personaId'],
-  ['groups', 'assistantPersonaId'],
-  ['group_members', 'personaId'],
+  ['projects', 'coordinatorPersonaId'],
   ['workflow_steps', 'assigneePersonaId'],
   ['workflow_tasks', 'assigneePersonaId'],
   ['project_tasks', 'assigneePersonaId'],

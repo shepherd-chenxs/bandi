@@ -36,7 +36,6 @@ import { handleProject } from './project.mjs';
 import { handleWorkspace } from './workspace.mjs';
 import { handleStatus } from './status.mjs';
 import { handleFs } from './fs.mjs';
-import { handleGroup } from './group.mjs';
 import { handleSkill } from './skill.mjs';
 import { handleConnector } from './connector.mjs';
 import { handleRuntime } from './runtime.mjs';
@@ -77,7 +76,6 @@ export const CHAIN = [
   { id: 'workspace', handle: handleWorkspace, note: '工作区文件读取 + 系统打开' },
   { id: 'status', handle: handleStatus, note: '控制面重启' },
   { id: 'fs', handle: handleFs, note: '目录列举（选工作目录用）' },
-  { id: 'group', handle: handleGroup, note: '群聊' },
   { id: 'skill', handle: handleSkill, note: '技能包' },
   { id: 'connector', handle: handleConnector, note: '连接器（MCP 之类）' },
   { id: 'runtime', handle: handleRuntime, note: '运行时 / 模型清单' },

@@ -122,8 +122,10 @@ check(/class="ic-eye-off"/.test(unconn), '小眼睛里还备着一颗闭眼图�
 // 2026-10-27：「＋ 添加仓库」从清单标题上那颗按钮换成了**左栏顶上的全局 ＋**
 // （主从页的规矩，同 renderPluginMaster 的 add 表单）。入口只能有一个 ——
 // 按路由 `codeRepos` 认、用 `gitAddRepoItems` 出菜单；页面里那颗旧的必须真的没了。
+// 2026-12-11：入口写法从三元换成了 if/return（`if (...) return openAddMenu(...)`），
+// 断言跟着认新写法 —— 功能没变，只认可执行「＋ → openAddMenu(gitAddRepoItems(...)」这一条链。
 check(
-  /S\.route\?\.view === 'codeRepos' \? openAddMenu\(gitAddRepoItems\(/.test(src),
+  /S\.route\?\.view === 'codeRepos'\)\s*return openAddMenu\(gitAddRepoItems\(/.test(src),
   '添加仓库入口是左栏「＋」（按 codeRepos 路由认）',
 );
 check(/\.title = '添加仓库'/.test(src), '左栏「＋」的 tooltip 写「添加仓库」');

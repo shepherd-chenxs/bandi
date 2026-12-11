@@ -459,7 +459,28 @@ export async function handleGit(req, res, url) {
         // 已经挂在某张卡上的 PR 标出来：界面上"这张卡有 PR 了"和"这个 PR 没人管"是两件事
         // 卡上的 prRepo 可能是 ghRef 也可能是老卡上的 fullName —— 两个都算（见 mergeOne 的说明）
         const refAliases = new Set([ref, row.fullName].filter(Boolean));
-        const linked = new Map(store.listProjectTasksWithPr().filter((t) => refAliases.has(t.prRepo)).map((t) => [Number(t.prNumber), t.id]));
+        /*
+         * 一条 PR 可能挂着**好几张卡**：巡检每轮给开着的 PR 写一张「待审」值班卡（source=repo），
+         * 人手点「处理」又会建一张「修 PR #N 的自动检查」卡。界面只认一张，所以按优先级挑：
+         *   · 非巡检来源（人/员工建的修检查卡）优先于值班卡；
+         *   · 同来源里没到终态的优先。
+         * 再据此给一个 `taskHandling`（2026-12-11 用户："现在已经建卡处理，期望状态是处理中，
+         * 处理按钮不显示"）：**有卡真在处理**才算 —— 值班卡躺在「待办」不代表有人在修，
+         * 否则每个开了巡检的 PR 都会显示「处理中」，还没法再点「处理」。
+         */
+        const CARD_CLOSED = new Set(['done', 'cancelled', 'failed']);
+        const cardRank = (t) => (String(t.source) === 'repo' ? 2 : 0) + (CARD_CLOSED.has(String(t.status)) ? 1 : 0);
+        /* 值班卡只有被拖进「进行中 / 待验收 / 已阻塞」才算有人接了；终态一律不算 */
+        const cardHandling = (t) =>
+          !CARD_CLOSED.has(String(t.status)) &&
+          (String(t.source) !== 'repo' || ['doing', 'review', 'blocked'].includes(String(t.status)));
+        const linked = new Map();
+        for (const t of store.listProjectTasksWithPr()) {
+          if (!refAliases.has(t.prRepo)) continue;
+          const n = Number(t.prNumber);
+          const picked = linked.get(n);
+          if (!picked || cardRank(t) < cardRank(picked)) linked.set(n, t);
+        }
         /*
          * 2026-10-27「PR 区域」：每个 PR 再附一个 checks 汇总，界面才说得清"这条能不能合"
          * （我们的 main 有分支保护，`gate` 不绿合不了）。
@@ -474,7 +495,14 @@ export async function handleGit(req, res, url) {
             } catch {
               /* 查不到就 unknown（界面显示"检查未知"），不挡合并按钮之外的别的事 */
             }
-            return { ...p, taskId: linked.get(p.number) ?? null, checks };
+            const card = linked.get(p.number) ?? null;
+            return {
+              ...p,
+              taskId: card?.id ?? null,
+              taskStatus: card?.status ?? null,
+              taskHandling: card ? cardHandling(card) : false,
+              checks,
+            };
           }),
         );
         return sendJson(res, 200, { prs: enriched, base: row.defaultBranch ?? null, branch: curBranch }), true;
@@ -879,6 +907,23 @@ export async function handleGit(req, res, url) {
       return sendJson(res, 200, await git.pushCurrent(row)), true;
     } catch (e) {
       return failWith(res, 'E1104', e), true;
+    }
+  }
+
+  /* 打标签（2026-12-11）：当前 HEAD → annotated tag → 推到远端。发布点是人的动作，不走流程也行。 */
+  const repoTags = /^\/api\/git\/repos\/([^/]+)\/tags$/.exec(url.pathname);
+  if (req.method === 'POST' && repoTags) {
+    const row = store.getGitRepo(decodeURIComponent(repoTags[1]));
+    if (!row) return fail(res, 404, 'E1076', '仓库不在清单里'), true;
+    const body = await readBody(req);
+    try {
+      return sendJson(res, 201, await git.createTag(row, {
+        name: String(body.name ?? ''),
+        message: body.message ? String(body.message) : null,
+        ref: body.ref ? String(body.ref) : null,
+      })), true;
+    } catch (e) {
+      return failWith(res, 'E1116', e), true;
     }
   }
 

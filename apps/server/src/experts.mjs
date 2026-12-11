@@ -563,6 +563,29 @@ export function hireExpert(key) {
 }
 
 /**
+ * **把一个 persona id 落地成员工**（惰性实例化的唯一入口，2026-12-11 Phase 3 收敛）。
+ *
+ * 产品口径：专家库就是整本目录，数字员工在「派活 / 进群」那一下才真正建出来。
+ * 于是所有"拿到的 id 可能是目录里还没添加的人"的写入口都走这一个函数，别再各写一段：
+ *   · 已在通讯录 → 原样返回（幂等，不重建、不改名）；
+ *   · 目录认得（`p-expert-<key>`）→ 按目录建出来（= `hireExpert`）；
+ *   · 谁也不认 → `null`，调用方按「这个人不存在」处理（跳过 / 报错）。
+ *
+ * 以前的写法是**前端两步走**：先 `POST /api/experts/<key>/hire`，再拉进群。
+ * 那等于让界面替服务端编排"什么时候该实例化"，换个入口（流程预置、按岗位派活）
+ * 就得再抄一遍 —— 现在服务端认 id，前端只说"把这些人拉进群"。
+ */
+export function materializePersona(id) {
+  const pid = String(id ?? '').trim();
+  if (!pid) return null;
+  const existing = store.getPersona(pid);
+  if (existing) return existing;
+  const x = getExpertByPersonaId(pid);
+  if (!x) return null;
+  return hireExpert(x.key).persona;
+}
+
+/**
  * 解聘：从通讯录移除这位员工。
  *
  * `store.deletePersona` 的既有行为正是我们要的：级联清掉关系数据（技能、群成员…），
@@ -584,7 +607,7 @@ export function fireExpert(key) {
   }
   if (!store.getPersona(x.id)) return { removed: false };
 
-  const asAssistant = store.groupsWhereAssistant(x.id);
+  const asAssistant = store.projectsWhereCoordinator(x.id);
   if (asAssistant.length) {
     return {
       removed: false,

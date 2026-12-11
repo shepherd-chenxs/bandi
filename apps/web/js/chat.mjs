@@ -5,8 +5,8 @@ import { AVATAR_FILE, api, createCombo, cut, dt, failHtml, headerBadgeHtml, init
 import { load, setNav } from './state.mjs';
 import { askText, confirmDo } from './machine.mjs';
 import { convDisplayName, openConversationSafe, toastConvErr } from './listmenu.mjs';
-import { detailSave, refreshDeptSuggest, renderList, showView } from './contacts.mjs';
-import { COL_STATUS, openProjectDetail, openTaskCardDialog, prPillOf } from './projects.mjs';
+import { detailSave, refreshDeptSuggest, renderList, showView } from './list-pane.mjs';
+import { COL_STATUS, openProjectDetail, openProjConversation, openTaskCardDialog, prPillOf } from './projects.mjs';
 import { openFlowRun, setListTitle } from './flowpages.mjs';
 import { openChatLogDrawer, openGroupDrawer } from './groups.mjs';
 import { closeDrawer } from './experts.mjs';
@@ -163,8 +163,7 @@ export function setChatHeadEmpty() {
  * 图标：圆润的说话气泡 + 三个点（2026-11-29 换掉了原先那个方正圆角矩形气泡 —— 它看着像票据，
  * 跟"对话"没什么关系）；尺寸、线宽（1.2）、透明度仍照抄通讯录 / 信箱，别再单开一档。
  *
- * 四处空态都走这一个函数：本文件删员工、experts 解聘、listmenu 的 resetChatPane
- * （默认「还没有对话」）与 enterArchiveView（「左边选一段已归档的会话」）。
+ * 三处空态都走这一个函数：本文件删员工、experts 解聘、listmenu 的 resetChatPane。
  * index.html 首帧还有一份同样的静态 HTML（那时 JS 还没跑），改这里记得同步过去。
  */
 export function chatEmptyHTML(title = '还没有对话') {
@@ -283,7 +282,7 @@ export async function openConversation(id) {
   renderStickyMention();
   // 换到别的会话时，抽屉里那套群成员设置就不再适用了。
   // 但**同一个群换一段会话**不该关：群设置是群级的，抽屉里看的就是这个群。
-  if (S.drawerOpen && S.drawerThreadId !== id && S.drawerThreadId !== d.conversation.groupId) closeDrawer();
+  if (S.drawerOpen && S.drawerThreadId !== id && S.drawerThreadId !== d.conversation.projectId) closeDrawer();
   // 进了对话就不算"在看群详情页"了（左侧列表高亮要跟着走）
   S.groupThreadId = null;
 
@@ -434,14 +433,14 @@ export async function openConversation(id) {
 /**
  * 聊天页头「新会话」（2026-10-24）：另起一段全新的，旧段留在聊天记录里不删。
  *   · 单聊 → POST /api/conversations（服务端对单聊**总是新建**，复用是前端「回到聊天」自己的逻辑）；
- *   · 群   → POST /api/groups/:id/sessions（群本来就是"一次任务一段"）。
+ *   · 团队 → POST /api/projects/:id/sessions（团队本来就是"一次任务一段"）。
  * 新段对员工是全新上下文：身份与技能会重新注入，他不记得上一段聊过什么 —— 这正是"新会话"的意义。
  * 口径：点列表/回到聊天 = 续旧；这颗按钮 = 起新。
  */
 async function startFreshConversation(c) {
   try {
     const conv = c.kind === 'group'
-      ? (await post('/api/groups/' + encodeURIComponent(c.groupId) + '/sessions', {})).conversation
+      ? (await post('/api/projects/' + encodeURIComponent(c.projectId) + '/sessions', {})).conversation
       : (await post('/api/conversations', {
           personaId: c.personaId,
           title: '和 ' + ((S.personas ?? []).find((p) => p.id === c.personaId)?.name ?? convDisplayName(c)),
@@ -1585,7 +1584,7 @@ export function updateMentionPop() {
     <div class="mp-head"><span>选择提醒的人</span><span>↑↓ 选择 · Enter 确认</span></div>
     <div class="mp-list">${matches
       .map((m, i) => {
-        const isAssistant = S.conversation?.assistantPersonaId === m.personaId;
+        const isAssistant = (S.conversation?.coordinatorPersonaId ?? S.conversation?.assistantPersonaId) === m.personaId;
         /*
          * 头像（2026-10-23 用户实报「@ 选人弹层还是字母头像」）：按 personaId 从
          * S.personas 查头像文件，有图就把图铺在字母上面 —— 跟群成员磁贴（groups.mjs）
@@ -1600,7 +1599,7 @@ export function updateMentionPop() {
         return `<div class="mp-item${i === mentionPop.index ? ' active' : ''}" data-i="${i}">
           <div class="mp-avatar">${esc(initial(m.name))}${img}</div>
           <div class="mp-name">${esc(m.name)}${roleNameOf(p) ? `<span class="mp-role">${esc(roleNameOf(p))}</span>` : ''}</div>
-          ${isAssistant ? '<span class="mp-tag">群助手</span>' : ''}
+          ${isAssistant ? '<span class="mp-tag">协调人</span>' : ''}
         </div>`;
       })
       .join('')}</div>`;
@@ -1937,11 +1936,10 @@ export function wirePersonaTaskLinks() {
     el.onclick = () => openFlowRun(el.dataset.ptTpl || null, el.dataset.ptFlow).catch((e) => toast(e.message, 'error'));
   });
   view.querySelectorAll('[data-pt-conv]').forEach((el) => {
-    el.onclick = () => {
-      // 先切视图：openConversation 只往 #chat 里写，不切视图的话内容写进隐藏页（看板上踩过）
-      setNav('messages');
-      openConversation(el.dataset.ptConv).catch((e) => toast(e.message, 'error'));
-    };
+    // 会话住在项目页里（消息栏 2026-12-10 下线）：走项目会话那条唯一入口，
+    // 一级栏、左栏项目树、route 一次摆对 —— 先 setNav 再 openConversation 会把内容
+    // 写进已经藏起来的 #chat（那正是「点了没反应」的老毛病）。
+    el.onclick = () => openProjConversation(el.dataset.ptConv).catch((e) => toast(e.message, 'error'));
   });
   view.querySelectorAll('[data-pt-proj]').forEach((el) => {
     el.onclick = () => openProjectDetail(el.dataset.ptProj).catch((e) => toast(e.message, 'error'));
@@ -1955,13 +1953,14 @@ export function wirePersonaTaskLinks() {
  *
  * 2026-11 移动端增量从 renderDetail 里提出来成了**模块级导出**：详情页没有 renderDetail
  * 的闭包（persona、toastConvErr 都是闭包里的东西），函数化后从入参拿，桌面行为一个字没变。
- * （曾供"通讯录窄屏点行直接开聊"调用 —— 那条路 2026-11-03 用户拍板改回先看详情，见 contacts.mjs。）
+ * （曾供"通讯录窄屏点行直接开聊"调用 —— 那条路 2026-11-03 用户拍板改回先看详情；通讯录那套模块后来整段拆了。）
  *
- * 口径（2026-10-24 用户拍板，改掉"每次新开一段"的旧口径 —— 想另起一段去聊天页头的
- * 「新会话」按钮，主流做法：名片「发消息」进的就是现有聊天）：
- *   ① 你**正在聊的那段**最优先 —— "回到"就是回到刚才那儿；
- *   ② 否则最近**真聊过**的一段（空壳让位，和左栏代表会话同一个口径）；
- *   ③ 一段都没有（第一次找TA，或只剩被「不显示」收着的）→ 新建第一段。
+ * 口径（2026-12-11 调整）：**切换数字员工时一律落最新一段**。
+ * 以前优先复用"你正在聊的那段"，但从别处（CLI / 任务卡）新开过一段后，
+ * 点人还停在旧段上，用户实报"切换数字员工，期望右边展示最新会话，现在显示的不是"。
+ * 现在的顺序：
+ *   ① 最近**真聊过**的一段（空壳让位，和左栏代表会话同一个口径）；
+ *   ② 一段都没有（第一次找 TA，或只剩被「不显示」收着的）→ 新建第一段。
  */
 /**
  * 在途守卫：同一个人正在"开聊"时再点一次直接忽略（2026-11-28 QA P2）。
@@ -1979,36 +1978,26 @@ export async function openDirectChat(persona) {
   try {
     const mine = (S.conversations ?? []).filter((c) => c.kind === 'direct' && c.personaId === persona.id);
     /*
-     * 「当前会话」必须是**还在列表里**的那段（2026-11-21 用户实报）：被「不显示」的会话
-     * 服务端按 hiddenAt 剔出 S.conversations，拿它当「当前会话」复用 = 窗口开着、
-     * 消息列表永远没这行。两个判据中其一条就不算「当前」：
-     *   · 行上直接带 hiddenAt —— 本窗口眼见为实；
-     *   · S.conversations 里已经没有它 —— 别的窗口刚收走、本窗口这行还是旧数据
-     *     （通讯录页 5 秒轮询会把列表刷成真的，这个判据兜住轮询前的窗口期）。
-     * 不算「当前」就落进口径③「只剩被「不显示」收着的 → 新建第一段」。
+     * 切人 = 落**最新一段**（2026-12-11 用户实报）：不再优先"当前正开着的那段"。
+     * 从 CLI / 任务卡新开过一段之后，点人还停在旧段上，和"切到这个人的最新会话"的预期不符。
+     * 空壳让位：全空的会话排在真聊过的后面，避免点人落到一段没消息的壳里。
      */
-    const cur = S.conversation;
-    const current =
-      cur?.kind === 'direct' && cur.personaId === persona.id &&
-      !cur.hiddenAt && (S.conversations ?? []).some((x) => x.id === cur.id)
-        ? cur
-        : null;
-    const target = current
-      ?? [...mine].sort((a, b) => {
-        const ae = !(a.messageCount > 0);
-        const be = !(b.messageCount > 0);
-        if (ae !== be) return ae ? 1 : -1;
-        return String(b.updatedAt).localeCompare(String(a.updatedAt));
-      })[0];
+    const target = [...mine].sort((a, b) => {
+      const ae = !(a.messageCount > 0);
+      const be = !(b.messageCount > 0);
+      if (ae !== be) return ae ? 1 : -1;
+      return String(b.updatedAt).localeCompare(String(a.updatedAt));
+    })[0];
     const convId = target
       ? target.id
       : (await post('/api/conversations', { personaId: persona.id, title: `和 ${persona.name}` })).conversation.id;
+    // 从通讯录/项目树点人开聊：一级栏回到项目页（通讯录与消息栏 2026-12-10 已下线）
     /*
-     * 从通讯录点人开聊的，记下来源栏：手机上按返回要回**通讯录**，
-     * 不是被扔进「会话」列表（主流做法）。桌面窄屏之外没人读这个标记。
+     * 已经在项目栏里就**别重开项目页**（2026-12-11）：`setNav('projects')` 会异步
+     * 打开项目页，它后到就会把刚打开的聊天盖成"项目概览"——实报「点发消息跳回概览」。
+     * 本页自己会 showView('chat')，左栏也已经在，不需要再开一次。
      */
-    if (S.nav === 'contacts') S.mbBackNav = 'contacts';
-    setNav('messages');
+    setNav('projects', { skipOpen: S.nav === 'projects' });
     showView('chat');
     /*
      * 走 `openConversationSafe`：复用分支打开的那段，可能刚好被**另一个窗口**删掉了
@@ -2018,6 +2007,7 @@ export async function openDirectChat(persona) {
     await openConversationSafe(convId);
     if (S.conversation?.id !== convId) return;
     await load();
+    showView('chat');   // 项目页是异步开的：它后到也不能把聊天页盖掉（2026-12-11 实报）
     $('input').focus();
   } catch (err) {
     toastConvErr(err);   // 建会话（POST）失败也走同一张人话表
@@ -2565,7 +2555,6 @@ function renderDetailMobile(persona, runtimes) {
         if (row) Object.assign(row, p);
         const av = $('detailView')?.querySelector('.p-head .avatar');
         if (av) av.outerHTML = personaAvatar(p);
-        if (S.nav === 'contacts' || S.nav === 'messages') renderList();
       }
       return true;
     } catch (err) {
@@ -2988,11 +2977,6 @@ function paintFeishuPanel(personaId, cfg, seq) {
 }
 
 export function renderDetail({ persona, runtimes, runs, platformRoot, skills: personaSkills = [], allSkills = [] }, taskBoard = null) {
-  // 左栏顶上写「通讯录」（右页头已去掉；名字/岗位/头像/动作都在正文的 p-head 里）。
-  // 只在"左栏就是通讯录"时写 —— 从聊天页头点「查看资料」进来时 S.nav 还是 messages，
-  // 那一栏里是会话，标题写上「通讯录」会跟下面的列表对不上。
-  // 2026-10-20 用户要求：通讯录详情**不做面包屑**，标题就固定「通讯录」。
-  if (S.nav === 'contacts') setListTitle('通讯录');
   // 部门建议列表（2026-12-06 简化：部门锁死不再需要编辑入口，datalist 留作搜索建议用）
   refreshDeptSuggest();
 
@@ -3536,11 +3520,6 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
         // 左栏 / 会话里的名字也跟着变（只跟内存和左栏打交道，不重画详情页）
         (S.conversations || []).forEach((c) => { if (c.personaId === p.id) c.personaName = p.name; });
         if (S.conversation?.personaId === p.id) S.conversation.personaName = p.name;
-        if (S.nav === 'contacts' || S.nav === 'messages') {
-          // 左栏标题固定「通讯录」（不做面包屑，2026-10-20）—— 改名不用再同步标题，
-          // 只有左栏真是通讯录时才要管；在消息页那一栏是会话（从聊天页头点进资料会停在这条路）。
-          renderList();
-        }
       }
       setSaveState(''); // 存成功不出声（2026-10-24 用户："已保存"提示不要了）—— 保存失败才说话
       return true;
@@ -3577,7 +3556,7 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
 
   /**
    * 删员工。**破坏性**，所以先把要发生的事说清楚，再问。
-   * 服务端还会拦一道：他是某个群的群助手就删不掉（得先换人）。
+   * 服务端还会拦一道：他是某个项目的协调人就删不掉（得先换人）。
    *
    * 正文三行是 2026-10-20 用户逐字定稿的（原话「整段改成：…」），别再自己加/减：
    *   · 只说结果，不罗列"他的 N 段对话"—— 段数会变，数字一变文案就显得在哄人；
@@ -3589,7 +3568,7 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
     const ok = await confirmDo(
       `该操作将清空其配置、技能、群关联。\n` +
         `已有对话仅可读，不能继续聊天；会话可后续删除或归档。\n` +
-        `（当其作为群助手时无法直接删除，需先更换群助手。）`,
+        `（当其作为项目协调人时无法直接删除，需先在项目设置里更换协调人。）`,
       { title: `删掉数字员工「${persona.name}」？` },
     );
     if (!ok) return;
@@ -3602,7 +3581,8 @@ export function renderDetail({ persona, runtimes, runs, platformRoot, skills: pe
       $('chat').innerHTML = chatEmptyHTML();
       setChatHeadEmpty();
       setComposer(false);
-      setNav('contacts');
+      // 人删了，详情页也不该停在那儿：回项目页（通讯录一级栏 2026-12-10 已下线）
+      setNav('projects');
     } catch (err) { toast(err.message, 'error'); }
   });
 

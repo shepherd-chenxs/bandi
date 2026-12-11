@@ -87,6 +87,7 @@ const RUN = [
   'apps/server/src/smoke-experts.mjs',
   'apps/server/src/smoke-feishu.mjs',
   'apps/server/src/smoke-git-repos.mjs',
+  'apps/server/src/smoke-git-tag.mjs',
   'apps/server/src/smoke-group-dissolve.mjs',
   'apps/server/src/smoke-group-mentions.mjs',
   // 成员回复接力（2026-11-12 实报「群里没人理他」）：成员回话里 @ 谁就唤醒谁，带回打保护
@@ -130,9 +131,6 @@ const RUN = [
   'apps/server/src/smoke-card-channel.mjs',
   // 信箱（2026-11-11 用户拍板）：建卡失败落库、同轮同码去重、已读/未读、角标口径
   'apps/server/src/smoke-inbox.mjs',
-  // 完全自主交付（2026-11-13）：无人工闸模板、按岗位指派、自动流转、终态/受阻写信箱、
-  // 普通人工流程不受影响。临时库 + 假 run 钩子 + 同进程控制面，不起真 CLI、不烧模型。
-  'apps/server/src/smoke-self-delivery.mjs',
   // 上下文预算（2026-11-11 实报：会话跑 8 小时 / 3000 万 input 后空回话）——纯函数，不碰库
   'apps/server/src/smoke-session-budget.mjs',
   // 身份与职责检修 P0（2026-11-09）：身份卡只回答"我是谁"、平台契约/任务合同每轮注入。
@@ -145,6 +143,8 @@ const RUN = [
   'apps/server/src/smoke-externals-run.mjs',
   'apps/server/src/smoke-externals-install.mjs',
   'apps/server/src/smoke-externals-import.mjs',
+  // 词元驿站单点登录（2026-12-11）：假管理接口钉住"换会话只回 cookie"与失败文案
+  'apps/server/src/smoke-externals-sso.mjs',
   'apps/server/src/smoke-pr-create.mjs',
   'apps/server/src/smoke-pr-link.mjs',
   'apps/server/src/smoke-pr-review.mjs',

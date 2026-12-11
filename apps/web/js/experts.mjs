@@ -6,7 +6,7 @@ import { load, setNav } from './state.mjs';
 import { breadcrumb, headRow } from './connectors.mjs';
 import { askText, confirmDo } from './machine.mjs';
 import { openConversationSafe } from './listmenu.mjs';
-import { renderList, showView } from './contacts.mjs';
+import { renderList, showView } from './list-pane.mjs';
 import { openWorkflows, wbCard, workbenchFlowSection } from './workflows.mjs';
 import { openProjectsPage, openTaskBoard, workbenchAutoSection, workbenchProjectSection } from './projects.mjs';
 import { openFlowRun, setListTitle } from './flowpages.mjs';
@@ -94,7 +94,9 @@ export async function openExperts() {
 
 
 
-/** 一张专家卡：头像（沿用 avatarStyle 配色）+ 名字/岗位 + 一句话 + 动作（技能不上卡片，详情弹窗里看） */
+/** 一张专家卡：头像（沿用 avatarStyle 配色）+ 名字/岗位 + 一句话（技能不上卡片，详情弹窗里看）。
+ *  2026-12-11：不再挂「已添加/未添加」状态 —— 通讯录概念已下线，专家库就是整本目录，
+ *  谁进哪个项目群只跟项目绑定有关，跟"是否已添加"无关。 */
 export function expertCard(x) {
   const hired = !!x.hired;
   const name = x.hiredPersona?.name || x.name;
@@ -112,12 +114,6 @@ export function expertCard(x) {
       </div>
     </div>
     <div class="expert-intro">${esc(x.intro || '')}</div>
-    ${hired
-      // 已添加：胶囊本身可点 = 移出入口（2026-10-23）
-      ? '<button type="button" class="pill expert-hired expert-fire" data-expert-fire="' + esc(x.key) + '" title="已添加 —— 点击移出">已添加</button>'
-      // 未添加只是状态（2026-12-10 用户拍板：通讯录没了，「添加好友」这套动作去掉；
-      // 群成员直接从整个专家库里挑，拉进群时才落地成员工）
-      : '<span class="pill expert-hired expert-pending" title="未添加 —— 在群成员里从专家库选他">未添加</span>'}
   </div>`;
 }
 
@@ -131,10 +127,9 @@ export function expertCard(x) {
  * `verification-before-completion` 配一段英文，雇主读完不知道这人会干什么。
  * 现在就是一页「这个人」：
  *   头像 + 花名 + 岗位 + 一句话简介 + **擅长**（三四条中文短语，服务端的 strengths）
- *   已添加的下面只有「移出班底」；未添加的只说明"在群成员里选"（2026-12-10 起不再有添加好友）。
+ *   已经落地成数字员工的，额外给一个「移出班底」入口（清理用；目录里没落地的没有这个动作）。
  * 技能挂载、岗位手册、指令原文一个字没删（都还在服务端、还在生效），只是不再摆到脸上 ——
  * 要看它们去 `data/` 或代码里看，界面上没有"这人的提示词"这种入口。
- * 移出按钮与卡片右上角那枚胶囊**等价**（同一个 fireExpert），
  * 动作完不关弹窗：afterExpertAction 刷新的是墙和 S.experts，这里按新数据原地重画。
  */
 function paintExpertDetail(x) {
@@ -150,10 +145,9 @@ function paintExpertDetail(x) {
       <div class="exd-who">
         <div class="exd-name-row">
           <span class="exd-name">${esc(name)}</span>
-          <span class="exd-role">${esc(x.role || '')}${x.department ? ' · ' + esc(x.department) : ''} · ${hired ? '<span class="exd-on">已添加</span>' : '未添加'}</span>
+          <span class="exd-role">${esc(x.role || '')}${x.department ? ' · ' + esc(x.department) : ''}</span>
         </div>
         ${x.intro ? `<div class="exd-intro">${esc(x.intro)}</div>` : ''}
-        ${hired ? '' : '<div class="dim" style="font-size:12px;margin-top:8px">在群成员里从专家库选他，拉进群时自动创建成数字员工。</div>'}
       </div>
     </div>
     ${str.length
@@ -257,17 +251,9 @@ export function paintExperts() {
       .join('');
 
     $('expertGrid').innerHTML = sections || `<div class="empty" style="padding:36px 12px">没有匹配「${esc(expertQ.trim())}」的专家 —— 试试花名（张坤）、岗位（运维）或技能名。</div>`;
-    // 已雇佣胶囊可点 = 移出（2026-10-23）：走 fireExpert 的确认弹窗，移出完原地退回「未添加」
-    $('expertGrid').querySelectorAll('[data-expert-fire]').forEach((el) => {
-      el.onclick = () => fireExpert(el.dataset.expertFire).catch((e) => toast(e.message, 'error'));
-    });
-    // 点卡片本体 = 弹人物详情卡（2026-10-25）。卡上那两枚胶囊（雇佣 / 已雇佣）各有自己的
-    // onclick，先拦一道 closest('button')，点胶囊不弹详情。
+    // 点卡片本体 = 弹人物详情卡（2026-10-25）；移出班底只在详情弹窗里（2026-12-11 去掉卡片上的状态胶囊）
     $('expertGrid').querySelectorAll('[data-expert-key]').forEach((el) => {
-      el.onclick = (e) => {
-        if (e.target.closest('button')) return;
-        openExpertDetail(el.dataset.expertKey);
-      };
+      el.onclick = () => openExpertDetail(el.dataset.expertKey);
     });
   };
   paintGrid();
@@ -282,7 +268,7 @@ export function paintExperts() {
 
 /**
  * 移出一位数字员工：破坏性动作，先走全站统一的确认弹窗（confirmDo）。
- * 入口在员工详情的「⋯」菜单 + 专家库卡片右上角胶囊。
+ * 入口只剩人物详情弹窗里的「移出班底」（2026-12-11 起卡片上的状态胶囊已去掉）。
  *
  * 2026-12-10 起「添加好友」动作已经撤掉（群成员直接从整个专家库挑），
  * 这里只保留**移出**，用来清理不再需要的员工。
@@ -311,8 +297,8 @@ export async function fireExpert(key, { stayContacts = false, name = null } = {}
 
 
 /**
- * 雇佣/解聘之后的收尾：目录（hired 标记）与通讯录人员两边都要重拉；
- * 专家库还开着就按新数据重画（卡片在两段之间挪）。
+ * 移出数字员工之后的收尾：目录（hired 标记）与员工名单两边都要重拉；
+ * 专家库还开着就按新数据重画（头像/名字退回目录里的那份）。
  */
 export async function afterExpertAction() {
   await Promise.all([loadExperts(), load()]); // load() 刷 personas（通讯录「数字员工」段跟着变）
@@ -2193,21 +2179,20 @@ export function closeDrawer() {
 
 
 /**
- * 群设置改完之后刷新（改名 / 换群助手 / 加人 / 踢人）。
+ * 项目团队改完之后刷新（换协调人 / 加人 / 踢人）。
  *
- * 群的数据在**三个地方**同时显示，改一处三处都得跟上，否则会出现
- * "详情里叫 A、聊天头部还叫 B"：
- *   ① 通讯录的群详情页（`S.groupThreadId === groupId`）
- *   ② 群设置抽屉（`S.drawerKind === 'group' && S.drawerThreadId === groupId`）
- *   ③ 正在聊的这段群会话（`S.conversation.groupId === groupId`）—— 标题/群助手在会话上是镜像字段
+ * 团队的数据在**三个地方**同时显示，改一处三处都得跟上：
+ *   ① 项目团队页（`S.groupThreadId === projectId`）
+ *   ② 团队设置抽屉（`S.drawerKind === 'group' && S.drawerThreadId === projectId`）
+ *   ③ 正在聊的这段团队会话（`S.conversation.projectId === projectId`）
  *
  * 用 `openConversationSafe` 重开 ③ 而不是就地改字段：头部、成员数、消息区是一起画的，
  * 拼字段迟早漏一处；重开一次的数据来自服务端，天然一致。
  */
 export async function refreshGroup(groupId) {
   await load();
-  const d = await api('/api/groups/' + encodeURIComponent(groupId));
-  const group = d.group;
+  const d = await api('/api/projects/' + encodeURIComponent(groupId) + '/team');
+  const group = d.team;
 
   if (S.groupThreadId === groupId) paintGroupDetail(group);
   if (S.drawerOpen && S.drawerKind === 'group' && S.drawerThreadId === groupId) {
@@ -2215,88 +2200,25 @@ export async function refreshGroup(groupId) {
     paintDrawer();
   }
   if (S.groupThreadId === groupId) { renderList(); return; }
-  if (S.conversation?.groupId === groupId) { await openConversationSafe(S.conversation.id); return; }
+  if (S.conversation?.projectId === groupId) { await openConversationSafe(S.conversation.id); return; }
   renderList();
 }
 
 
 
 export async function kickMember(thread, personaId, name) {
-  if (!(await confirmDo(`把 ${name || '他'} 移出群？\n他之前说过的话会留着；再拉回来是干净的开始。`))) return;
+  if (!(await confirmDo(`把 ${name || '他'} 移出项目团队？\n他之前说过的话会留着；再拉回来是干净的开始。`))) return;
   try {
-    await api(`/api/groups/${encodeURIComponent(gidOf(thread))}/members/${encodeURIComponent(personaId)}`, {
+    await api(`/api/projects/${encodeURIComponent(gidOf(thread))}/members/${encodeURIComponent(personaId)}`, {
       method: 'DELETE',
     });
     await refreshGroup(gidOf(thread));
   } catch (err) { toast(err.message, 'error'); }
 }
 
-
-
-/**
- * 解散群聊。
- *
- * **不抹聊天记录** —— 服务端只做三件事：解除成员关系、清掉各成员在这个群里的会话状态、
- * 给群和每段会话打 `dissolvedAt`（见 store.dissolveGroup）。
- *
- * 2026-10-20 用户定：解散后**消息仍留在消息列表里、只读**（以前是整群连着记录一起从界面收走，
- * 记录在库里却没有入口 = 等于删档）。所以解散完不把用户踢回空态：停在原地重画成只读，
- * 列表里那行的副标题变成「已解散」；通讯录里的群则消失（那边只列还能用的群）。
- * 发消息由后端兜底拒绝（E2049）—— 成员关系已清，不拦的话就是"点了没反应"。
+/*
+ * 「解散群聊」「改群名」两个动作随群实体一起撤掉（2026-12-11）：团队就是项目，
+ * 结束一个团队 = 删项目（项目页那边有入口），改名 = 改项目名（项目设置那边有入口）。
+ * 这里不再保留群级写接口，免得界面上出现两条改同一件事的路。
  */
-export async function dissolveGroup(thread) {
-  /*
-   * 成员数两种来源：群详情 / 群设置抽屉给的是 `members` 数组；
-   * **消息列表右键**给的是 `S.conversations` 里那一行（只有 `memberCount`）。
-   * 别写成 `thread.members.length` —— 从列表进来时那是 undefined，直接抛错。
-   */
-  const n = thread.members?.length ?? thread.memberCount ?? 0;
-  // 消息列表右键给的是**群会话**（id 是会话 id），群详情/群设置给的是**群**。
-  // 解散的永远是群，所以一律换算成 groupId —— 否则会拿着会话 id 去解散，404。
-  const groupId = gidOf(thread);
-  const ok = await confirmDo(
-    `解散「${thread.title}」？\n\n` +
-      `· ${n} 位成员的群关系会解除，这个群不能再 @ 人派活\n` +
-      `· 群从通讯录移除；**聊天记录仍留在消息列表里**（只读，翻得到）\n\n` +
-      `解散后恢复不了，确定吗？`,
-  );
-  if (!ok) return;
-  try {
-    const r = await api(`/api/groups/${encodeURIComponent(groupId)}`, { method: 'DELETE' });
-    S.conversations = r.conversations;
-    if (r.hiddenConversations) S.hiddenConversations = r.hiddenConversations;
-    // 通讯录的群行读 S.groups（groups 表）：解散 = dissolvedAt 打上，本地先摘掉再重画
-    S.groups = (S.groups ?? []).filter((g) => g.id !== groupId);
-    closeDrawer();
-    // 抽屉得关（成员都没了，那套设置已经没有意义）；群详情页也不能停在那儿
-    if (S.groupThreadId === groupId) {
-      S.groupThread = null;
-      S.groupThreadId = null;
-    }
-    /*
-     * 2026-10-20 用户定：解散后**消息仍留在列表里、只读**。
-     * 所以"正在看这个群的一段会话"不该被踢回空态 —— 留在原地重画一次（输入框会自动置灰），
-     * 用户刚才读到哪儿还在哪儿。只有从通讯录群详情页解散、手上没有这段会话时，才回消息列表。
-     */
-    const stillHere = S.conversation?.groupId === groupId ? S.conversation.id : null;
-    setNav('messages'); // 内部会重画左栏列表（群行还在，副标题变成「已解散」）
-    if (stillHere) await openConversationSafe(stillHere); // 重画成只读
-  } catch (err) {
-    toast(err.message, 'error');
-  }
-}
 
-
-
-export async function renameGroup(thread) {
-  const title = await askText({ title: '新的群名称', value: thread.title });
-  if (title === null || !title.trim() || title === thread.title) return;
-  try {
-    await api('/api/groups/' + encodeURIComponent(gidOf(thread)), {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: title.trim() }),
-    });
-    await refreshGroup(gidOf(thread));
-  } catch (err) { toast(err.message, 'error'); }
-}

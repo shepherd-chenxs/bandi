@@ -125,7 +125,7 @@
 
 /* —— 专家库（左侧一级栏，2026-10-23 改版）——
    整页卡片墙（左栏收掉，body.no-list），一张完整卡片墙按目录顺序排，不按雇佣状态分段；
-   卡右上角一枚状态胶囊：已添加的可点=移出，未添加的只读（2026-12-10 起不再有添加好友）。
+   卡上不再挂「已添加/未添加」状态（2026-12-11：通讯录概念已下线，专家库就是整本目录）。
    头像配色沿用员工那套（avatarStyle 内联配色）。 */
 #expertsView { display: none; height: 100%; overflow: auto; padding-bottom: 40px; background: var(--side); }
 #expertsView.shown { display: block; }
@@ -155,23 +155,9 @@
 /* 一句话简介最多两行：卡片高度要跟同行别的基本齐平，简介再长也不许把卡撑高 */
 .expert-intro { font-size: 12px; color: var(--dim); line-height: 1.6;
                 display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-/* 卡片右上角（2026-10-21 用户要求）：雇佣动作和雇佣状态都是同一枚胶囊 ——
-   「雇佣」按钮与「已雇佣」胶囊同位同尺寸（复用 .pill 的字号/内边距），点完原地变胶囊。
-   未雇佣是蓝描边（accent，可点），已雇佣绿描边（ok，纯状态）。 */
-.expert-card { position: relative; }
-.expert-hired { position: absolute; top: 10px; right: 10px;
-                color: var(--ok); border-color: var(--ok); background: var(--panel); }
-/* 未添加只是状态（2026-12-10）：群成员从整个专家库挑，添加动作已经不在这一页 */
-.expert-pending { color: var(--dim); border-color: var(--line); }
-/* 已雇佣胶囊可点 = 解聘（2026-10-23 用户要求"再点击一下解聘"）：平时绿描边纯状态的样子，
-   悬停转红提示这是破坏性动作，点了还有 confirmDo 确认兜底。 */
-button.expert-fire { cursor: pointer; }
-button.expert-fire:hover { color: var(--bad); border-color: var(--bad);
-                           background: color-mix(in srgb, var(--bad) 8%, var(--panel)); }
 /* 技能标签不再上卡片（2026-10-30 用户要求）：卡片内容定高（头部 + 两行简介），墙上一致；
    技能清单只在详情弹窗的「技能」页签里看 */
-/* 卡片本体可点（2026-10-25）：点谁弹谁的详情卡 —— 右上角那两枚胶囊有自己的 onclick，
-   点击事件在 paintGrid 里拦了 closest('button')，不会连坐 */
+/* 卡片本体可点（2026-10-25）：点谁弹谁的详情卡 */
 .expert-card[data-expert-key] { cursor: pointer; }
 .expert-card[data-expert-key]:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 
@@ -377,7 +363,6 @@ button.expert-fire:hover { color: var(--bad); border-color: var(--bad);
    详情弹窗里那份 `.plg-sw` 2026-11-29 已删 —— 用户："这两个去掉。开关外面的卡上已经有了"。 */
 /* 「填源码目录」那一行（.plg-dirrow）2026-11-29 随"源码目录机制"一起删掉了 ——
    装只有下载/导入两条路，落点固定，不需要手填。 */
-.exd-role .exd-on { color: var(--ok); }
 /* 简介跟在姓名下面（头像右侧那块），与页签上方留出间距 */
 .exd-intro { margin-top: 6px; font-size: 13px; line-height: 1.7; color: var(--text); }
 .exd-sec { margin-top: 14px; }

@@ -47,7 +47,7 @@ export async function handlePersona(req, res, url) {
     const persona = store.getPersona(id);
     if (!persona) return fail(res, 404, 'E2005', '员工不存在');
 
-    const asAssistant = store.groupsWhereAssistant(id);
+    const asAssistant = store.projectsWhereCoordinator(id);
     if (asAssistant.length) {
       return fail(
         res,

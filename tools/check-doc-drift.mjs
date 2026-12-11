@@ -612,10 +612,6 @@ const DOCS_BAN = /docs\/.+?\.md/gi;
 const PROMPT_ALLOW = {
   'apps/server/src/dispatch/contract.mjs|docs/00-项目总基线/00.2 总体设计/bandi架构设计说明书.md':
     '借鉴指路：架构说明书是给 agent 的参考读物，不承载执行逻辑',
-  'apps/server/src/self-delivery.mjs|docs/模板/spec.md':
-    '被交付项目里的产物落点（spec → plan → 代码 → PR 的交接约定），运行时**写进去**的目标，不是本仓库文档',
-  'apps/server/src/self-delivery.mjs|docs/模板/plan.md':
-    '同上：被交付项目里的产物落点',
   'apps/server/src/smoke-pr-review.mjs|docs/token.md':
     '测试夹具：模拟被审 PR 里的文件名，不是本仓库文件',
   'apps/server/src/smoke-workflows.mjs|docs/需求.md':

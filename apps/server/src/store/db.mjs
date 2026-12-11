@@ -130,8 +130,20 @@ db.exec(`PRAGMA busy_timeout = 5000;`);
  *     baoluo 这种没配 CI 的仓库，GitHub 一条 check-run 都不会有，checks.state 恒为 none，
  *     前端 blockReason 就永远灰着合并按钮（2026-11-24 用户实报）。按仓库关掉后 none 不拦，
  *     真有 gate 的仓库仍照旧等绿，不用为个别仓库放宽全局规则。
+ *   · 18（2026-12-07）：`personas.builtin` 删列，内置员工机制作废（专家库是唯一来源）。
+ *   · 19（2026-12-11）：`projects.pmPersonaId` / `memberPersonaIds` 删列 —— 项目就是一个群，
+ *     协调人是群助手、成员是群名单（迁移在 store/projects.mjs，那边 dropColumn）。
+ *   · 20（2026-12-11）：**群不再是独立实体** —— 项目就是唯一的容器，「群」只是项目成员的
+ *     集体会话。`groups` / `group_members` / `thread_members` 三张表退场，
+ *     `conversations.groupId` / `conversations.assistantPersonaId` 两列退场；
+ *     成员改存 `project_members`（实时读，不再拷快照），协调人改存
+ *     `projects.coordinatorPersonaId`，团队会话 = `kind='group'` 且带 `projectId` 的会话。
+ *     迁移与删表都在 store/projects.mjs（它建 projects 表，迁移必须排在建表之后）。
+ *   · 21（2026-12-11）：**自主交付退场** —— 用户从不使用、流程太长且耗 token，班底交付已够用。
+ *     内建模板 `bandi-self-delivery` 连同它的实例一并删除（用户接管过的不动），
+ *     只在服务它的 `workflow_templates.autonomous` 列一并 drop；自动流转与信箱汇报代码同步删除。
  */
-export const SCHEMA_VERSION = 18; // 18（2026-12-07）：personas.builtin 删列，内置员工机制作废
+export const SCHEMA_VERSION = 21; // 21（2026-12-11）：自主交付模板与 autonomous 机制退场
 
 const dbVersion = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0);
 if (dbVersion > SCHEMA_VERSION) {
@@ -193,13 +205,6 @@ db.exec(`
     endedAt         TEXT
   );
 
-  -- 群成员（1:1 会话不登记：它的成员就是 conversations.personaId）
-  CREATE TABLE IF NOT EXISTS thread_members (
-    threadId    TEXT NOT NULL,
-    personaId   TEXT NOT NULL,
-    joinedAt    TEXT NOT NULL,
-    PRIMARY KEY (threadId, personaId)
-  );
 
   -- 每个成员在每个会话里各有一条自己的 runtime 会话 + 一条"读到哪儿了"的水位线。
   -- 群聊必须这样：否则两个成员会共用一条上下文，互相污染。
@@ -494,122 +499,32 @@ ensureColumn('runs', 'personaId', 'personaId TEXT');
 ensureColumn('runs', 'taskId', 'taskId TEXT');
 
 /*
- * 群主的语义改过一次：
- *  - 老：ownerPersonaId 指一个 agent，没 @ 就找它
- *  - 新：ownerUserId 是**创建人**（人），assistantPersonaId 是**群助手**（agent），没 @ 找群助手
- * ownerPersonaId 保留作历史列，不再读。
+ * 会话上的「创建人 / 协调人」（2026-12-11 收敛后）：
+ *  - `ownerPersonaId` 是历史列，不再读；
+ *  - `ownerUserId` 是**创建人**（人），保留；
+ *  - **协调人不落在会话上** —— 团队会话的协调人就是所属项目的 `coordinatorPersonaId`
+ *    （见 store/projects.mjs）。会话上再存一份镜像，就是同一个事实两处，删人/换人时必然对不上。
  */
 
 ensureColumn('conversations', 'ownerUserId', 'ownerUserId TEXT');
 
-ensureColumn('conversations', 'assistantPersonaId', 'assistantPersonaId TEXT');
-
 // 「从消息列表移除」用：只影响列表显示，不碰消息本身
 
 ensureColumn('conversations', 'hiddenAt', 'hiddenAt TEXT');
-// 「解散」用：群被解散的时间。跟 hiddenAt 的区别是**语义**——
-// hiddenAt 是"先收起来，还能恢复"，dissolvedAt 是"这个群结束了"。
+// 「解散」用：这段团队会话被解散（项目删掉 / 群结束）的时间。跟 hiddenAt 的区别是**语义**——
+// hiddenAt 是"先收起来，还能恢复"，dissolvedAt 是"这件事结束了"，界面据此置灰只读。
 
 ensureColumn('conversations', 'dissolvedAt', 'dissolvedAt TEXT');
 
 /*
- * 群 = **容器**，会话 = 容器里的一段（2026-10-20 用户要求「群也要能每次开新会话」）。
+ * 2026-12-11：`groups` / `group_members` / `thread_members` 三张表与
+ * `conversations.groupId` / `conversations.assistantPersonaId` 两列在这里**不再创建**。
  *
- * 为什么要单独一张表：以前「一个群」就是 `conversations` 里的一行，群名/群助手/成员都挂在那行上；
- * 一旦允许一个群有多段会话，这些**群级**的属性就不能再挂在某一段会话上了（删掉那段，群就没了）。
- * 所以：
- *   · `groups`          —— 群的身份证：名字、群助手、解散时间（**不属于任何一段会话**）
- *   · `group_members`   —— 群的成员名单（群级，改一次对所有会话生效）
- *   · `conversations.groupId` —— 这段会话属于哪个群（NULL = 单聊 / 工单）
- * `thread_members` 仍然保留，作为**每段会话**的成员快照（dispatch 的 @ 人、没 @ 找群助手都读它）——
- * 建会话时从 group_members 拷一份，群改成员时同步到所有未解散的会话。
+ * 它们的数据搬进 `projects` + `project_members` + `conversations.projectId`，
+ * 迁移必须排在「projects 表建好」之后，所以放在 store/projects.mjs 的 ensureProjects() 里
+ * （那边最后 drop 掉旧表旧列）。这里只留一句说明，避免下一个人以为漏了。
  */
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS groups (
-    id                TEXT PRIMARY KEY,
-    title             TEXT NOT NULL,
-    assistantPersonaId TEXT,
-    createdAt         TEXT NOT NULL,
-    updatedAt         TEXT NOT NULL,
-    dissolvedAt       TEXT
-  );
-
-  CREATE TABLE IF NOT EXISTS group_members (
-    groupId   TEXT NOT NULL,
-    personaId TEXT NOT NULL,
-    joinedAt  TEXT NOT NULL,
-    PRIMARY KEY (groupId, personaId)
-  );
-`);
-
-// `conversations.groupId`：这段会话属于哪个群。空 = 不是群会话。
-
-ensureColumn('conversations', 'groupId', 'groupId TEXT');
-
-/*
- * `groups.projectId`：这个群挂在哪个项目上（2026-11-11 用户拍板「一项目一群 + 可空可换」）。
- *
- * 为什么要这一列：群里的活原本用成员各自的 cwd 跑，项目目录/看板卡归属全靠人自觉；
- * 挂上项目之后，群会话派活时把这个 projectId 当 `opts.projectId` 传下去（见 dispatch.mjs），
- * 上面那两样就全自动了。
- *
- * **可空**：不关联就是纯聊天群，行为与从前一字不差（不传 projectId）。
- * **一群最多一个项目、一个项目最多归一个群**：唯一性在写入口（routes/group.mjs）挡，
- * 不建唯一索引 —— 已解散的群会释放项目，SQLite 的部分索引条件写起来比一处校验更绕。
- */
-
-ensureColumn('groups', 'projectId', 'projectId TEXT');
-
-/*
- * 迁移老数据（幂等）：以前「群 = 一行 conversations」。
- * 对每个还没有 groupId 的群会话：
- *   ① 用它的 id 建一条 groups（群身份沿用原来的 id，所有已有引用都不变）；
- *   ② 把它的 thread_members 拷成 group_members（那是当时唯一的成员名单）；
- *   ③ 自己成为这个群的第一段会话（groupId = 自己的 id）。
- */
-
-{
-  const legacy = db
-    .prepare("SELECT id, title, assistantPersonaId, createdAt, updatedAt, dissolvedAt FROM conversations WHERE kind = 'group' AND (groupId IS NULL OR groupId = '')")
-    .all();
-  if (legacy.length) {
-    const insGroup = db.prepare(
-      `INSERT OR IGNORE INTO groups (id, title, assistantPersonaId, createdAt, updatedAt, dissolvedAt)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-    );
-    const copyMembers = db.prepare(
-      `INSERT OR IGNORE INTO group_members (groupId, personaId, joinedAt)
-       SELECT ?, personaId, joinedAt FROM thread_members WHERE threadId = ?`,
-    );
-    const setGid = db.prepare('UPDATE conversations SET groupId = ? WHERE id = ?');
-    db.exec('BEGIN');
-    try {
-      for (const c of legacy) {
-        insGroup.run(c.id, c.title, c.assistantPersonaId ?? null, c.createdAt, c.updatedAt, c.dissolvedAt ?? null);
-        copyMembers.run(c.id, c.id);
-        setGid.run(c.id, c.id);
-      }
-      db.exec('COMMIT');
-      console.log(`[迁移] 群改成"群 + 多段会话"：处理了 ${legacy.length} 个老群`);
-    } catch (e) {
-      db.exec('ROLLBACK');
-      throw e;
-    }
-  }
-}
-
-// 迁移老群：原来的 agent 群主 → 群助手；群主置为创建人
-
-db.exec(`UPDATE conversations SET assistantPersonaId = ownerPersonaId
-          WHERE kind = 'group' AND assistantPersonaId IS NULL AND ownerPersonaId IS NOT NULL`);
-
-db.exec(`UPDATE conversations SET ownerUserId = 'local-user'
-          WHERE kind = 'group' AND ownerUserId IS NULL`);
-
-// 群不该带 personaId。曾经写成群助手，导致「点员工开对话」把群查了出来。
-
-db.exec(`UPDATE conversations SET personaId = '' WHERE kind = 'group' AND personaId <> ''`);
 
 // 回填：老数据里 assistant 的消息与运行都归属该会话的员工
 
@@ -786,8 +701,29 @@ ensureColumn('workflow_templates', 'startNode', 'startNode TEXT');
 ensureColumn('workflow_templates', 'publishedAt', 'publishedAt TEXT');
 // 归档：null = 在清单里；有值 = 收起来了（模板不删、历史实例原样留着）
 ensureColumn('workflow_templates', 'archivedAt', 'archivedAt TEXT');
-// 自主交付：null/0 = 普通流程（人可逐步拍板）；1 = 自主模板（无 manual 节点，实例跑完/受阻自动汇报信箱）
-ensureColumn('workflow_templates', 'autonomous', 'autonomous INTEGER DEFAULT 0');
+
+/*
+ * 自主交付模板退场（2026-12-11 用户：「这个流程我从来都没有用过，比较耗费 token，流程太长；
+ * 班底交付基本够用了」）。
+ *
+ * 只删**内建**的那条（builtIn=1）：用户接管过的模板（builtIn=0）留着，不替人做决定。
+ * 实例与办理痕迹跟着模板一起删（没有模板，节点查不出来，实例页只会显示悬空）。
+ * `autonomous` 这一列只服务自主模板（跑完自动流转 + 终态写信箱汇报），机制整体删除，列一并 drop。
+ */
+function migrateRemoveSelfDelivery() {
+  const tpl = db.prepare("SELECT builtIn FROM workflow_templates WHERE id = 'bandi-self-delivery'").get();
+  if (tpl?.builtIn) {
+    db.prepare(
+      "DELETE FROM workflow_tasks WHERE runId IN (SELECT id FROM workflow_runs WHERE templateId = 'bandi-self-delivery')",
+    ).run();
+    db.prepare("DELETE FROM workflow_runs WHERE templateId = 'bandi-self-delivery'").run();
+    db.prepare("DELETE FROM workflow_templates WHERE id = 'bandi-self-delivery'").run();
+    console.log('[迁移] 自主交付模板已退场（连同它的实例）');
+  }
+  dropColumn('workflow_templates', 'autonomous');
+}
+
+migrateRemoveSelfDelivery();
 // 场地：这个单子挂在哪个会话里跑（项目群 / 某个数字员工的会话）
 
 ensureColumn('workflow_runs', 'threadId', 'threadId TEXT');

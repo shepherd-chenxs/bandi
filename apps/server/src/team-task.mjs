@@ -42,7 +42,7 @@ export function validateTeamTask(config = {}) {
 
 /** 卡片上那一行说明（服务端拼好，前端照抄 —— 卡片本身不该认识每个动作的字段名） */
 export function describeTeamTask(config = {}) {
-  const group = config.groupId ? store.getGroup(String(config.groupId)) : null;
+  const group = config.groupId ? store.getProjectTeam(String(config.groupId)) : null;
   const proj = config.projectId ? store.getProject(String(config.projectId)) : null;
   const instr = clip(config.instruction, 44);
   const head = `团队协作 · 群「${group ? group.title : '?'}」${proj ? `（在「${proj.name}」）` : ''}`;
@@ -53,7 +53,7 @@ export function runTeamTask({ job, config }) {
   const bad = validateTeamTask(config);
   if (bad) throw new Error(bad);
   const project = store.getProject(String(config.projectId));
-  const group = store.getGroup(String(config.groupId));
+  const group = store.getProjectTeam(String(config.groupId));
   const instruction = String(config.instruction).trim();
 
   /*
@@ -66,7 +66,7 @@ export function runTeamTask({ job, config }) {
     title: job.name,
     description: instruction,
     // 团队协作：派给群（群助手现读），建好立即派 —— 忙了退待办排队，节拍自己会再试
-    assigneeGroupId: group.id,
+    assigneeProjectId: group.id,
     startNow: true,
     // 来路（2026-12-04）：卡的 source 仍是 manual（它就是张正经卡，能拖能改），
     // 但记下是哪条闹钟建的 —— 列表上据此标「定时」，否则跟人亲手建的卡分不出来

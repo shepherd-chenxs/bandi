@@ -20,7 +20,7 @@ import * as runtimes from './runtimes.mjs';
 import { dispatchToThread } from './dispatch.mjs';
 // 专家库（2026-12-09）：流程节点可以**点名整个专家库**，不只通讯录里已添加的人。
 // 预置的专家平时不进通讯录（像外包），流程真走到那一步、或人主动指派时才落地成员工。
-import { expertOfRole, getExpertByPersonaId, hireExpert } from './experts.mjs';
+import { expertOfRole, getExpertByPersonaId, materializePersona } from './experts.mjs';
 // 交付声明（2026-11-09 P4/P5）：标记的判据统一在 delivery-claim.mjs（首行/末行都认）；
 // 这里保留 blockedMark 同名导出（老调用方/冒烟兼容），引擎自己的受阻判定改用 claimOf。
 import { blockedMark, blockedReasonOf, claimOf, stripClaimMarks } from './delivery-claim.mjs';
@@ -277,9 +277,8 @@ export function assigneeFor(node) {
 function materializeAssignee(id) {
   if (!id) return null;
   if (store.getPersona(id)) return id;
-  const x = getExpertByPersonaId(id);
-  if (!x) return id;
-  return hireExpert(x.key).persona.id;
+  // 目录认得的 id（还没添加进通讯录）→ 派活前落地；认不得的原样返回（见上面的说明）
+  return materializePersona(id)?.id ?? id;
 }
 
 /* ------------------------------------------------------------------ 发布 */
@@ -417,8 +416,6 @@ function createTask(runId, node, visit) {
       note: why,
       endedAt: store.nowIso(),
     });
-    // 自主交付不找人顶上：这一步没人 = 流程停住，雇主得在信箱看到「卡住了」。
-    notifyDeliveryReport(store.getWorkflowRun(runId), why, 'blocked');
   }
   return store.getWorkflowTask(runId, node.id, visit) ?? task;
 }
@@ -476,7 +473,6 @@ export function startCurrentStep(runId) {
         endedAt: store.nowIso(),
       });
       store.touchWorkflowRun(runId);
-      notifyDeliveryReport(store.getWorkflowRun(runId), why, 'failed');
       return viewRun(store.getWorkflowRun(runId));
     }
     store.updateWorkflowTask(task.id, {
@@ -547,7 +543,6 @@ export function startCurrentStep(runId) {
       note: `${why}。点上面「经办人」那儿选一个人就能接着办`,
       endedAt: task.endedAt ?? store.nowIso(),
     });
-    notifyDeliveryReport(store.getWorkflowRun(runId), why, 'blocked');
     throw new Error(`${why}。点上面「经办人」那儿选一个人就能接着办`);
   }
 
@@ -627,8 +622,7 @@ export function startCurrentStep(runId) {
       result: JSON.stringify(resultOf({ status: 'failed', error: why })),
       endedAt: store.nowIso(),
     });
-    // 派不出去 = 自主交付停在这步，信箱得同步说清；普通流程由 notify 自己拦掉。
-    notifyDeliveryReport(store.getWorkflowRun(runId), why, 'failed');
+    // 派不出去（没这个运行时、网络…）：这一步标「失败」，等人处理。
     throw e;
   }
 }
@@ -744,7 +738,6 @@ export function onAgentRunFinished(run) {
       endedAt: store.nowIso(),
     });
     store.touchWorkflowRun(task.runId);
-    notifyDeliveryReport(wf, run.finalText ? summarize(run.finalText) : '已停止生成', 'blocked');
     return;
   }
 
@@ -755,7 +748,6 @@ export function onAgentRunFinished(run) {
       result: JSON.stringify(resultOf({ status: 'failed', error: run.error })),
       endedAt: store.nowIso(),
     });
-    notifyDeliveryReport(wf, run.error || '执行失败', 'failed');
   } else if (claimOf(run.finalText) === 'blocked') {
     /*
      * **员工自报受阻**（2026-10-23，起因：项目面板改造那条流程 —
@@ -772,22 +764,13 @@ export function onAgentRunFinished(run) {
       endedAt: store.nowIso(),
     });
     store.touchWorkflowRun(task.runId);
-    notifyDeliveryReport(wf, summarize(run.finalText), 'blocked');
     return;
   } else {
     // 干完了。**停不停，看节点上的开关**：
     //   · manual = true  → 待验收，等用户拍板（需求那种"聊明白了我才放行"）
     //   · 否则           → 干完自动往下走（默认）
-    const tpl = store.getWorkflowTemplate(wf.templateId);
-    const node = nodeById(tpl, task.nodeId);
+    const node = nodeById(store.getWorkflowTemplate(wf.templateId), task.nodeId);
     const result = resultOf({ status: run.status, finalText: run.finalText });
-    /*
-     * 自主交付的**最后一步**（出口指向 end）是 PM 写交付汇报：把全文留一份给信箱报告。
-     * 平常的 result 只留「一句话 + 产物」给时间轴；这里额外留 report，普通流程一行都不改。
-     */
-    if (tpl?.autonomous && node?.approve === END) {
-      result.report = String(stripClaimMarks(run.finalText)).trim().slice(0, 4000);
-    }
     store.updateWorkflowTask(task.id, {
       status: 'review',
       note: summarize(run.finalText),
@@ -924,13 +907,6 @@ export function finishActionTask(runId, task, { ok, result = null, note = null }
     endedAt: store.nowIso(),
   });
   store.touchWorkflowRun(runId);
-  // 动作节点自己兜住异常、回报 ok:false 也走这一处：自主交付不能静默停在「失败」。
-  // 同一实例同一状态按 dedupeKey 合并，不额外刷屏。
-  const why = note || (() => {
-    try { return JSON.parse(result || 'null')?.error || '平台动作执行失败'; }
-    catch { return '平台动作执行失败'; }
-  })();
-  notifyDeliveryReport(store.getWorkflowRun(runId), why, 'failed');
   return viewRun(store.getWorkflowRun(runId));
 }
 
@@ -949,104 +925,9 @@ export function finishActionTask(runId, task, { ok, result = null, note = null }
   return setStepStatus(runId, 'todo');
 }
 
-/** 自主交付汇报用的状态字典：除了实例终态，还有「任务受阻/失败」这两个非实例状态 */
-const DELIVERY_STATUS = {
-  done: { label: '已完成', code: 'WF_DONE', severity: 'info', title: '自主交付完成' },
-  terminated: { label: '已终止', code: 'WF_STOPPED', severity: 'blocking', title: '自主交付停止' },
-  failed: { label: '执行失败', code: 'WF_FAILED', severity: 'warn', title: '自主交付失败' },
-  blocked: { label: '受阻', code: 'WF_BLOCKED', severity: 'blocking', title: '自主交付受阻' },
-  doing: { label: '进行中', code: 'WF_DOING', severity: 'blocking', title: '自主交付受阻' },
-};
-
-/**
- * 自主交付模板：实例到终态、或某步受阻/失败，自动写一条信箱汇报给雇主。
- * 只对 `autonomous` 模板生效；普通人工流程完全不动；写失败不影响流程。
- *
- * `asStatus` 用于任务级受阻/失败：那时实例还是 `doing`（不自动流转），
- * 汇报却要说清「卡住了」，不能等实例状态改了才说。
- */
-function notifyDeliveryReport(wf, why = '', asStatus = null) {
-  if (!wf) return;
-  const tpl = store.getWorkflowTemplate(wf.templateId);
-  if (!tpl || !tpl.autonomous) return;
-  try {
-    const status = asStatus || wf.status;
-    const meta = DELIVERY_STATUS[status] ?? DELIVERY_STATUS.doing;
-    const tail = status === 'done'
-      ? '数字员工已按自主交付模板自动办完全部步骤（无人工拍板）。如需合并/上线，由您在面板上择时操作；完整办理痕迹在「工作台 › 工作流」的实例页。'
-      : status === 'terminated'
-        ? '这条自主交付已停止，未再自动流转。详情请到「工作台 › 工作流」看实例页；如已有 PR，仍由您在面板上择时处理。'
-        : '流程停在这一步等人处理，不会自动往下走。原因请到「工作台 › 工作流」看实例页；如已有 PR，仍由您在面板上择时处理。';
-    // 完成报告要把「PM 汇报」那一步的正文带给雇主：人收结果，不该还要自己翻实例页。
-    // report 只在自主模板「出口指向 end」的那一步落库；取不到就退回一句话摘要。
-    const delivery = status === 'done' ? store.listWorkflowTasks(wf.id).reverse().find((t) => t.result) : null;
-    const reportBody = (() => {
-      if (!delivery?.result) return '';
-      try {
-        const r = JSON.parse(delivery.result);
-        return String(r.report ?? r.summary ?? '').trim().slice(0, 4000);
-      } catch {
-        return String(delivery.result).slice(0, 4000);
-      }
-    })();
-    // PR 链接可能在汇报正文里，也可能只在 pr-create 动作节点的产物里（PM 没抄全时兜住）。
-    const prLinks = status === 'done'
-      ? store.listWorkflowTasks(wf.id).flatMap((t) => {
-          try {
-            const r = JSON.parse(t.result || 'null');
-            return (Array.isArray(r?.artifacts) ? r.artifacts : [])
-              .map((a) => (typeof a === 'string' ? a : a?.target))
-              .filter((u) => /^https?:\/\//i.test(String(u ?? '')));
-          } catch {
-            return [];
-          }
-        })
-      : [];
-    // L-05：受阻/失败时把该步最近产出带上，雇主收到"受阻"不仅知原因，还知道该步已完成什么。
-    const stepOutputBody = (() => {
-      if (!['failed', 'blocked'].includes(status)) return '';
-      const cur = store.listWorkflowTasks(wf.id)
-        .filter((t) => t.status === 'failed' || t.status === 'blocked')
-        .sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0))[0];
-      if (!cur?.result) return '';
-      try {
-        const r = JSON.parse(cur.result);
-        return String(r.summary ?? r.error ?? '').trim().slice(0, 400);
-      } catch {
-        return String(cur.result).slice(0, 400);
-      }
-    })();
-    const detail = [
-      `流程：「${wf.title}」（${wf.id}）`,
-      `状态：${meta.label}`,
-      why ? `原因：${why}` : '',
-      reportBody ? `\n交付汇报：\n${reportBody}` : '',
-      stepOutputBody ? `\n该步产出摘要：\n${stepOutputBody}` : '',
-      prLinks.length ? `\nPR：\n${[...new Set(prLinks)].join('\n')}` : '',
-      '',
-      tail,
-    ].filter(Boolean).join('\n');
-    store.addNotice({
-      kind: 'workflow.delivery.report',
-      severity: meta.severity,
-      code: meta.code,
-      title: `${meta.title}：「${wf.title}」`,
-      detail,
-      projectId: wf.projectId ?? null,
-      // runId 是「哪一轮 agent 执行」，流程实例不是一轮执行 —— 实例 id 已在 detail / dedupeKey 里
-      dedupeKey: `wf:${wf.id}:${status}`,
-    });
-  } catch (e) {
-    // L-06：汇报写失败不再静默吞掉——自主交付的核心承诺（跑完/卡住必汇报）不能无声失效。
-    console.warn(`自主交付汇报写失败：${String(e?.message ?? e).slice(0, 300)}`);
-  }
-}
-
-/** 实例落终态 +（仅自主模板）写信箱汇报。流转收口在这一处，别让每个挂点各写一遍。 */
+/** 实例落终态的收口：流转只在`settleRun`这一处收尾，别让每个挂点各写一遍。 */
 function settleRun(runId, status, why = '') {
-  const run = store.setWorkflowRunStatus(runId, status, why);
-  notifyDeliveryReport(run, why, status);
-  return run;
+  return store.setWorkflowRunStatus(runId, status, why);
 }
 
 export function abortWorkflow(runId, note = '人工终止') {
@@ -1406,8 +1287,6 @@ function summarize(text, max = 160) {
  *
  * 格式（存 `workflow_tasks.result`，JSON）：
  *   { state: 'done' | 'stopped' | 'error', summary, artifacts: [{kind,target,label}], error }
- *   自主交付模板的最后一步另带 `report`（PM 交付汇报全文），供终态信箱报告使用；
- *   时间轴仍只认上面四样，不展示这个字段。
  */
 
 // 认得出的产物类型。**只认带扩展名的**：`deploy.sh` 是产物，`npm test` 不是。
@@ -1621,26 +1500,11 @@ export function setStepStatus(runId, wanted) {
   }
 
   if (wanted === 'done') {
-    const tpl = store.getWorkflowTemplate(run.templateId);
-    const node = nodeById(tpl, task.nodeId);
-    const reportBody = String(stripClaimMarks(task.note ?? '')).trim().slice(0, 4000);
-    // L-08：人工标 done 时不经过 onAgentRunFinished，result.report 不会写；
-    // 在自主交付出口节点（approve 指向 end）把人工汇报落进 result，避免信箱 done 报告缺 PM 汇报正文。
-    if (reportBody && tpl?.autonomous && node?.approve === END) {
-      const existing = JSON.parse(task.result || 'null');
-      store.updateWorkflowTask(task.id, {
-        status: 'review',
-        endedAt: task.endedAt ?? store.nowIso(),
-        note: task.note ?? '人工标为已完成',
-        result: JSON.stringify({ ...existing, report: reportBody }),
-      });
-    } else {
-      store.updateWorkflowTask(task.id, {
-        status: 'review',
-        endedAt: task.endedAt ?? store.nowIso(),
-        note: task.note ?? '人工标为已完成',
-      });
-    }
+    store.updateWorkflowTask(task.id, {
+      status: 'review',
+      endedAt: task.endedAt ?? store.nowIso(),
+      note: task.note ?? '人工标为已完成',
+    });
     return decide(runId, '通过');
   }
 

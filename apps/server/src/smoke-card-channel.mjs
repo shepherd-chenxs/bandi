@@ -2,7 +2,7 @@
  * **建卡通道**的验收（2026-11-11，实报"贺韬三次 400 后自己上手"之后补）。
  *
  * 钉住四件事：
- *   ① 平台兜住模型常见手滑：UTF-16（含 BOM）请求体、批量口裸数组、**群派活项目可省略**；
+ *   ① 平台兜住模型常见手滑：UTF-16（含 BOM）请求体、批量口裸数组、**团队会话派活项目可省略**；
  *   ② **补记**：`backfill:true` + 实际状态一步建成、不自动派活、来源标 `backfill`；
  *   ③ **验收人 = 派活人**：雇主派的主卡，PM 只能提交「待验收」，不能点「已完成」；
  *      他自己派的卡可以自己验收成「已完成」，也能退回执行人重跑；
@@ -52,10 +52,13 @@ try {
   const dev = store.getPersona('p-expert-jiahui');
   const projRoot = path.join(tmp, 'proj');
   fs.mkdirSync(projRoot, { recursive: true });
-  const project = store.createProject({ name: '通道验收项目', root: projRoot });
-  const groupConv = store.createGroup({ title: '通道验收群', assistantPersonaId: pm.id, memberIds: [dev.id] });
-  const groupId = groupConv.groupId;
-  store.updateGroup(groupId, { projectId: project.id });
+  const teamMade = store.createProjectWithTeam({
+    name: '通道验收项目', root: projRoot,
+    coordinatorPersonaId: pm.id, memberIds: [dev.id],
+  });
+  const project = teamMade.project;
+  const groupId = project.id;
+  const groupConv = teamMade.conversation;
   const run = store.createRun({ conversationId: groupConv.id, runtime: 'codex', personaId: pm.id });
   const token = auth.issueRunCredential(run.id, pm.id).token;
 
@@ -97,11 +100,11 @@ try {
     check('UTF-16LE → 201', r.status === 201 && r.body.tasks?.length === 1, `${r.status} ${r.body.error ?? ''}`);
   }
 
-  console.log('\n② 请求体形状：裸数组；项目省略 → 用群关联项目');
+  console.log('\n② 请求体形状：裸数组；项目省略 → 用团队会话挂的项目');
   {
     const r = await post('/api/agent/cards/batch', JSON.stringify([card({ status: 'idea', assigneePersonaId: dev.id, idempotencyKey: 'p2-array' })]));
     check('裸数组 → 201', r.status === 201 && r.body.tasks?.length === 1, `${r.status} ${r.body.error ?? ''}`);
-    check('省略项目 → 群关联项目', r.body.tasks?.[0]?.projectId === project.id, `${r.body.tasks?.[0]?.projectId} / ${project.id}`);
+    check('省略项目 → 团队会话挂的项目', r.body.tasks?.[0]?.projectId === project.id, `${r.body.tasks?.[0]?.projectId} / ${project.id}`);
   }
 
   console.log('\n③ 补记：一步写成实际状态、不重跑、来源 backfill');
@@ -121,7 +124,7 @@ try {
 
   console.log('\n⑤ 验收人 = 派活人：雇主的卡 PM 只能提交待验收');
   {
-    const ownerCard = pt.createProjectTask(project, { title: '雇主派的主卡', status: 'review', assigneeGroupId: groupId });
+    const ownerCard = pt.createProjectTask(project, { title: '雇主派的主卡', status: 'review', assigneeProjectId: groupId });
     const bad = await patch(`/api/projects/tasks/${ownerCard.id}`, { status: 'done' });
     check('PM 把主卡改「已完成」→ 403 E4034', bad.status === 403 && bad.body.code === 'E4034', `${bad.status} ${bad.body.code}`);
     const ok = await patch(`/api/projects/tasks/${ownerCard.id}`, { status: 'review' });
@@ -257,27 +260,27 @@ try {
     }
   }
 
-  console.log('\n⑨ 群会话建卡：执行人必须是群成员（2026-11-21 实报：贺韬把活派给了不在群里的嘉辉，卡成了黑箱）');
+  console.log('\n⑨ 团队会话建卡：执行人必须是项目成员（2026-11-21 实报：贺韬把活派给了不在团队里的嘉辉，卡成了黑箱）');
   {
     /*
-     * 雇主在群里问「这个群能为我干嘛」，贺韬建卡 @ 了**不在群里**的嘉辉 —— 卡票进了群，
+     * 雇主在群里问「这个群能为我干嘛」，贺韬建卡 @ 了**不在团队里**的嘉辉 —— 卡票进了群，
      * 被派的人却看不见这场对话。以前只有**子卡**校验"执行人不在主卡群里"，普通卡没有 ——
-     * 这里钉住补上的闸：发起会话是群 → 执行人必须在群；1:1 建卡不受这条管。
+     * 这里钉住补上的闸：发起会话是团队会话 → 执行人必须在项目团队里；1:1 建卡不受这条管。
      */
-    experts.hireExpert('lijun');                       // 群外人：李俊没进「通道验收群」
+    experts.hireExpert('lijun');                       // 团队外人：李俊没进「通道验收项目」的团队
     const outsider = store.getPersona('p-expert-lijun');
     const rejected = await post('/api/agent/cards', JSON.stringify(card({
-      title: '派给群外人的卡', status: 'todo', assigneePersonaId: outsider.id, idempotencyKey: 'p2-outsider',
+      title: '派给团队外人的卡', status: 'todo', assigneePersonaId: outsider.id, idempotencyKey: 'p2-outsider',
     })));
-    check('执行人不在群里 → 400 E2059', rejected.status === 400 && rejected.body.code === 'E2059',
+    check('执行人不在团队里 → 400 E2059', rejected.status === 400 && rejected.body.code === 'E2059',
       `${rejected.status} ${rejected.body.code ?? ''} ${String(rejected.body.error ?? '').slice(0, 60)}`);
-    check('错误话术点破「不在群里」并给出群成员名单', /不在发起这场派活的群里/.test(rejected.body.error ?? '') && /嘉辉/.test(rejected.body.error ?? ''),
+    check('错误话术点破「不在项目团队里」并给出成员名单', /不在发起这场派活的项目团队里/.test(rejected.body.error ?? '') && /嘉辉/.test(rejected.body.error ?? ''),
       String(rejected.body.error ?? '').slice(0, 90));
-    // 正向对照：同一条通道、执行人在群里 → 照常建（idea 不派活，冒烟里不起 run）
+    // 正向对照：同一条通道、执行人在团队里 → 照常建（idea 不派活，冒烟里不起 run）
     const insider = await post('/api/agent/cards', JSON.stringify(card({
-      title: '派给群内人的卡', status: 'idea', assigneePersonaId: dev.id, idempotencyKey: 'p2-insider',
+      title: '派给团队内人的卡', status: 'idea', assigneePersonaId: dev.id, idempotencyKey: 'p2-insider',
     })));
-    check('执行人在群里 → 照常 201', insider.status === 201 && !!insider.body.task?.id,
+    check('执行人在团队里 → 照常 201', insider.status === 201 && !!insider.body.task?.id,
       `${insider.status} ${String(insider.body.error ?? '').slice(0, 60)}`);
   }
 

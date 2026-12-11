@@ -5,7 +5,11 @@
  * （`/api/status/*` 那一套随插件一起删了）。这里验的是用户口述的那几件事：
  *   · **PATCH 语义**：只改一项，别的原样留着；
  *   · **说错的当场拒**，而且不写半截；
- *   · **传空 = 真的清掉**（空串 / 空数组）。
+ *   · **传空 = 真的清掉**（空串）。
+ *
+ * 2026-12-11：项目档案里的「项目经理 / 成员」两列已随数据模型收敛删掉
+ * （项目就是一个群 —— 协调人是群助手、成员是群名单）。这里顺带验一句：
+ * PUT 里再带这两个字段不会报错，也不会被存下来。
  *
  * 隔离：临时数据库、临时端口、临时项目目录 —— 不碰 data/ 里的真账。
  * 跑法：node apps/server/src/smoke-project-profile.mjs
@@ -90,30 +94,23 @@ const fetchProject = async (id) => {
 
 try {
   const proj = (await post('/api/projects', { name: '档案项目', root: projRoot })).b?.project;
-  const pm = (await post('/api/personas', { name: '贺韬', role: '项目经理' })).b?.persona;
-  const dev = (await post('/api/personas', { name: '嘉辉', role: '研发' })).b?.persona;
-  const qa = (await post('/api/personas', { name: '杜衡', role: '测试' })).b?.persona;
-  check('造数：项目 + 三个人', !!proj && !!pm && !!dev && !!qa);
+  check('造数：项目', !!proj);
 
-  console.log('\n① 新建时：可空字段都还没填');
+  console.log('\n① 新建时：可空字段都还没填，删掉的两列不再出现');
   const blank = await fetchProject(proj.id);
   check('简介 → null', blank.summary == null, String(blank.summary));
-  check('项目经理 → null', blank.pmPersonaId == null, String(blank.pmPersonaId));
-  check('成员 → 空', !blank.memberPersonaIds || blank.memberPersonaIds === '[]', String(blank.memberPersonaIds));
+  check('已没有「项目经理」这一列', !('pmPersonaId' in blank), Object.keys(blank).join(','));
+  check('已没有「成员」这一列', !('memberPersonaIds' in blank), Object.keys(blank).join(','));
 
   console.log('\n② 填齐之后：接口与列表都拿得到');
   const filled = await put(`/api/projects/${encodeURIComponent(proj.id)}`, {
     summary: '把平台做成一个能自己干活的班底',
-    pmPersonaId: pm.id,
-    memberPersonaIds: [dev.id, qa.id],
     startedAt: '2026-10-10',
     endedAt: '2026-12-31',
   });
   check('PUT 200', filled.status === 200, String(filled.status));
   const saved = filled.b?.project ?? {};
   check('简介存下来了', saved.summary === '把平台做成一个能自己干活的班底', String(saved.summary));
-  check('项目经理存的是员工 id', saved.pmPersonaId === pm.id, String(saved.pmPersonaId));
-  check('成员存成 JSON 数组（按填的顺序）', saved.memberPersonaIds === JSON.stringify([dev.id, qa.id]), String(saved.memberPersonaIds));
 
   const after = await fetchProject(proj.id);
   check('列表里也有简介', after.summary === '把平台做成一个能自己干活的班底', String(after.summary));
@@ -122,31 +119,27 @@ try {
   console.log('\n③ PATCH 语义：只改一项，别的原样');
   const only = await put(`/api/projects/${encodeURIComponent(proj.id)}`, { summary: '改了一句话' });
   check('只改简介 → 200', only.status === 200);
-  check('项目经理没被清掉', only.b?.project?.pmPersonaId === pm.id, String(only.b?.project?.pmPersonaId));
-  check('成员没被清掉', JSON.parse(only.b?.project?.memberPersonaIds || '[]').length === 2);
   check('开始时间没被清掉', only.b?.project?.startedAt === '2026-10-10', String(only.b?.project?.startedAt));
+  check('结束时间没被清掉', only.b?.project?.endedAt === '2026-12-31', String(only.b?.project?.endedAt));
 
   console.log('\n④ 说错的话要当场拒，且不写半截');
-  const ghostPm = await put(`/api/projects/${encodeURIComponent(proj.id)}`, { pmPersonaId: 'p-不存在' });
-  check('选了个不存在的项目经理 → 400 E1080', ghostPm.status === 400 && ghostPm.b?.code === 'E1080', `${ghostPm.status} ${ghostPm.b?.code}`);
-  const ghostMember = await put(`/api/projects/${encodeURIComponent(proj.id)}`, { memberPersonaIds: [dev.id, 'p-不存在'] });
-  check('成员里有人不存在 → 400 E1081', ghostMember.status === 400 && ghostMember.b?.code === 'E1081', `${ghostMember.status} ${ghostMember.b?.code}`);
   const badDate = await put(`/api/projects/${encodeURIComponent(proj.id)}`, { startedAt: '2026/10/10' });
   check('日期格式不对 → 400 E1082', badDate.status === 400 && badDate.b?.code === 'E1082', `${badDate.status} ${badDate.b?.code}`);
   const still = await fetchProject(proj.id);
-  check('被拒的三次都没动数据', still.pmPersonaId === pm.id && still.summary === '改了一句话', `${still.pmPersonaId} / ${still.summary}`);
+  check('被拒的那次没动数据', still.summary === '改了一句话', String(still.summary));
+  // 删掉的两列：带了也不报错，也不会被存下（列已经不存在了）
+  const legacy = await put(`/api/projects/${encodeURIComponent(proj.id)}`, { pmPersonaId: 'p-expert-hetao', memberPersonaIds: ['p-expert-hetao'] });
+  check('带旧字段也照常 200（不再校验）', legacy.status === 200, String(legacy.status));
+  const legacySaved = await fetchProject(proj.id);
+  check('旧字段没被存下来', !('pmPersonaId' in legacySaved) && !('memberPersonaIds' in legacySaved));
 
-  console.log('\n⑤ 清空：传空串 / 空数组就是真的清掉');
+  console.log('\n⑤ 清空：传空串就是真的清掉');
   const cleared = await put(`/api/projects/${encodeURIComponent(proj.id)}`, {
     summary: '',
-    pmPersonaId: '',
-    memberPersonaIds: [],
     endedAt: '',
   });
   const clearedSaved = cleared.b?.project ?? {};
   check('简介清成 null', clearedSaved.summary === null, String(clearedSaved.summary));
-  check('项目经理清成 null', clearedSaved.pmPersonaId === null, String(clearedSaved.pmPersonaId));
-  check('成员清成空数组', clearedSaved.memberPersonaIds === '[]', String(clearedSaved.memberPersonaIds));
   check('结束时间清成 null', clearedSaved.endedAt === null, String(clearedSaved.endedAt));
 } catch (err) {
   console.log('\n跑挂了：' + String(err?.message ?? err));

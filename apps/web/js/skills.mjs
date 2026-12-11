@@ -7,7 +7,7 @@ import { openSettings } from './settings.mjs';
 import { setListTitle } from './flowpages.mjs';
 import { breadcrumb, headRow } from './connectors.mjs';
 import { confirmDo, askCheckbox } from './machine.mjs';
-import { openAddMenu, closeAddMenu, addMenu, renderList, showView, skillAddItems } from './contacts.mjs';
+import { openAddMenu, closeAddMenu, addMenu, renderList, showView, skillAddItems } from './list-pane.mjs';
 import { pickLocalDir, openProjectDetail, openTaskCardDialog, KB_ICON_BACK, KB_ICON_PLUS, TL_ICON_SEARCH } from './projects.mjs';
 /* 手机上的选择一律走任务面板那张全屏选择页（2026-11-06 用户："参考任务面板的新建任务"） */
 import { mbClosePicker, mbOpenPicker } from './chat.mjs';
@@ -716,7 +716,7 @@ export async function renderGitRepos(root = $('pluginView')) {
    *     同一个位置语义：低频、跨清单的入口钉在页底永远看得见；
    *   · 原位换成搜索框（全站共用的 #search，S.filter 已由 app.mjs 的输入委托维护），
    *     按仓库名 / 本地路径过滤，只重画行、不动输入框。
-   * 注意：renderList 的 plugins 分支对本页整栏让位（见 contacts.mjs）——
+   * 注意：renderList 的 plugins 分支对本页整栏让位 ——
    * 不然键入一次 #search，renderList 就把 #listFoot 清一次，按钮闪没。
    */
   const searchBox = $('search').closest('.list-search');
@@ -857,6 +857,10 @@ export async function renderGitRepos(root = $('pluginView')) {
                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
                <span>新建分支…</span>
              </button>
+             <button type="button" class="gr-drop-act" id="grBranchTag" title="给当前提交打 annotated 标签并推到远端">
+               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41 11 3.83A2 2 0 0 0 9.59 3H5a2 2 0 0 0-2 2v4.59A2 2 0 0 0 3.59 11l9.58 9.59a2 2 0 0 0 2.83 0l4.59-4.59a2 2 0 0 0 0-2.83z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>
+               <span>打标签…</span>
+             </button>
            </div>
            <div class="gr-drop-sep"></div>
            <div id="grBranchList" class="gr-br-list"><div class="sk-blank">正在读分支…</div></div>
@@ -920,7 +924,8 @@ export async function renderGitRepos(root = $('pluginView')) {
           提交、推送、切分支都照常。要接 GitHub 上的 PR，用「＋」从账号里加仓库。</div></section>
       </div>`}
        ${ghLinked && st.connected ? `
-       <!-- PR自动化（2026-11-20 用户："自动合并不该藏在设置里，它就是 PR 这条链上的配置"）：
+       <!-- PR巡检（2026-11-20 用户："自动合并不该藏在设置里，它就是 PR 这条链上的配置"；
+            2026-12-11 标题由「PR自动化」改为「PR巡检」）：
             管理员 / 巡检节拍 / 自动合并是「发现 → 审 → 合」三段，收在同一区里。
             但 autoMerge 不是巡检任务的字段 —— 巡检关掉、流程建 PR 时它照样生效，
             所以这里是"同组配置"，不是"从属关系"。
@@ -928,7 +933,7 @@ export async function renderGitRepos(root = $('pluginView')) {
             没连（或仓库根本不是 GitHub 仓库）就不画，只剩上面那张「配置 GitHub 访问令牌」卡。 -->
        <div class="plg-sec" data-gr-tab="pr">
          <div class="plg-sec-head">
-           <label class="plg-sec-title">PR自动化</label>
+           <label class="plg-sec-title">PR巡检</label>
            <button type="button" class="mini auto primary" id="grPatrolRun">立即巡检</button>
          </div>
          <section class="fx" id="grPatrolBody">
@@ -1493,10 +1498,23 @@ export async function renderGitRepos(root = $('pluginView')) {
      * 「分支」列 2026-11-20 撤掉（用户："分支这一栏不要了，直接放到 PR 下面"）：
      * refs 挪进 PR 格、标题下一行，既不占一整列，也不会被截断看不清。
      */
+    /*
+     * 已经建卡在处理（2026-12-11 用户："现在已经建卡处理，期望状态是处理中，处理按钮不显示"）：
+     * 判定在服务端（`taskHandling`）—— 巡检写的「待审」值班卡不算有人修，
+     * 人手点「处理」建的那张卡没到终态才算。
+     * 状态列**跟着卡的状态走**，别拿「处理中」一概而论（2026-12-11 用户实报：
+     * "状态是处理中，任务卡的状态是待验收，这不是有问题吗"）：
+     *   · 卡在待办 / 进行中 → 处理中；卡在待验收 → 待验收（和卡一模一样）；
+     *   · 检查已经全绿 → 还是说「已通过」，不拿卡的状态盖住事实。
+     * 有卡期间「处理」收起来，免得同一条 PR 重复建卡；卡失败/取消后才放出来重来一次。
+     */
+    const handlingOf = (p) => p.taskHandling === true;
     const rowHtml = (p) => {
       const why = blockReason(p);
       const isMine = p.headRef && p.headRef === cur;
       const isTerminal = p.state === 'merged' || p.state === 'closed';
+      const handling = handlingOf(p);
+      const cardReview = String(p.taskStatus ?? '') === 'review';
       return `<div class="gr-pr-tr">
           <div class="gr-pr-c1">
             <div class="gr-pr-title"><b>#${p.number}</b> <a class="gr-pr-title-link" href="${esc(p.url)}"
@@ -1515,14 +1533,19 @@ export async function renderGitRepos(root = $('pluginView')) {
           <div class="gr-pr-who">${esc(p.author || '?')}</div>
           <div class="gr-pr-c4">${isTerminal
             ? (p.state === 'merged' ? '<span class="gr-pr-check ok">已合并</span>' : '<span class="gr-pr-check bad">已关闭</span>')
-            : checkPill(p)}</div>
+            : handling && p.checks?.state !== 'success'
+              ? (cardReview
+                  ? '<span class="gr-pr-check none" title="关联的任务卡在待验收 —— 去卡片里验收或退回；检查全绿后这里会变成已通过">待验收</span>'
+                  : '<span class="gr-pr-check wait" title="已经建卡在处理 —— 卡到终态（完成 / 取消 / 失败）后这里回到检查状态">处理中</span>')
+              : checkPill(p)}</div>
           <div class="gr-pr-c5">
             <!-- 合并按钮钉在最后一列（2026-10-29 用户："按钮放右边"）；
                  检查未通过时左边多一颗「处理」（2026-10-30 用户："加一个处理按钮，点击建卡修复"）——
-                 走同一个 data-pr-gate：点开建卡弹窗（选处理人 → 确定建卡） -->
+                 走同一个 data-pr-gate：点开建卡弹窗（选处理人 → 确定建卡）。
+                 已经有卡在修（handling）就不给这颗钮：一个人正在修，再点只会多建一张卡。 -->
             ${isTerminal
               ? '<span class="gr-pr-done-tag">已了结</span>'
-              : `${p.checks?.state === 'failure'
+              : `${p.checks?.state === 'failure' && !handling
                   ? `<button type="button" class="mini auto" data-pr-gate="${p.number}" title="检查没过 —— 选个处理人，建一张任务卡去修">处理</button>`
                   : ''}
             <button type="button" class="mini auto ${why ? '' : 'primary'}" data-pr-merge="${p.number}"
@@ -1562,30 +1585,23 @@ export async function renderGitRepos(root = $('pluginView')) {
     if (terminalMine && !mine) {
       /*
        * 当前分支的 PR 已经了结（2026-12-10 实报）：以前这里会落到「还没有 PR + 领先 N」，
-       * 让人以为没建过 PR、没合并。现在明确报终态 —— 已合并就写「已合并进 base」，
-       * 已关闭就写「已关闭（未合并）」，都不再给「建 PR」的误导性 CTA。
+       * 让人以为没建过 PR、没合并。现在：已关闭仍明说；**已合并不再补说明**——
+       * 下面 PR 列表里那条自己写着「已合并」，同一件事说两遍是废话（2026-12-11 用户圈掉）。
        *
-       * 但**合并之后又冒出新提交**时不能说「不用再建 PR」（2026-12-10 二次实报）：
-       * 那些提交还没进 base，右上角「建 PR」得能亮。已推送就直接建；没推先把话说明白。
+       * 合并之后又冒出新提交时，那些提交还没进 base，右上角「建 PR」得能亮：
+       * 已推送就直接建；没推的情况弹窗里有现成告警，这里不重复。
        */
       const toBase = terminalMine.baseRef || base;
       const isMerged = terminalMine.state === 'merged';
-      const sameAsBase = state?.ahead === 0;
       const pendingN = pendingCommits.length;
-      const head = `<div class="gr-pr-cta ${isMerged ? 'ok' : 'dim'}">当前分支 <b>${esc(cur)}</b> 的 PR <b>#${terminalMine.number}</b> `;
-      if (isMerged && pendingN > 0) {
-        /* 合并后又有未进 PR 的提交：文案全去掉（提交行自己看得见，按钮就在右上角），
-           只把「建 PR」点亮；没推送 / 没上游的情况，弹窗里有现成的告警，不在这里重复。 */
-        canCreate = true;
+      if (isMerged) {
+        if (pendingN > 0) canCreate = true;
         cta = renderCommitList();
       } else {
-        createWhy = isMerged
-          ? `当前分支的 PR #${terminalMine.number} 已合并进 ${toBase}，不用再建 PR`
-          : `当前分支的 PR #${terminalMine.number} 已关闭（未合并），要重做请从最新 ${toBase} 拉新分支`;
-        const tail = isMerged
-          ? `已合并进 <b>${esc(toBase)}</b>${sameAsBase ? `，与 ${esc(toBase)} 一致（领先 0）` : ''} —— 不用再建 PR`
-          : '已关闭（未合并）—— 如要重做，请从最新 base 拉一条新分支';
-        cta = `${head}${tail}。</div>${renderCommitList()}`;
+        createWhy = `当前分支的 PR #${terminalMine.number} 已关闭（未合并），要重做请从最新 ${toBase} 拉新分支`;
+        cta =
+          `<div class="gr-pr-cta dim">当前分支 <b>${esc(cur)}</b> 的 PR <b>#${terminalMine.number}</b> ` +
+          `已关闭（未合并）—— 如要重做，请从最新 base 拉一条新分支。</div>${renderCommitList()}`;
       }
     } else if (!mine) {
       if (cur && cur !== base) {
@@ -2403,6 +2419,8 @@ export async function renderGitRepos(root = $('pluginView')) {
 
     const nb = $('grBranchNew');
     if (nb) nb.onclick = () => openBranchNewDlg(repo);
+    const tb = $('grBranchTag');
+    if (tb) tb.onclick = () => openTagDlg(repo);
     const sb = $('grBranchSync');
     if (sb) sb.onclick = () => runOp('sync');
   }
@@ -2438,6 +2456,57 @@ export async function renderGitRepos(root = $('pluginView')) {
       try {
         const r = await post(`/api/git/repos/${encodeURIComponent(repo.id)}/branch`, { name });
         toast(`已建并切到 ${r.created}`);
+        dlg.close();
+        await refresh();
+      } catch (err) {
+        go.disabled = false;
+        toast(err.message, 'error');
+      }
+    };
+  }
+
+  /**
+   * 打标签（2026-12-11）：给**当前所在位置**打 annotated tag 并推到远端。
+   * 「提交/推送/建 PR」各有自己的入口，发布点也一样不该藏在流程里 —— 单独一个按钮。
+   * 合并之后打 tag：合并收尾会把工作区切回 base，这时当前提交就是刚合进去的那个。
+   */
+  function openTagDlg(repo) {
+    document.getElementById('grTagDlg')?.close();
+    const dlg = document.createElement('dialog');
+    dlg.id = 'grTagDlg';
+    dlg.innerHTML = `
+      <form method="dialog">
+        <b>打标签</b>
+        <label>标签名</label>
+        <input id="grNewTagName" autocomplete="off" />
+        <label>说明</label>
+        <input id="grNewTagMsg" autocomplete="off" />
+        <div class="gr-cb-hint">会推到远端。合并之后打 tag：先切回 base 分支（合并收尾会自动切回去）。</div>
+        <div class="dlg-actions">
+          <button type="button" value="cancel">取消</button>
+          <button class="primary" id="grNewTagGo">打标签并推送</button>
+        </div>
+      </form>`;
+    document.body.append(dlg);
+    wireDialogHead(dlg.querySelector('form'));
+    dlg.addEventListener('close', () => dlg.remove());
+    dlg.showModal();
+    const inp = $('grNewTagName');
+    inp.focus();
+    inp.select();
+    const msg = $('grNewTagMsg');
+    const go = $('grNewTagGo');
+    go.onclick = async (e) => {
+      e.preventDefault();
+      const name = (inp.value ?? '').trim();
+      if (!name) return toast('先起个标签名', 'error');
+      go.disabled = true;
+      try {
+        const r = await post(`/api/git/repos/${encodeURIComponent(repo.id)}/tags`, {
+          name,
+          message: (msg.value ?? '').trim() || null,
+        });
+        toast(r?.already ? `标签 ${r.tag} 已存在，不用重复打` : `已打标签 ${r?.tag ?? name} 并推送`);
         dlg.close();
         await refresh();
       } catch (err) {
@@ -3816,13 +3885,14 @@ export function schComboItems(f, repos, projects, personas, flows, groups) {
       : [{ id: '', label: '还没有已发布的流程' }];
   }
   if (f.type === 'group') {
-    const ok = (groups ?? [])
-      .map((g) => ({ g, a: (personas ?? []).find((p) => p.id === g.assistantPersonaId) }))
+    // 团队 = 项目（2026-12-11）：`S.teams` 里每一项的 id 就是项目 id，assistantPersonaId 是协调人
+    const ok = (teams ?? [])
+      .map((g) => ({ g, a: (personas ?? []).find((p) => p.id === (g.coordinatorPersonaId ?? g.assistantPersonaId)) }))
       .filter(({ g, a }) => a && personaCan(a, 'team.coordinate') && !g.dissolvedAt)
-      .map(({ g, a }) => ({ id: g.id, label: `${g.title}（群助手 ${a.name}）` }));
+      .map(({ g, a }) => ({ id: g.id, label: `${g.title}（协调人 ${a.name}）` }));
     return ok.length
-      ? [{ id: '', label: f.empty ?? '选一个群' }, ...ok]
-      : [{ id: '', label: '还没有群助手能承接团队协作的群' }];
+      ? [{ id: '', label: f.empty ?? '选一个项目团队' }, ...ok]
+      : [{ id: '', label: '还没有协调人能承接团队协作的项目' }];
   }
   return [{ id: '', label: f.empty ?? '选一个人' }, ...(personas ?? []).map((p) => ({ id: p.id, label: p.name }))];
 }
@@ -4805,13 +4875,13 @@ export async function scheduleDialog(job, opts = {}) {
     };
   }
 
-  // 参数区里的选择（仓库 / 项目 / 选人 / 选群 / 流程）：桌面是 .combo 下拉，手机是一行菜单 + 选择页。
+  // 参数区里的选择（仓库 / 项目 / 选人 / 选团队 / 流程）：桌面是 .combo 下拉，手机是一行菜单 + 选择页。
   // 两边都收在 Map<key, {value()}> 里 —— 读值那段（readSchConfig）不知道这一层差别。
-  const groups = S.groups ?? [];
+  const teams = S.teams ?? [];
   const mountFields = (action) =>
     phone
-      ? mountSchConfigPicks(action, cfg, repos, projects, S.personas ?? [], flows, groups, root)
-      : mountSchConfigCombos(action, cfg, repos, projects, S.personas ?? [], flows, groups);
+      ? mountSchConfigPicks(action, cfg, repos, projects, S.personas ?? [], flows, teams, root)
+      : mountSchConfigCombos(action, cfg, repos, projects, S.personas ?? [], flows, teams);
   let cfgCombos = mountFields(curAction);
   let repeatCombos = phone ? mountSchRepeatPicks(repeat0, job) : mountSchRepeatCombos(repeat0, job);
 

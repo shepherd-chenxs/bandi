@@ -31,7 +31,8 @@ import { ensureCliInstalled } from './cli-install.mjs';
 import * as workflows from './workflows.mjs';
 import * as prReview from './pr-review.mjs';
 import * as prCreate from './pr-create.mjs';
-import * as selfDelivery from './self-delivery.mjs';
+// 打标签动作节点（2026-12-11）：import 即注册 'git-tag'，供模板里显式安排"合并之后打 tag"
+import './git-tag.mjs';
 import { projectTasks, allTasks, personaTasks, createProjectTask, updateProjectTask, startProjectTask, onTaskRunFinished, recoverInterruptedCards, afterMerged, upsertRepoCard, ensureTaskCardForStep } from './project-tasks.mjs';
 import * as git from './git-repos.mjs';
 import * as schedules from './schedules.mjs';
@@ -192,12 +193,11 @@ const routes = {
       }),
       conversations: store.listConversations(),
       /*
-       * 群列表**单独给**（2026-10-20 用户报「通讯录里群也没了」）：
-       * 通讯录的群行以前是从 conversations 里去重推出来的 —— 会话删光，群就凭空消失。
-       * 群是容器，容器列表得有自己的来源，所以这里直接给 groups 表（零段的群也在）。
-       * 消息列表照旧只看 conversations（没会话就没消息，不该占行），两者互不干扰。
+       * **项目团队**（2026-12-11）：群不再独立存在 —— 团队就是项目（成员 + 协调人 + 团队会话）。
+       * 这里给一份「所有项目的团队」投影，供左栏、任务卡的团队选择器、聊天头部使用。
+       * 零成员的也列：没人不代表项目不存在（跟以前零段的群一样，不该凭空消失）。
        */
-      groups: store.listGroups(),
+      teams: store.listProjectTeams(),
       // 被「不显示」收走的会话：**只给聊天记录抽屉用**（2026-10-20 去掉会话归档后）。
       // 不并进 conversations —— 那条是热路径，工作台/通讯录都在吃，混进隐藏的会凭空多出行。
       hiddenConversations: store.listHiddenConversations(),
@@ -417,23 +417,10 @@ const routes = {
     }
   },
 
-  /** 建群：群主是创建人（人），另选一个虚拟人当群助手接没 @ 的话 */
-  'POST /api/groups': async (req, res) => {
-    const body = await readBody(req);
-    const title = String(body.title ?? '').trim();
-    if (!title) return fail(res, 400, 'E1008', '群需要个名字');
-
-    // assistantPersonaId 是正式字段；ownerPersonaId 兼容旧调用
-    const assistantPersonaId = String(body.assistantPersonaId ?? body.ownerPersonaId ?? '');
-    if (!store.getPersona(assistantPersonaId)) return fail(res, 400, 'E1009', '先选一个群助手');
-
-    const memberIds = Array.isArray(body.memberIds) ? body.memberIds.map(String) : [];
-    const valid = memberIds.filter((id) => store.getPersona(id));
-
-    const group = store.createGroup({ title, assistantPersonaId, memberIds: valid });
-    // 同时给 group 和第一段会话：前端要 session id 才能直接进聊天，要 group id 才能开下一段
-    sendJson(res, 201, { group: store.getGroup(group.groupId), conversation: store.getConversation(group.id) });
-  },
+  /*
+   * 2026-12-11：`POST /api/groups` 已撤 —— 群不是独立实体，建团队就是建项目
+   * （`POST /api/projects` 会一起落项目、成员、协调人与第一段团队会话）。
+   */
 
 };
 
@@ -717,8 +704,6 @@ workflows.ensureBuiltInTemplate();
 prReview.ensurePrReviewTemplate();
 // PR 交付流程（2026-10-25）：pr-create.mjs 在 import 时注册动作节点（pr-create），这里保证模板在
 prCreate.ensurePrDeliveryTemplate();
-// 自主交付流程（2026-11-13）：保证内建模板存在并发布，全程无人工拍板节点
-selfDelivery.ensureSelfDeliveryTemplate();
 // **部署即装**（2026-10-22）：不管谁部署、用什么方式起（安装包 / 源码 start.cmd /
 // systemd / 开机自启），服务起来那一刻「bandi」全局命令就在。幂等 —— 装好了什么都不写。
 // 闸门与实现见 cli-install.mjs（BANDI_DATA 显式指定 = 测试/沙箱，默认不动真实用户目录）。

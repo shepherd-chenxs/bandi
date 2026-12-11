@@ -1,11 +1,10 @@
 /* listmenu.mjs —— 列表项右键菜单、会话域的错误人话。
  * 2026-10-22 由 app.js（15537 行单文件）拆出，原生 ESM、无打包器；逻辑逐字搬运。 */
-import { esc, toast } from './shell.mjs';
-import { api, avatarStyle, hhmm, initial, post } from './ui.mjs';
+import { toast } from './shell.mjs';
+import { api, post } from './ui.mjs';
 import { load, setNav } from './state.mjs';
 import { confirmDo } from './machine.mjs';
-import { renderList, showView } from './contacts.mjs';
-import { setListTitle } from './flowpages.mjs';
+import { renderList, showView } from './list-pane.mjs';
 import { chatEmptyHTML, openConversation, setChatHeadEmpty, setComposer } from './chat.mjs';
 import { gidOf } from './groups.mjs';
 import { closeDrawer } from './experts.mjs';
@@ -40,7 +39,7 @@ export const CONV_ERR_ZH = {
   E4002: '这段还在跑，等它跑完或先终止再删',
   // 群会话：群没了 / 群已解散（E2016、E2017 归技能用，别串）
   E2011: '这个群不存在了，已回到消息列表',
-  E2048: '这个群已经不在了，通讯录已刷新',
+  E2048: '这个群已经不在了，列表已刷新',
   E2049: '这个群已经解散了，只能查看聊天记录',
 };
 
@@ -49,68 +48,6 @@ export function toastConvErr(err) {
   const zh = CONV_ERR_ZH[err?.code];
   // 有专属文案 → 「人话（E码）」；没有 → 保持现状（api() 已经 console.error 过完整一行）
   toast(zh ? `${zh}（${err.code}）` : err?.message, 'error');
-}
-
-
-
-/**
- * 「已归档」的会话 = 被收起来的、**员工已经被删掉**的单聊，以及**已经解散**的群。
- *
- * 为什么只认这两类：
- *   · 正常员工的「不显示」是**临时收起来**（还能从对方聊天头部→聊天记录翻回来），
- *     把它也算进「已归档」的话，用户会以为"不显示=归档"——那正是 2026-10-20 被否掉的语义；
- *   · 员工删掉之后，那段会话没有别的入口了（连聊天头部都进不去），所以必须有个地方能看，
- *     否则右键那个「归档」等于"永久消失"，跟文案说的"记录还在"自相矛盾；
- *   · 解散的群同理（2026-10-20 用户要求右键给「归档」）：成员和助手都清了，
- *     "不显示"的语义不成立 —— 归档视图就是它唯一的容身之处。
- */
-export function archivedConvs() {
-  const alive = new Set((S.personas ?? []).map((p) => p.id));
-  return (S.hiddenConversations ?? [])
-    .filter((c) => (c.kind === 'direct' && !alive.has(c.personaId)) || (c.kind === 'group' && c.dissolvedAt))
-    .sort((a, b) => String(b.hiddenAt ?? b.updatedAt).localeCompare(String(a.hiddenAt ?? a.updatedAt)));
-}
-
-
-
-/**
- * 消息列表底部那行「已归档 N」。没有归档就不渲染（返回空串），不占地方。
- *
- * 为什么放在**列表底部**而不是导航里：它是"被收起来的东西"的收件箱，
- * 用得少但需要时得一眼能找到；放导航会把它抬成和「消息」平级的功能。
- */
-export function archivedEntryHTML() {
-  const n = archivedConvs().length;
-  if (!n) return '';
-  return `<div class="arch-entry" id="archEntry" title="删掉员工 / 解散群之后收起来的会话，点开能翻看">
-    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
-         stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M3.5 7.5h17v11.2a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8z" />
-      <path d="M2.6 4.2h18.8v3.3H2.6z" />
-      <path d="M9.4 12h5.2" />
-    </svg>
-    已归档<span class="arch-n">${n}</span>
-  </div>`;
-}
-
-
-
-/**
- * 进入「已归档」子视图：**左栏换成归档列表**（不是抽屉，2026-10-20 用户要求
- * "点击已归档，左侧列表应该改成归档的消息列表，如张三、李四"）。
- *
- * 右侧不动：点左栏那行就在右边打开对话面板（员工已删 → 输入框自动置灰），
- * 头部的「聊天记录」还能把这个人跟自己的全部历史翻出来。
- */
-export function enterArchiveView() {
-  S.archivedView = true;
-  setNav('messages', { keepArchiveView: true }); // 先置位再 setNav：它内部就 renderList
-  // 右边还是上一次的会话也无所谓（归档视图只是"换了份左栏"）；没有任何会话时给句提示
-  if (!S.conversation) {
-    $('chat').innerHTML = chatEmptyHTML('左边选一段已归档的会话');
-    setChatHeadEmpty();
-    setComposer(false);
-  }
 }
 
 
@@ -127,57 +64,6 @@ export function enterArchiveView() {
 export function convDisplayName(c) {
   if (c.personaName) return c.personaName;
   return String(c.title || '').replace(/^和\s*/, '') || '（员工已删）';
-}
-
-
-
-/**
- * 左栏的归档列表。行与消息列表同一套 `.item` 样式（用户要的就是"像张三、李四那样列出来"），
- * 只是副标题换成条数与"员工已删除"，右键菜单只给「删除」。
- */
-export function renderArchiveList() {
-  // 搜索框在左栏顶上，用户一定会往里打字 —— 归档视图也得认它，否则像坏了
-  const q = S.filter.trim().toLowerCase();
-  const rows0 = archivedConvs().filter((c) => !q || String(c.title || '').toLowerCase().includes(q));
-  setListTitle([{ label: '消息', to: 'messages' }, { label: '已归档' }]);
-  $('listAction').classList.add('hidden'); // 这里没有"新建"
-
-  const items = rows0
-    .map((c) => {
-      // 归档里 direct 会话的员工都已经没了：convDisplayName 剥「和 」前缀（跟消息列表同一来源）
-      const title = c.kind === 'group' ? (c.title || '（没有标题）') : convDisplayName(c);
-      const active = S.conversation?.id === c.id;
-      return `<div class="item ${active ? 'active' : ''}" data-conv="${esc(c.id)}">
-        <div class="avatar" ${avatarStyle(title)}>${esc(initial(title))}</div>
-        <div class="who">
-          <div class="line1"><b>${esc(title)}</b><span>${hhmm(c.hiddenAt || c.updatedAt)}</span></div>
-          <div class="line2">${Number(c.messageCount) || 0} 条消息 · ${c.kind === 'group' ? '群已解散' : '员工已删除'}</div>
-        </div>
-      </div>`;
-    })
-    .join('');
-
-  $('listBody').innerHTML =
-    rows0.length
-      ? items
-      : '<div class="empty" style="padding:32px 12px">还没有归档的会话<br />' +
-        '<span class="dim" style="font-size:12px">删掉数字员工、或解散群之后，右键「归档」可以收进来</span></div>';
-
-  $('listBody').querySelectorAll('[data-conv]').forEach((el) => {
-    el.onclick = () => openConversationSafe(el.dataset.conv);
-  });
-  // 「← 返回消息」跟入口在同一个位置（底部固定条）：进出一眼都看得见，不用滚回顶部
-  const foot = $('listFoot');
-  if (foot) {
-    foot.innerHTML = `<div class="arch-entry" id="archBack" title="回到消息列表">
-      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
-           stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M14 6l-6 6 6 6" />
-      </svg>
-      返回消息
-    </div>`;
-    foot.querySelector('#archBack').onclick = () => setNav('messages'); // setNav 默认会清掉 archivedView
-  }
 }
 
 
@@ -294,7 +180,7 @@ export async function removeConversationForever(c) {
     const gid = gidOf(c);
     const hitting =
       wipe === 'group'
-        ? S.conversation?.groupId === gid
+        ? S.conversation?.projectId === gid
         : wipe === 'persona'
           ? S.conversation?.kind === 'direct' && S.conversation?.personaId === c.personaId
           : S.conversation?.id === c.id;
@@ -352,9 +238,10 @@ export async function openConversationSafe(id) {
     closeDrawer();                 // 抽屉里那行已经不存在了（没开就是空操作）
     resetChatPane();               // 右边回空态、收输入区
     await load().catch(() => {});  // 列表刷成**真的**（文案说"已刷新"，界面就得真是新的）
-    // 回列表；顺带把 S.route 清掉（setNav 会置 null），否则刷新时 restorePlace
-    // 还会照着这个死 id 再撞一次 —— 用户会以为"刷新都修不好"
-    setNav('messages');
+    // 回项目页（消息栏 2026-12-10 下线，会话都住在项目页里）；顺带把 S.route 清掉
+    // （setNav 会置 null），否则刷新时 restorePlace 还会照着这个死 id 再撞一次 ——
+    // 用户会以为"刷新都修不好"
+    setNav('projects');
     toastConvErr(err);
   }
 }

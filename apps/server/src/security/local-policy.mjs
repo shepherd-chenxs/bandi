@@ -47,6 +47,10 @@ export const LOCAL_POLICY = [
   { method: 'PUT', path: '/api/local/externals/enabled', principals: ['user'], secret: 'never' },
   { method: 'POST', path: '/api/local/externals/start', principals: ['user'], secret: 'never' },
   { method: 'POST', path: '/api/local/externals/stop', principals: ['user'], secret: 'never' },
+  // 单点登录（2026-12-11）：只换一个管理会话 cookie 回来，密钥不出服务端 —— 与 start/stop 同一档
+  { method: 'GET', path: '/api/local/externals/sso/open', principals: ['user'], secret: 'never' },
+  // 进门链（2026-12-11）：系统浏览器没有班底会话票，先拿 /shell/enter 包好的链接再去 SSO 入口
+  { method: 'POST', path: '/api/local/externals/sso/link', principals: ['user'], secret: 'never' },
   // 移除（2026-12-03）：删的是**程序目录**，数据目录留着 —— 与 start/stop 同一档
   { method: 'POST', path: '/api/local/externals/remove', principals: ['user'], secret: 'never' },
   // 导入本地包（2026-11-29）：body 是 zip 原始字节，id 走 query（见 routes/local.mjs 那条注释）

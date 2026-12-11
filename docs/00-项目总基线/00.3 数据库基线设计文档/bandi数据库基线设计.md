@@ -22,7 +22,7 @@
 | 文件 | `<数据目录>/bandi.db`（＋ `-wal` / `-shm`） | 数据目录默认 `%APPDATA%\bandi`（Windows），可用 `BANDI_DATA` 覆盖 |
 | 日志模式 | `journal_mode = WAL` | 读写分离，写锁只挡毫秒级 |
 | 忙等待 | `busy_timeout = 5000` | 第二个进程偶发开库时不至于立刻 `database is locked` |
-| 结构版本 | `PRAGMA user_version`（当前 `SCHEMA_VERSION = 17`） | 库比程序新 → 拒绝启动；库比程序旧 → 跑幂等迁移后盖新号 |
+| 结构版本 | `PRAGMA user_version`（当前 `SCHEMA_VERSION = 20`） | 库比程序新 → 拒绝启动；库比程序旧 → 跑幂等迁移后盖新号 |
 
 ### 1.2 两条硬规矩
 
@@ -35,10 +35,10 @@
 
 | 域 | 表 | 职责 |
 | :--- | :--- | :--- |
-| 会话与运行 | `personas`、`conversations`、`messages`、`runs`、`run_events`、`thread_members`、`member_sessions`、`persona_skills` | 数字员工、会话、消息、一次 agent 执行及其事件流 |
-| 群 | `groups`、`group_members` | 群是容器，会话是容器里的一段 |
+| 会话与运行 | `personas`、`conversations`、`messages`、`runs`、`run_events`、`member_sessions`、`persona_skills` | 数字员工、会话、消息、一次 agent 执行及其事件流 |
+| 团队 | `project_members` | 项目成员（**团队 = 项目**，成员实时真源；原 `groups` / `group_members` 已退场） |
 | 流程引擎 | `workflow_templates`、`workflow_runs`、`workflow_tasks`、`workflow_steps`（旧） | 模板 → 实例 → 节点任务 |
-| 项目看板 | `projects`、`project_tasks` | 项目、看板卡（含 PR 与 CI 结论） |
+| 项目看板 | `projects`、`project_tasks` | 项目（含协调人）、看板卡（含 PR 与 CI 结论） |
 | 平台事实 | `notices`、`meta`、`schedule_jobs`、`node_tasks` | 信箱、迁移标记位、定时任务、本机安装任务 |
 | 代码托管 | `git_repos` | 仓库身份、值班管理员、合并闸开关 |
 | 身份与审计 | `users`、`user_sessions`、`hub_links`、`security_events`、`security_events_archive` | 账号、会话票、中枢绑定、只追加审计 |
@@ -56,9 +56,9 @@
    ┌───────────────────────┼───────────────────────┴──────────┐
    │                       │                                  │
    ▼                       ▼                                  │
-┌────────────────┐   ┌──────────────┐   N:M               ┌────┴───────────┐
-│ persona_skills │   │ conversations│◄────────────────────┤ thread_members │
-└────────────────┘   └──┬────┬───┬──┘                      └────────────────┘
+┌────────────────┐   ┌──────────────┐
+│ persona_skills │   │ conversations│
+└────────────────┘   └──┬────┬───┬──┘
                         │    │   │                          ┌────────────────┐
             1:N         │    │   │ N:M                      │ member_sessions│
                    ┌────▼─┐  │   └──────────────────────────┤ （每成员每作用域│
@@ -79,14 +79,9 @@
                   │ git_repos  │                                 │ workflow_tasks │
                   └────────────┘                                 └────────────────┘
 
-┌──────────┐ 1:N ┌────────────────┐
-│  groups  ├────►│ conversations  │（conversations.groupId）
-└────┬─────┘     └────────────────┘
-     │ N:M
-     ▼
-┌────────────────┐
-│ group_members  │
-└────────────────┘
+┌──────────┐ 1:N ┌─────────────────┐
+│ projects ├────►│ project_members │（团队 = 项目，成员实时真源）
+└──────────┘     └─────────────────┘
 ```
 
 关系全部是**逻辑外键**（SQLite 未开 `foreign_keys`），靠 store 层保证一致性；
@@ -133,8 +128,8 @@
 | :--- | :--- | :--- | :--- |
 | `id` | TEXT | PK | `c-xxxxxxxx` |
 | `title` | TEXT | NOT NULL | 标题 |
-| `personaId` | TEXT | NOT NULL | 直属员工（群会话为 `''`） |
-| `sessionId` | TEXT | | 1:1 的 CLI 会话 id（群/工单走 `member_sessions`） |
+| `personaId` | TEXT | NOT NULL | 直属员工（团队会话为 `''`） |
+| `sessionId` | TEXT | | 1:1 的 CLI 会话 id（团队/工单走 `member_sessions`） |
 | `status` | TEXT | NOT NULL DEFAULT `pending` | 状态码，词表见 `store/status.mjs` |
 | `createdAt` / `updatedAt` | TEXT | NOT NULL | ISO 时间 |
 
@@ -142,17 +137,18 @@
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
-| `kind` | TEXT DEFAULT `direct` | `direct` 单聊／`group` 群／`exec` 工单 |
-| `groupId` | TEXT | 属于哪个群（NULL＝不是群会话） |
+| `kind` | TEXT DEFAULT `direct` | `direct` 单聊／`group` 团队会话／`exec` 工单 |
 | `ownerUserId` | TEXT | 创建人（人） |
-| `assistantPersonaId` | TEXT | 群助手（agent），没 @ 时找它 |
 | `ownerPersonaId` | TEXT | **历史列**，不再读 |
-| `hiddenAt` | TEXT | 「从列表移除」时间（可恢复） |
-| `dissolvedAt` | TEXT | 群解散时间（语义上结束） |
+| `hiddenAt` | TEXT | 「从列表移除」时间（可恢复）；团队会话是整个团队一起收 |
+| `dissolvedAt` | TEXT | 团队会话结束时间（只读历史；删项目时打上） |
 | `sandbox` | TEXT | 会话级权限覆盖；NULL＝跟随员工 |
 | `model` | TEXT | 会话级模型覆盖 |
 | `execScope` | TEXT | 工单归属：`wf:<实例id>` / `task:<卡id>` |
-| `projectId` | TEXT | 这条工单在哪个项目里干活（项目互斥靠它判） |
+| `projectId` | TEXT | 归属项目；**团队会话的 `projectId` 就是它的团队** |
+
+> 2026-12-11：`conversations.groupId`、`conversations.assistantPersonaId` 两列已删 ——
+> 团队会话靠 `projectId` 认团队，协调人读 `projects.coordinatorPersonaId`，不在会话上留镜像。
 
 ### 3.3 messages —— 消息
 
@@ -197,15 +193,19 @@
 | `evt` | TEXT | NOT NULL | 事件 JSON（统一事件词汇：session/status/thinking/text/tool/error/final） |
 | `at` | TEXT | NOT NULL | |
 
-### 3.6 thread_members —— 会话成员
+### 3.6 project_members —— 项目成员（团队）
+
+2026-12-11（SCHEMA 20）起**群并入项目**：成员是**项目**的属性，也是唯一真源
+（旧 `thread_members` 的会话级快照已删 —— 两处事实必然对不上）。
 
 | 字段 | 类型 | 约束 |
 | :--- | :--- | :--- |
-| `threadId` | TEXT | NOT NULL，联合 PK |
+| `projectId` | TEXT | NOT NULL，联合 PK（= 团队的 id） |
 | `personaId` | TEXT | NOT NULL，联合 PK |
 | `joinedAt` | TEXT | NOT NULL |
 
-1:1 会话不登记（它的成员就是 `conversations.personaId`）。
+团队会话的参与者**实时**读这张表：拉人 / 退人 / 换协调人之后，`dispatch` 与界面看到的
+就是最新的名单，不需要同步任何快照。1:1 会话不登记（它的成员就是 `conversations.personaId`）。
 
 ### 3.7 member_sessions —— 每成员每作用域的 CLI 会话
 
@@ -244,20 +244,18 @@
 | `readAt` | TEXT | | NULL＝未读，左栏徽标数它 |
 | `createdAt` / `updatedAt` | TEXT | NOT NULL | |
 
-### 3.10 groups / group_members —— 群
+### 3.10 群（已退场，2026-12-11）
 
-`groups`：
+`groups` / `group_members` 两张表已随「群并入项目」删除，数据搬进：
 
-| 字段 | 类型 | 约束 | 说明 |
-| :--- | :--- | :--- | :--- |
-| `id` | TEXT | PK | 群 id 沿用历史上那条会话 id |
-| `title` | TEXT | NOT NULL | |
-| `assistantPersonaId` | TEXT | | 群助手 |
-| `projectId` | TEXT | 补列 | 挂在哪个项目上（可空；一项目最多一群，唯一性在路由层挡） |
-| `createdAt` / `updatedAt` | TEXT | NOT NULL | |
-| `dissolvedAt` | TEXT | | 解散时间 |
-
-`group_members`：`(groupId, personaId)` 联合 PK ＋ `joinedAt`。
+| 原 | 现 |
+| :--- | :--- |
+| `groups.id` / `title` | `projects.id` / `name`（有活群没项目的补建项目，id 沿用群 id） |
+| `groups.assistantPersonaId`（群助手） | `projects.coordinatorPersonaId`（协调人） |
+| `groups.projectId` | 不需要 —— 团队就是项目本身 |
+| `groups.dissolvedAt` | 打在各段团队会话的 `conversations.dissolvedAt` 上（只读历史） |
+| `group_members` | `project_members`（见 3.6） |
+| `conversations.groupId` | `conversations.projectId`（团队会话 = `kind='group'` ＋ `projectId`） |
 
 ### 3.11 流程引擎四张表
 
@@ -274,7 +272,6 @@
 | `startNode` | TEXT | 补列 | 显式开始节点 |
 | `publishedAt` | TEXT | 补列 | NULL＝草稿 |
 | `archivedAt` | TEXT | 补列 | 有值＝已归档（模板不删、历史实例保留） |
-| `autonomous` | INTEGER DEFAULT 0 | 补列 | 1＝自主交付（无人工闸，终态自动汇报信箱） |
 
 **workflow_runs**（流程实例）
 
@@ -316,7 +313,8 @@
 
 ### 3.12 projects / project_tasks —— 项目与看板
 
-**projects**：`id`、`name`、`root`、`extraRoots`（JSON）、`createdAt`、`updatedAt`。
+**projects**：`id`、`name`、`root`、`extraRoots`（JSON）、`builtIn`、`summary`、`startedAt`、`endedAt`、
+`coordinatorPersonaId`（**协调人**，原「群助手」）、`createdAt`、`updatedAt`。成员见 `project_members`（3.6）。
 
 **project_tasks** 基础列：`id`、`projectId`、`title`、`description`、`status`、`assigneePersonaId`、
 `conversationId`、`runId`、`createdAt`、`updatedAt`。
@@ -326,7 +324,7 @@
 | 分组 | 字段 |
 | :--- | :--- |
 | 来源 | `source`（`manual`/…）、`sourceKey`、`sourceRunId`、`externalKey` |
-| 协作 | `assigneeGroupId`、`parentTaskId`（协作子卡挂主卡）、`creatorConvId`、`notifiedFor` |
+| 协作 | `assigneeProjectId`（派给哪个项目的团队，原 `assigneeGroupId`）、`parentTaskId`（协作子卡挂主卡）、`creatorConvId`、`notifiedFor` |
 | 人 | `createdBy`（历史）、`createdByUserId`、`assigneeUserId`、`statusByUserId`、`statusAt` |
 | 队列 | `queuedAt` |
 | 流程联动 | `flowTemplateId`、`flowRunId` |
@@ -445,11 +443,16 @@
 | 15 | 2026-11-22 | `runs.claim`（交付落款） |
 | 16 | 2026-11-23 | 新表 `persona_facts` |
 | 17 | 2026-11-24 | `git_repos.requireGate`（合并前等检查的仓库级开关） |
+| 18 | 2026-12-07 | `personas.builtin` 删列，内置员工机制作废 |
+| 19 | 2026-12-11 | `projects` 删 `pmPersonaId` / `memberPersonaIds` 两列（协调人 = 群助手，成员 = 群名单） |
+| 20 | 2026-12-11 | **群并入项目**：新表 `project_members`、`projects.coordinatorPersonaId`；`project_tasks.assigneeGroupId` → `assigneeProjectId`；DROP `groups` / `group_members` / `thread_members` 与 `conversations.groupId` / `conversations.assistantPersonaId` |
+| 21 | 2026-12-11 | **自主交付退场**：删除内建模板 `bandi-self-delivery` 及其实例；DROP `workflow_templates.autonomous`（该机制只服务这条模板） |
 
 ### 5.1 已删除的表
 
 | 表 | 时间 | 原因 |
 | :--- | :--- | :--- |
+| `groups` / `group_members` / `thread_members` | 2026-12-11 | 群并入项目：团队 = 项目，成员改存 `project_members`（实时真源，不再拷会话快照） |
 | `quotas` | 2026-11-16 | 额度功能退场 |
 | `nodes` / `node_tokens` / `node_invites` / `node_jobs` / `node_paths` | 2026-11-09 | 多机节点子系统删除 |
 | `roles` / `role_menus` / `role_permissions` / `user_otp` / `otp_challenges` / `access_tokens` / `refresh_tokens` | 2026-11-07 | 本地账号凭据层退场，账号挪到身份中枢 |

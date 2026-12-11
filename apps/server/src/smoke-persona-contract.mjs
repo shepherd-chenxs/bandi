@@ -306,11 +306,11 @@ try {
   const rows = store.listMyOpenTasks(dev.id, 5);
   check('只列自己的未完卡（排除已完成/已取消/别人的）',
     rows.length === 2 && rows.every((r) => r.title.startsWith('卡')), JSON.stringify(rows.map((r) => r.title)));
-  const g = store.createGroup({ title: '台账群', assistantPersonaId: dev.id });
-  // createGroup 返回的是群的**会话行**（建群顺手建一段群会话）；群本身的 id 在 groupId
-  store.createProjectTask({ projectId: proj.id, title: '团队卡', status: 'todo', assigneeGroupId: g.groupId });
+  const g = store.createProjectWithTeam({ name: '台账团队', root: tmp, coordinatorPersonaId: dev.id });
+  // createProjectWithTeam 返回 { project, team, conversation }；团队 id 就是项目 id
+  store.createProjectTask({ projectId: proj.id, title: '团队卡', status: 'todo', assigneeProjectId: g.project.id });
   const rows2 = store.listMyOpenTasks(dev.id, 5);
-  check('群助手看得到自己群的团队卡', rows2.some((r) => r.title === '团队卡'), JSON.stringify(rows2.map((r) => r.title)));
+  check('协调人看得到自己团队的团队卡', rows2.some((r) => r.title === '团队卡'), JSON.stringify(rows2.map((r) => r.title)));
   const ledger = dispatch.taskContractBlock({ tasks: rows2 });
   check('任务台账进了合同（卡号 / 标题 / 状态）',
     /你的任务台账/.test(ledger) && /团队卡/.test(ledger) && /待办/.test(ledger) && /pt-/.test(ledger));

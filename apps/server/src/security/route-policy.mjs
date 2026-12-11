@@ -78,6 +78,8 @@ export const ROUTES = [
   { id: 'local.externals.enabled', m: ['PUT'], path: p('/api/local/externals/enabled'), auth: 'local' },
   { id: 'local.externals.start', m: ['POST'], path: p('/api/local/externals/start'), auth: 'local' },
   { id: 'local.externals.stop', m: ['POST'], path: p('/api/local/externals/stop'), auth: 'local' },
+  { id: 'local.externals.sso', m: ['GET'], path: p('/api/local/externals/sso/open'), auth: 'local', note: '外部件单点登录（词元驿站）：302 + Set-Cookie 种管理会话，再跳它的控制台' },
+  { id: 'local.externals.ssoLink', m: ['POST'], path: p('/api/local/externals/sso/link'), auth: 'local', note: '把 SSO 入口包成 /shell/enter 进门链（系统浏览器没有班底会话票）' },
   // 移除（2026-12-03）：删程序目录、留数据目录；id 同样走 body
   { id: 'local.externals.remove', m: ['POST', 'DELETE'], path: p('/api/local/externals/remove'), auth: 'local' },
   // 导入本地包（2026-11-29）：body 是 zip 原始字节，id 走 query —— 所以登记路径不带参数
@@ -143,7 +145,7 @@ export const ROUTES = [
     note: '手机建卡（2026-11-03 实机放开）："人不在电脑前想起一件事要派下去"是手机端核心场景，绑人后建卡署名走 actorUser=归属人。只开**建**——删卡/改归属留在桌面；PATCH 的 {status, note} 字段级闸仍在 project.mjs' },
   { id: 'persona.detail', m: ['GET'], path: p('/api/personas', id1), auth: 'session' },
   { id: 'persona.tasks', m: ['GET'], path: p('/api/personas', id1, 'tasks'), auth: 'session', run: true, call: 'GET /api/personas/{id}/tasks', note: '运行钥匙可读（秘书台账：单个人手上的活）' },
-  { id: 'group.detail', m: ['GET'], path: p('/api/groups', id1), auth: 'session' },
+  { id: 'project.team', m: ['GET'], path: p('/api/projects', id1, 'team'), auth: 'session' },
   { id: 'run.abort', m: ['POST'], path: p('/api/runs', id1, 'abort'), auth: 'session', note: '能派不能停 = 会话永远「正在输入」' },
 
   /* --------------------------------------- 需要权限（role_permissions 可扩） */
@@ -175,16 +177,16 @@ export const ROUTES = [
   { id: 'persona.facts', m: ['GET', 'DELETE'], path: p('/api/personas', id1, 'facts'), auth: 'session', run: true, call: 'GET /api/personas/{id}/facts', note: '运行钥匙只读：平台从跑通轮次里抽出的验证命令/常改文件；?all=1 才清空' },
   { id: 'persona.fact.one', m: ['DELETE'], path: p('/api/personas', id1, 'facts', id1), auth: 'session' },
   { id: 'persona.feishu', m: ['GET', 'PUT', 'POST'], path: p('/api/personas', id1, 'feishu(?:/test|/start|/stop)?'), auth: 'session' },
-  { id: 'group.create', m: ['POST'], path: p('/api/groups'), auth: 'session',
-    note: '手机建群（2026-11-05 实机：E4033，与 conv.create 同一个坑——路由没打 device 标）。只开**建**：改名/解散/换群助手/踢人仍是桌面的事' },
-  { id: 'group.update', m: ['PATCH', 'PUT'], path: p('/api/groups', id1), auth: 'session' },
-  { id: 'group.delete', m: ['DELETE'], path: p('/api/groups', id1), auth: 'session' },
-  { id: 'group.sessions', m: ['POST'], path: p('/api/groups', id1, 'sessions'), auth: 'session',
-    note: '手机进群聊天要用（2026-11-05）：群是"一次任务一段"，没有可复用的空会话时前端会落一段新的（groups.mjs）；不开 device 手机上"点群进详情再进聊天"就 E4033' },
-  { id: 'group.members', m: ['POST'], path: p('/api/groups', id1, 'members'), auth: 'session',
-    note: '手机建完群选人拉进来要用（2026-11-05 实机又 E4033）：建群时只勾了一部分人，事后补拉是同一动作的后半截；踢人（group.member.one）仍留桌面' },
-  { id: 'group.member.one', m: ['DELETE'], path: p('/api/groups', id1, 'members', id1), auth: 'session' },
   { id: 'project.create', m: ['POST'], path: p('/api/projects'), auth: 'session' },
+  /*
+   * 项目团队（2026-12-11）：原 `/api/groups/*` 并入项目 —— 群不再是独立实体，
+   * 路径参数就是项目 id。手机的三个既有场景（进团队聊天 / 事后拉人 / 建完选人）原样保留。
+   */
+  { id: 'project.sessions', m: ['POST'], path: p('/api/projects', id1, 'sessions'), auth: 'session',
+    note: '手机进团队聊天要用（2026-11-05）：一个团队"一次任务一段"，没有可复用的空会话时前端会落一段新的；不开就 E4033' },
+  { id: 'project.members', m: ['POST'], path: p('/api/projects', id1, 'members'), auth: 'session',
+    note: '手机建完项目选人拉进来要用（2026-11-05 实机 E4033）；踢人（project.member.one）仍留桌面' },
+  { id: 'project.member.one', m: ['DELETE'], path: p('/api/projects', id1, 'members', id1), auth: 'session' },
   // 项目主页聚合（2026-12-04）：任务统计 + 最近 5 张卡 + 流程实例 + 群 + 定时任务，一次请求画完。
   // 只读；`/tasks` 那口一个字节没动，看板仍在吃它。
   { id: 'project.overview', m: ['GET'], path: p('/api/projects', id1, 'overview'), auth: 'session',
@@ -253,6 +255,7 @@ export const ROUTES = [
   { id: 'git.repo.suggestCommit', m: ['POST'], path: p('/api/git/repos', id1, 'suggest-commit'), auth: 'session' },
   { id: 'git.repo.suggestPr', m: ['POST'], path: p('/api/git/repos', id1, 'suggest-pr'), auth: 'session' },
   { id: 'git.repo.push', m: ['POST'], path: p('/api/git/repos', id1, 'push'), auth: 'session' },
+  { id: 'git.repo.tag', m: ['POST'], path: p('/api/git/repos', id1, 'tags'), auth: 'session', note: '打标签并推送（E1116）；流程里的 git-tag 动作节点也走它' },
   { id: 'git.repo.fetch', m: ['POST'], path: p('/api/git/repos', id1, 'fetch'), auth: 'session' },
   { id: 'git.repo.sync', m: ['POST'], path: p('/api/git/repos', id1, 'sync'), auth: 'session' },
   { id: 'git.repo.back', m: ['POST'], path: p('/api/git/repos', id1, 'back'), auth: 'session' },

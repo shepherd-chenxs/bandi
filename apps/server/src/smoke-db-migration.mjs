@@ -132,7 +132,7 @@ try {
   // 直接按各表必填列插，保持简单明了
   pre2.prepare('INSERT INTO conversations (id, title, personaId, createdAt, updatedAt, kind) VALUES (?, ?, ?, ?, ?, ?)').run('c1', `${OLD}「班底」项目并排查设计漏洞`, '', TT, TT, 'group');
   pre2.prepare('INSERT INTO conversations (id, title, personaId, createdAt, updatedAt, kind) VALUES (?, ?, ?, ?, ?, ?)').run('c2', '自主交付（另一个括号不该动）项目', '', TT, TT, 'group'); // 不同文案，必须原样
-  pre2.prepare('INSERT INTO workflow_runs (id, templateId, title, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)').run('w1', 'bandi-self-delivery', `${OLD}「班底」项目`, TT, TT);
+  pre2.prepare('INSERT INTO workflow_runs (id, templateId, title, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)').run('w1', 'bandi-delivery', `${OLD}「班底」项目`, TT, TT);
   pre2.prepare('INSERT INTO project_tasks (id, projectId, title, status, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)').run('p1', 'pj-x', `任务 · ${OLD} · 设计评审`, 'todo', TT, TT);
   pre2.prepare('INSERT INTO notices (id, kind, title, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)').run('n1', 'workflow.delivery.report', `流程 · ${OLD}`, TT, TT);
   pre2.close();

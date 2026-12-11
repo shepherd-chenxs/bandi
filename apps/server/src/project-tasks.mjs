@@ -287,7 +287,7 @@ function manualRows(t) {
    * 团队协作（2026-11-09）：卡派给一个**群**办，协调人 = 群上的群助手（现读，不落卡）。
    * 看板行的执行人格写「团队协作 · 群名」，筛选值带 `g:` 前缀（人 `u:` / 员工 `p-` 系都不撞）。
    */
-  const group = t.assigneeGroupId ? store.getGroup(t.assigneeGroupId) : null;
+  const group = t.assigneeProjectId ? store.getProjectTeam(t.assigneeProjectId) : null;
   const assistant = group?.assistantPersonaId ? store.getPersona(group.assistantPersonaId) : null;
   // 协作子卡：挂在哪张主卡下（只一层；子卡不会再拆）
   const parent = t.parentTaskId ? store.getProjectTask(t.parentTaskId) : null;
@@ -678,22 +678,22 @@ function startCardFlow(cardId) {
  */
 
 /**
- * **团队协作的建卡预检**（2026-11-09 用户定）：群在、群助手在、群助手是**项目经理岗**、群助手在群里。
+ * **团队协作的建卡预检**（2026-11-09 用户定）：项目在、协调人在、协调人是**项目经理岗**、协调人在成员里。
  *
  * 建卡 / 改派 / 派发三处共用这一份判据（别各写一份）。执行时 `startCardInGroup` 还会再读一次 ——
- * 群助手可能被换人/退群，那时要在执行那一刻拒绝，而不是拿建卡时的结论硬跑。
- * 卡上**不记协调人**：协调人就是"此刻这个群的群助手"，现读现用。
+ * 协调人可能被换人/退组，那时要在执行那一刻拒绝，而不是拿建卡时的结论硬跑。
+ * 卡上**不记协调人**：协调人就是"此刻这个项目的协调人"，现读现用。
  */
-export function assertTeamGroup(groupId) {
-  const group = store.getGroup(String(groupId));
-  if (!group || group.dissolvedAt) throw new Error('选的那个群已经不在了');
-  const assistant = group.assistantPersonaId ? store.getPersona(group.assistantPersonaId) : null;
-  if (!assistant) throw new Error('这个群没有群助手 —— 团队协作要有群助手承接；先去群设置里指定一个');
+export function assertTeamGroup(projectId) {
+  const team = store.getProjectTeam(String(projectId));
+  if (!team) throw new Error('选的那个项目团队已经不在了');
+  const assistant = team.assistantPersonaId ? store.getPersona(team.assistantPersonaId) : null;
+  if (!assistant) throw new Error('这个项目没有协调人 —— 团队协作要有协调人承接；先去项目设置里指定一个');
   if (!can(assistant, 'team.coordinate')) {
-    throw new Error(`这个群的群助手岗位是「${roleNameOf(assistant.roleKey) ?? '未设岗位'}」，不能承接团队协作卡 —— 团队协作要有「承接团队卡」权限的人当群助手，先去群设置里换一个`);
+    throw new Error(`这个项目的协调人岗位是「${roleNameOf(assistant.roleKey) ?? '未设岗位'}」，不能承接团队协作卡 —— 协调人要有「承接团队卡」权限，先去项目设置里换一个`);
   }
-  if (!group.members.some((m) => m.personaId === assistant.id)) throw new Error('这个群的群助手已经不在群成员里了');
-  return group;
+  if (!team.members.some((m) => m.personaId === assistant.id)) throw new Error('这个项目的协调人已经不在项目成员里了');
+  return team;
 }
 
 export function createProjectTask(project, {
@@ -725,14 +725,14 @@ export function createProjectTask(project, {
    * 派发 / 子卡授权 / 回执每次都现读群助手，换人自动跟随。
    * 与 personaId / assigneeUserId / flowTemplateId 互斥（执行方式只能选一个）。
    */
-  assigneeGroupId = null,
+  assigneeProjectId = null,
   // 协作子卡：挂在哪张主卡下（必须是一张团队协作的主卡；只允许一层，子卡不能再拆）
   parentTaskId = null,
 } = {}) {
   const name = String(title ?? '').trim();
   if (!name) throw new Error('任务得有标题');
   const st = MANUAL_STATUSES.has(status) ? status : 'todo';
-  if (assigneeGroupId && (personaId || flowTemplateId || assigneeUserId)) {
+  if (assigneeProjectId && (personaId || flowTemplateId || assigneeUserId)) {
     throw new Error('执行方式只能选一个：派给数字员工、派给真人、由流程执行，或者派给一个群（团队协作）');
   }
   if (personaId && flowTemplateId) throw new Error('执行方式只能选一个：派给人，或者由流程执行');
@@ -748,7 +748,7 @@ export function createProjectTask(project, {
    * 执行时还会**再读一次**（群助手可能被换）—— 这里先挡掉"建出来注定派不出去"的卡。
    */
   let group = null;
-  if (assigneeGroupId) group = assertTeamGroup(assigneeGroupId);
+  if (assigneeProjectId) group = assertTeamGroup(assigneeProjectId);
   /*
    * 协作子卡（2026-11-09）：数据层不变式 —— 挂团队协作主卡、同项目、同群、只一层、必须派人。
    * "是不是本群**当前**群助手"这条权限校验在 agent-cards 那条口（它才知道请求人是谁）。
@@ -758,11 +758,11 @@ export function createProjectTask(project, {
     parent = store.getProjectTask(String(parentTaskId));
     if (!parent) throw new Error('要挂的主卡不在了');
     if (parent.projectId !== project.id) throw new Error('协作子卡必须和主卡在同一个项目');
-    if (!parent.assigneeGroupId) throw new Error('这张主卡不是团队协作模式（没派给群），不能拆子卡');
+    if (!parent.assigneeProjectId) throw new Error('这张主卡不是团队协作模式（没派给群），不能拆子卡');
     if (parent.parentTaskId) throw new Error('子卡不能再拆子卡（只允许一层）');
-    if (assigneeGroupId) throw new Error('协作子卡派给具体的人，不再派给群');
+    if (assigneeProjectId) throw new Error('协作子卡派给具体的人，不再派给群');
     if (!personaId) throw new Error('协作子卡要指定执行人（派给群里的人）');
-    const pg = store.getGroup(parent.assigneeGroupId);
+    const pg = store.getProjectTeam(parent.assigneeProjectId);
     if (!pg?.members?.some((m) => m.personaId === personaId)) throw new Error('子卡的执行人不在主卡那个群里');
   }
 
@@ -785,7 +785,7 @@ export function createProjectTask(project, {
     // 来源（2026-11-11）：补记卡标 backfill；不传走 store 默认 'manual'
     ...(source ? { source } : {}),
     // 团队协作 / 协作子卡（2026-11-09）
-    assigneeGroupId: group?.id ?? null,
+    assigneeProjectId: group?.id ?? null,
     parentTaskId: parent?.id ?? null,
   });
 
@@ -851,7 +851,7 @@ const PACE_BLOCK = [
  * 群助手正忙/会话被占用时不硬塞：卡退回「待办」+ 排队标记，30 秒节拍重试（同直接派活）。
  */
 function startCardInGroup(row, project) {
-  const group = store.getGroup(row.assigneeGroupId);
+  const group = store.getProjectTeam(row.assigneeProjectId);
   if (!group || group.dissolvedAt) throw new Error('这张卡挂的群已经不在了');
   const assistant = group.assistantPersonaId ? store.getPersona(group.assistantPersonaId) : null;
   if (!assistant) throw new Error('这个群没有群助手 —— 团队协作要群助手承接；先去群设置里指定一个');
@@ -860,7 +860,7 @@ function startCardInGroup(row, project) {
   }
   if (!group.members?.some((m) => m.personaId === assistant.id)) throw new Error('这个群的群助手已经不在群里了');
   // 落到这个群**最新的一段会话**（一段没有就开一段）：派活票与唤醒都进群聊，雇主看得见
-  const session = store.listGroupSessions(group.id)[0] ?? store.createGroupSession(group.id);
+  const session = store.listProjectSessions(group.id)[0] ?? store.createTeamConversation(group.id);
   if (!session) throw new Error('这个群的会话开不出来');
   const text = [
     `【任务 · ${project.name || project.id}】${row.title}（${row.id}）`,
@@ -946,7 +946,7 @@ export function startProjectTask(id, { allowIdea = false } = {}) {
    * **团队协作（派给群）**（2026-11-09）：不落执行人 1:1 工单会话，派进群、由群助手承接。
    * 群助手**现读**（执行时动态取，见 startCardInGroup 的注释），所以这里先判状态闸。
    */
-  if (row.assigneeGroupId) {
+  if (row.assigneeProjectId) {
     if (!allowIdea && row.status === 'idea') throw new Error('「想法」还没决定要不要做，先挪到「待办」再开始');
     if (cardStillRunning(row)) throw new Error('这张卡已经在跑了');
     return startCardInGroup(row, project);
@@ -1482,11 +1482,11 @@ function conversationOfPersona(personaId) {
 function notifyParentCoordinator(task, why) {
   if (task.notifiedFor === task.status) return;
   const parent = store.getProjectTask(task.parentTaskId);
-  if (!parent?.assigneeGroupId) return;
-  const group = store.getGroup(parent.assigneeGroupId);
+  if (!parent?.assigneeProjectId) return;
+  const group = store.getProjectTeam(parent.assigneeProjectId);
   const assistant = group?.assistantPersonaId ? store.getPersona(group.assistantPersonaId) : null;
   if (!assistant) return;
-  const session = store.listGroupSessions(group.id)[0] ?? null;
+  const session = store.listProjectSessions(group.id)[0] ?? null;
   if (!session) return;
   const assignee = task.assigneePersonaId ? store.getPersona(task.assigneePersonaId) : null;
   store.addMessage({
@@ -1524,8 +1524,12 @@ function notifyCardOwner(task, why) {
   if (task.parentTaskId) return notifyParentCoordinator(task, why);
   if (task.notifiedFor === task.status) return; // 这个状态已经报过
   if (task.createdBy === task.assigneePersonaId) return; // 自己派的活自己干，不用自己通知自己
-  const project = store.getProject(task.projectId);
-  const targetId = task.createdBy || project?.pmPersonaId || null;
+  /*
+   * 找谁回执：建卡人 → 这个项目的**群助手**（2026-12-11）。
+   * 以前退到 `projects.pmPersonaId`，但那列已随「项目档案」一起删掉 ——
+   * 项目就是群，协调人本来就是群助手（`groups.assistantPersonaId`），现读即可。
+   */
+  const targetId = task.createdBy || store.getProject(task.projectId)?.coordinatorPersonaId || null;
   if (!targetId || targetId === task.assigneePersonaId) return;
   const persona = store.getPersona(targetId);
   if (!persona) return;
@@ -1695,26 +1699,26 @@ export function updateProjectTask(id, fields = {}, { autoStart = true, actorUser
     // 执行人一格二选一（2026-10-31）：选了员工就清掉真人，别让一张卡挂着两个执行人；
     // 2026-11-09 起还可能是"从团队协作改回派人" —— 群那格也一并清掉（清成未分配同理）
     if (patch.assigneePersonaId) patch.assigneeUserId = null;
-    patch.assigneeGroupId = null;
+    patch.assigneeProjectId = null;
   }
   if (fields.assigneeUserId !== undefined) {
     // 派给真人 = 只挂名（不起会话、不派活）；与员工执行人互斥
     if (fields.assigneeUserId && !store.getUser(fields.assigneeUserId)) throw new Error('选的这个真人不在了');
     patch.assigneeUserId = fields.assigneeUserId || null;
     if (patch.assigneeUserId) patch.assigneePersonaId = null;
-    patch.assigneeGroupId = null;
+    patch.assigneeProjectId = null;
   }
   /*
    * 团队协作（2026-11-09）：改派给群 / 改回给人。执行方式一格三选一，别同时给两种
    * （不然一张卡既有人又有群，派发时会两套逻辑各跑一遍）。
    */
-  if (fields.assigneeGroupId !== undefined) {
+  if (fields.assigneeProjectId !== undefined) {
     if (fields.personaId !== undefined || fields.assigneeUserId !== undefined) {
       throw new Error('执行方式只能选一个：派给人，或者派给群（团队协作），别同时给');
     }
-    const gid = fields.assigneeGroupId ? String(fields.assigneeGroupId) : null;
+    const gid = fields.assigneeProjectId ? String(fields.assigneeProjectId) : null;
     if (gid) assertTeamGroup(gid);
-    patch.assigneeGroupId = gid;
+    patch.assigneeProjectId = gid;
     if (gid) {
       patch.assigneePersonaId = null;
       patch.assigneeUserId = null;
@@ -1726,7 +1730,7 @@ export function updateProjectTask(id, fields = {}, { autoStart = true, actorUser
    * 推进去实例页点通过/驳回/终止；看板上这张卡也不给拖 —— 两本账各写一份就会互相覆盖。
    * 卡本身还是"这件事的说明"：标题、描述照常能改。
    */
-  if (cur.flowRunId && (patch.status !== undefined || fields.personaId !== undefined || fields.assigneeUserId !== undefined || fields.assigneeGroupId !== undefined)) {
+  if (cur.flowRunId && (patch.status !== undefined || fields.personaId !== undefined || fields.assigneeUserId !== undefined || fields.assigneeProjectId !== undefined)) {
     throw new Error('这张卡由流程执行 —— 状态/执行人跟着流程走，去流程实例里推进或终止');
   }
   /*
@@ -1737,12 +1741,12 @@ export function updateProjectTask(id, fields = {}, { autoStart = true, actorUser
    */
   if (
     String(cur.sourceKey ?? '').startsWith('flow:') &&
-    (patch.status !== undefined || fields.personaId !== undefined || fields.assigneeUserId !== undefined || fields.assigneeGroupId !== undefined)
+    (patch.status !== undefined || fields.personaId !== undefined || fields.assigneeUserId !== undefined || fields.assigneeProjectId !== undefined)
   ) {
     throw new Error('这张卡是流程某一步的档案 —— 状态/执行人跟着流程走，去流程实例里推进或重跑');
   }
   // 已经选了流程、还没发起的卡也不能改派给人（员工或真人一样）：执行方式在建卡时就定了，要换就删了重建
-  if (cur.flowTemplateId && !cur.flowRunId && (fields.personaId !== undefined || fields.assigneeUserId !== undefined || fields.assigneeGroupId !== undefined)) {
+  if (cur.flowTemplateId && !cur.flowRunId && (fields.personaId !== undefined || fields.assigneeUserId !== undefined || fields.assigneeProjectId !== undefined)) {
     throw new Error('这张卡已经选了由流程执行 —— 要改回派人，删掉这张卡重新建');
   }
 
@@ -1769,7 +1773,7 @@ export function updateProjectTask(id, fields = {}, { autoStart = true, actorUser
   const toDoing = autoStart && patch.status === 'doing' && cur.status !== 'doing';
   const whoId = patch.assigneePersonaId !== undefined ? patch.assigneePersonaId : cur.assigneePersonaId;
   // 团队协作的卡没有 assigneePersonaId —— "拖进进行中 = 开工"这条同样适用（派进群）
-  const groupId = patch.assigneeGroupId !== undefined ? patch.assigneeGroupId : cur.assigneeGroupId;
+  const groupId = patch.assigneeProjectId !== undefined ? patch.assigneeProjectId : cur.assigneeProjectId;
   if (toDoing && (whoId || groupId)) {
     delete patch.status; // 状态交给 startProjectTask 一起落（进行中 + runId）
     // 归因同上撤掉：这一下是"开工"，状态由 startProjectTask 写，不算人改状态
@@ -1799,7 +1803,7 @@ export function updateProjectTask(id, fields = {}, { autoStart = true, actorUser
     (patch.status === 'todo' && cur.status !== 'todo' && cur.status !== 'doing') ||
     (cur.status === 'todo' && (
       (patch.assigneePersonaId !== undefined && !!patch.assigneePersonaId && patch.assigneePersonaId !== cur.assigneePersonaId) ||
-      (patch.assigneeGroupId !== undefined && !!patch.assigneeGroupId && patch.assigneeGroupId !== cur.assigneeGroupId)
+      (patch.assigneeProjectId !== undefined && !!patch.assigneeProjectId && patch.assigneeProjectId !== cur.assigneeProjectId)
     ))
   );
   if (becameTodo) {

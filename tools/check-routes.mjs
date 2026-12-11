@@ -43,8 +43,22 @@ const produced = new Set(used);
 
 // 一级栏：由 setNav 兜底，不需要入口函数里 setRoute
 const NAV_ONLY = new Set(['messages', 'contacts']);
-// 转发条目机制：接住旧存档的 view 转发到现行页面（2026-11-07 collab 退场后暂无成员）。
+// 转发条目机制：接住旧存档的 view 转发到现行页面（见下面 LEGACY_ROUTES 的解析）。
 const FORWARD_ONLY = new Set();
+
+/*
+ * 旧入口（2026-12-11）：`conversation` / `persona` / `group` 这些 view 仍然会被
+ * `setRoute` 记录下来（聊天面板、员工详情的调用点还在），但刷新恢复时不走 ROUTES，
+ * 而是由 shell.mjs 的 `LEGACY_ROUTES` 一行转发到现行页面 —— 所以**不要求在 ROUTES 里登记**。
+ * 这里把那张表的键读出来，免得工具还按"没登记就是漏了"报假警。
+ */
+const LEGACY_BEGIN = 'const LEGACY_ROUTES = {';
+const legacyAt = src.indexOf(LEGACY_BEGIN);
+if (legacyAt >= 0) {
+  const legacyEnd = src.indexOf('\n};', legacyAt);
+  const block = src.slice(legacyAt + LEGACY_BEGIN.length, legacyEnd);
+  for (const m of block.matchAll(/^\s{2}([A-Za-z][\w]*)\s*:/gm)) FORWARD_ONLY.add(m[1]);
+}
 
 let failed = 0;
 const bad = (msg) => {
@@ -70,6 +84,7 @@ if (!src.includes('.then(() => restorePlace())')) bad('启动处没有调 restor
 if (!registered.length) bad('ROUTES 表是空的');
 
 for (const v of produced) {
+  if (NAV_ONLY.has(v) || FORWARD_ONLY.has(v)) continue;
   if (!registered.includes(v)) bad(`setRoute('${v}') —— ROUTES 里没有登记，刷新恢复时打不开`);
 }
 for (const v of registered) {
