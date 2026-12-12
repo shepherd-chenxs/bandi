@@ -2229,22 +2229,35 @@ export async function workState(row, { fetch = false } = {}) {
    * 上游（`@{u}`）与"已提交、还没推送"的计数（2026-10-27 用户实报：提交完没推，界面看不出来）。
    *
    * 和上面的 `ahead` **不是一回事**：ahead 是"领先 base 几条"，已经推过的分支照样算领先；
-   * 这里要的是"本地有多少提交到不了上游" —— 只有 `@{u}..HEAD` 才是真没推的。
-   * `upstream` 为 null = 没设上游（新分支还没推过，或远端分支被删了）；界面据此说"还没推到远端"。
+   * 这里要的是"本地有多少提交到不了上游" —— 只有 `上游..HEAD` 才是真没推的。
+   * `upstream` 为 null = 既没设追踪、远端也没有同名分支（新分支还没推过，或远端分支被删了）；
+   * 界面据此说"还没推到远端"。
    */
-  let upstream = null;
+  let upstream = up.code === 0 && up.out ? up.out : null;
+  /*
+   * 分支在远端存在、但本地没设追踪（2026-12-12 用户实报："待建 PR 1 条提交，建 PR 不可点，
+   * 推送区又说没有需要推送的"）：`@{u}` 查不到不代表没推过 —— 员工/脚本常用
+   * `git push origin HEAD:refs/heads/<branch>` 推送（不设上游），别的机器 fetch 后本地
+   * 新建同名分支也不会自动追踪。此时提交明明在远端，界面却一直卡在"先推送"，建 PR
+   * 也会被服务端的同一个条件拒掉。这里退一步：本地有 `origin/<branch>` 就按它认上游。
+   * 远端已删但本地 ref 还在的过期情况与 `@{u}` 一样，靠刷新/fetch 收敛。
+   */
+  if (!upstream && branch) {
+    const guess = `origin/${branch}`;
+    const probe = await gitIn(cwd, ['rev-parse', '--verify', '--quiet', `refs/remotes/${guess}`]);
+    if (probe.code === 0 && probe.out) upstream = guess;
+  }
   let unpushed = null;
   let unpulled = null;
   let unpushedCommits = [];
-  if (up.code === 0 && up.out) {
-    upstream = up.out;
+  if (upstream) {
     // 三层里的第三层：两个计数 + 推送清单，三个一起发
     const [a, b, ul] = await Promise.all([
-      gitIn(cwd, ['rev-list', '--count', '@{u}..HEAD']),
-      gitIn(cwd, ['rev-list', '--count', 'HEAD..@{u}']),
+      gitIn(cwd, ['rev-list', '--count', `${upstream}..HEAD`]),
+      gitIn(cwd, ['rev-list', '--count', `HEAD..${upstream}`]),
       // 推送区要展示的清单（2026-10-29 用户："提交下面加一个推送区，展示没有推送的提交"）：
       // 跟「历史」卡同款格式（sha / 作者 / 时间 / 说明），上限 20 条，多出来的只报数
-      gitIn(cwd, ['log', '--max-count=20', '--date=iso-local', '--pretty=format:%h%x09%an%x09%ad%x09%s', '@{u}..HEAD']),
+      gitIn(cwd, ['log', '--max-count=20', '--date=iso-local', '--pretty=format:%h%x09%an%x09%ad%x09%s', `${upstream}..HEAD`]),
     ]);
     if (a.code === 0) unpushed = Number(a.out) || 0;
     if (b.code === 0) unpulled = Number(b.out) || 0;
