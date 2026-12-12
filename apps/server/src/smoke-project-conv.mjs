@@ -46,6 +46,8 @@ fs.mkdirSync(projRoot, { recursive: true });
 const projA = store.createProject({ name: '甲项目', root: projRoot });
 const projB = store.createProject({ name: '乙项目', root: path.join(tmp, 'proj-b') });
 const dev = store.createPersona({ name: '员工甲', runtime: 'codex', cwd: projRoot });
+// 2026-12-12：不传项目的直聊现在统一兜到内置默认项目
+const builtIn = store.listProjects().find((p) => p.builtIn);
 
 console.log('① 建会话时带项目');
 const conv = store.createConversation({ title: `和 ${dev.name}`, personaId: dev.id, projectId: projA.id });
@@ -55,14 +57,16 @@ check('listConversations（喂 /api/state）带得出来',
   store.listConversations().find((c) => c.id === conv.id)?.projectId === projA.id);
 
 const plain = store.createConversation({ title: '和 无项目', personaId: dev.id });
-check('不传 projectId → NULL（老入口一字不变）', store.getConversation(plain.id).projectId === null);
+check('不传 projectId → 兜到内置默认项目（2026-12-12）',
+  store.getConversation(plain.id).projectId === builtIn.id,
+  String(store.getConversation(plain.id).projectId));
 
 console.log('\n② 派活时"会话默认项目、显式优先"');
 const thread = store.getConversation(conv.id);
 check('单聊会话派活 → 自动带上会话的项目', withGroupProject(thread, {}).projectId === projA.id);
 check('调用方显式传了 → 显式赢', withGroupProject(thread, { projectId: projB.id }).projectId === projB.id);
-check('没挂项目的会话 → 不传（与从前一致）',
-  withGroupProject(store.getConversation(plain.id), {}).projectId === undefined);
+check('确实没有项目的会话（历史数据）→ 派活不传（兜底语义不变）',
+  withGroupProject({ kind: 'direct', projectId: null }, {}).projectId === undefined);
 check('团队会话派活按自己的项目（项目就是团队，不再有二次跳转）',
   withGroupProject({ kind: 'group', projectId: 'pj-不存在' }, {}).projectId === 'pj-不存在');
 
@@ -101,7 +105,9 @@ if (up) {
     `${r.status} ${JSON.stringify(r.body.conversation?.projectId)}`);
 
   r = await newConv({ personaId: dev.id, title: '和 员工甲' });
-  check('不带项目 → 201，projectId 为空', r.status === 201 && !r.body.conversation?.projectId, String(r.status));
+  check('不带项目 → 201，兜到默认项目',
+    r.status === 201 && r.body.conversation?.projectId === builtIn.id,
+    `${r.status} ${r.body.conversation?.projectId}`);
 
   r = await newConv({ personaId: dev.id, projectId: 'pj-不存在' });
   check('项目不存在 → 400 + E1055', r.status === 400 && r.body.code === 'E1055', `${r.status} ${r.body.code}`);

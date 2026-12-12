@@ -351,8 +351,9 @@ const routes = {
     const title = String(body.title ?? '').trim() || '未命名会话';
     /*
      * projectId（2026-12-10）：项目页里「在某个项目下开一段会话」。
-     * 可空（老入口不传，行为一字不变）；传了就必须是真项目 —— 不然这段会话会挂在一个
-     * 不存在的分组上，既列不出来，派活时也拿不到目录（见 dispatch 的 withGroupProject）。
+     * 不传也没关系 —— store.createConversation 会兜到内置默认项目（2026-12-12）；
+     * 传了就必须是真项目，不然这段会话会挂在一个不存在的分组上，既列不出来，
+     * 派活时也拿不到目录（见 dispatch 的 withGroupProject）。
      */
     const rawProj = String(body.projectId ?? '').trim();
     let projectId = null;

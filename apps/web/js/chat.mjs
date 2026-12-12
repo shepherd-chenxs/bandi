@@ -443,6 +443,8 @@ async function startFreshConversation(c) {
       ? (await post('/api/projects/' + encodeURIComponent(c.projectId) + '/sessions', {})).conversation
       : (await post('/api/conversations', {
           personaId: c.personaId,
+          // 新段跟着本段走（2026-12-12）：不传的话这段就丢了项目，左栏多出一条「未归属」
+          projectId: c.projectId ?? null,
           title: '和 ' + ((S.personas ?? []).find((p) => p.id === c.personaId)?.name ?? convDisplayName(c)),
         })).conversation;
     // openConversationSafe：这段可能刚被另一个窗口删掉（E2047）—— 那边会说人话并收拾界面
