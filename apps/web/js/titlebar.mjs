@@ -24,6 +24,8 @@ import { confirmDo } from './machine.mjs';
 import {
   activeState,
   busy as updating,
+  cancellable,
+  cancelUpgrade,
   check,
   labelOf,
   onInfo,
@@ -147,10 +149,12 @@ function initUpdateBadge() {
     const job = progressSnapshot();
     if (activeState(job)) {
       wrap.hidden = false;
-      btn.disabled = true;
-      setText(labelOf(job) || '正在更新…');
-      btn.setAttribute('aria-label', '正在更新班底');
-      btn.dataset.tip = '正在更新，装完会自动重启';
+      // 下载中这颗按钮就是「取消下载」的入口（2026-12-12 用户："过程中无法取消"）
+      const canCancel = cancellable(job);
+      btn.disabled = !canCancel;
+      setText(canCancel ? `${labelOf(job) || '正在下载…'} · 取消` : (labelOf(job) || '正在更新…'));
+      btn.setAttribute('aria-label', canCancel ? '取消下载安装包' : '正在更新班底');
+      btn.dataset.tip = canCancel ? '点一下停止下载' : '正在更新，装完会自动重启';
       return;
     }
     const next = snapshot();
@@ -204,7 +208,13 @@ function initUpdateBadge() {
     paint();
   }
 
-  btn.addEventListener('click', apply);
+  btn.addEventListener('click', () => {
+    if (cancellable(progressSnapshot())) {
+      cancelUpgrade().then((ok) => { if (ok) toast('已取消下载', 'ok'); });
+      return;
+    }
+    apply();
+  });
 
   // 首屏别跟着抢：2.5 秒后再查；之后半小时一次（服务端还有 10 分钟缓存）
   const autoCheck = () => { if (!updating()) check().catch(() => {}); };

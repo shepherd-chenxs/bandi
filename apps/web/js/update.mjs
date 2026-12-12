@@ -165,7 +165,28 @@ export function labelOf(s) {
     case 'verifying': return '正在校验安装包…';
     case 'installing': return '正在安装，班底即将重启…';
     case 'downloaded': return '已下载';
+    case 'cancelled': return '已取消';
     default: return '';
+  }
+}
+
+/**
+ * 下载中能不能取消（2026-12-12 用户实报："下载慢，而且过程中无法取消"）。
+ * 只有壳里有 update_cancel；浏览器/手机走服务端那条路，没有取消接口。
+ */
+export function cancellable(job) {
+  return job?.state === 'downloading' && !!tauriInvoke();
+}
+
+/** 叫壳停掉正在下载的安装包；返回是否真的把取消请求发出去了 */
+export async function cancelUpgrade() {
+  const invoke = tauriInvoke();
+  if (!invoke) return false;
+  try {
+    await invoke('update_cancel', {});
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -215,7 +236,10 @@ async function startShellUpgrade(invoke, onState) {
     onState(done);
     return done;
   } catch (err) {
-    const failed = { state: 'error', error: err?.message ?? String(err) };
+    const why = typeof err === 'string' ? err : (err?.message ?? String(err));
+    // 下载中点了「取消下载」：lib.rs 的 update_cancel 会让 update_install 以这句 reject。
+    // 它不是错误，别弹红条 —— 按钮回到「更新到 vX」就行。
+    const failed = why.includes('已取消') ? { state: 'cancelled' } : { state: 'error', error: why };
     onState(failed);
     return failed;
   } finally {
