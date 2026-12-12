@@ -311,12 +311,13 @@ function pjLatestGroup(p) {
     .sort(pjNewer)[0] ?? null;
 }
 
-/** 点员工：开他最近一段**有内容**的直聊（不按挂没挂项目筛）；
- *  一段都没聊过才复用这个项目下的空壳；空壳也没有才新建并挂到点中的项目下。
+/** 点员工：开他**在这个项目下**最近一段有内容的直聊（会话跟项目挂钩，不串别的项目）；
+ *  本项目下一段都没聊过才复用本项目下的空壳；空壳也没有才新建并挂到点中的项目下。
  *  高亮以"点中的那一行"为准（S.projEmpSel），不跟会话的 projectId 串到别的项目。
  *
  *  2026-12-11 实报（点张坤却开出一段空白）：判定顺序见 `project-employee.mjs` ——
  *  空壳只在"这个人一段都没聊过"时才是复用目标，不能盖过最近那段真会话。
+ *  2026-12-12 实报（瑞福吉项目里点嘉辉看到别的项目的记录）：候选会话一律先按项目筛。
  */
 async function openProjectEmployee(projectId, personaId) {
   S.projEmpSel = { projectId: projectId || null, personaId };
