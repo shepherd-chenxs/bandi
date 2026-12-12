@@ -759,7 +759,7 @@ initTitlebar();
 boot();
 
 // 版本号看「我的」页页脚 / 设置里的版本行（js/settings.mjs，数据来自服务端 hello.version）；
-// 窗口标题栏 2026-11-24 起定名「BANDI」、不带版本（见 apps/desktop/src/lib.rs 的 window_title），
+// 窗口标题栏 2026-12-12 起固定「班底」、不带版本号和状态后缀（见 apps/desktop/src/lib.rs 的 window_title），
 // 前端这里没有要填的东西。
 
 
