@@ -149,7 +149,7 @@ Add-Type -AssemblyName System.Drawing
 实测（静默安装 + **把 node 从 PATH 里剥掉**再运行）：
 
 - 装出来的目录：`bandi-desktop.exe`、`node.exe`、`apps/**`（控制面 + 界面 + `shell.mjs`）、`skills/`、`plugins/`
-- 双击 → 窗口标题「BANDI」（2026-11-24 起不带版本号；版本看「我的」页，真源 `version.json`）、里面就是平台界面
+- 双击 → 窗口标题固定「班底」（不带版本号和状态后缀；版本看「我的」页，真源 `version.json`）、里面就是平台界面
 - **PATH 上没有 node，照样跑** —— 用的是安装目录里那份 `node.exe`（控制面的 `repoRoot` 就是安装目录）
 - 关掉窗口 → 它起的控制面被收掉；卸载 → 目录与注册表都干净（**要连数据一起清，卸载时选「完全卸载」，见下**）
 

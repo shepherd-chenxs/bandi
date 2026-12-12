@@ -41,18 +41,15 @@ use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 /// 窗口标题 2026-11-24 起不带版本（见 window_title）。
 const APP_VERSION: &str = env!("APP_VERSION");
 
-/// 窗口标题：`BANDI`，需要后缀时拼 `BANDI · 没起来`。
+/// 窗口标题：固定「班底」。
 ///
-/// 2026-11-10 用户拍板：版本号从左边栏品牌标下面挪到标题栏「班底」后面 ——
-/// 原生标题栏里只能整串设文字，所以版本直接编在标题里（`suffix` 为空时不带那个点）。
-/// 2026-11-24 用户拍板：标题定名 `BANDI`，不再带版本号 —— 版本看「我的」页
-/// （settings.mjs 的页脚 / 版本行，数据来自服务端 hello.version）。
-fn window_title(suffix: &str) -> String {
-    if suffix.is_empty() {
-        "BANDI".to_string()
-    } else {
-        format!("BANDI · {suffix}")
-    }
+/// 2026-11-24：不再带版本号 —— 版本看「我的」页（settings.mjs 的页脚 / 版本行，
+/// 数据来自服务端 hello.version）。
+/// 2026-12-12 用户拍板：标题只写产品名「班底」，**不拼任何状态后缀**
+/// （以前是 `BANDI · 没起来` / `BANDI · 正在恢复连接`）—— 状态由页面内容表达，
+/// 标题栏只负责告诉人「这是班底」。
+fn window_title() -> String {
+    "班底".to_string()
 }
 
 /// 「页面加载完后再等多久才露脸」。
@@ -340,11 +337,7 @@ pub fn run() {
              */
             let app_url: tauri::Url = url.clone();
 
-            let title = if ready {
-                window_title("")
-            } else {
-                window_title("没起来")
-            };
+            let title = window_title();
 
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title(title)
@@ -494,9 +487,11 @@ pub fn run() {
                                         apply_window_mode(&win, page_mode);
                                     }
                                 } else if !shown {
-                                    // data: 错误页：保持原生标题栏 + 最大化（改造前的落点）。
+                                    // data: 错误页：原生标题栏 + 固定大小居中。
+                                    // 不沿用「最大化」：隐藏窗口上的 maximize() 会被 tao 跳过，
+                                    // 落到错误页上可能只是一个很小的窗口，内容根本看不清。
                                     if !ready {
-                                        let _ = win.maximize();
+                                        size_failure_window(&win);
                                     }
                                     show_once(&win, false);
                                 }
@@ -625,7 +620,13 @@ pub fn run() {
             let fallback = win.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(SHOW_FALLBACK);
-                show_once(&fallback, true);
+                if ready {
+                    show_once(&fallback, true);
+                } else {
+                    // 错误页：固定尺寸居中，别走「没定过形态就最大化」那条（见 size_failure_window）
+                    size_failure_window(&fallback);
+                    show_once(&fallback, false);
+                }
             });
 
             /*
@@ -697,14 +698,13 @@ fn apply_window_mode(win: &tauri::WebviewWindow, mode: u8) {
         return;
     }
     /*
-     * 标题每次都对齐，不受下面的幂等早退影响：`watch_service` 在掉线时会写
-     * 「BANDI · 正在恢复连接」，恢复后只把标题设回 `BANDI`；如果掉线前是小登录窗，
-     * 这个函数会因为形态没变而早退，任务栏标题就停在主窗口的名字上。
+     * 标题每次都对齐，不受下面的幂等早退影响：`watch_service` 掉线/恢复时会重写标题，
+     * 如果掉线前是小登录窗，这个函数会因为形态没变而早退，任务栏标题就停在主窗口的名字上。
      */
     if mode == MODE_LOGIN {
         let _ = win.set_title(LOGIN_DOC_TITLE);
     } else {
-        let _ = win.set_title(&window_title(""));
+        let _ = win.set_title(&window_title());
     }
     if WINDOW_MODE.swap(mode, Ordering::SeqCst) == mode {
         return;
@@ -765,11 +765,12 @@ fn show_once(win: &tauri::WebviewWindow, maximize_if_unset: bool) {
      * 所以顺序只能是：隐藏期只摆几何（`pre_stage_geometry`）→ show →
      * 在这个已经最大化的窗口上把 rcNormalPosition 写回 1024×688（同状态，视觉无变化）。
      *
-     * ⚠️ 登录窗**不能**走这一条：`fix_restore_size` 的 showCmd 是 SW_SHOWMAXIMIZED，
-     * 会把 480×432 的小窗直接顶成最大化。
+     * ⚠️ 只有主窗口（`MODE_MAIN`）能走这一条：`fix_restore_size` 的 showCmd 是
+     * SW_SHOWMAXIMIZED —— 登录窗会被顶成最大化，起不来那张错误页（`MODE_UNKNOWN`）
+     * 也会被撑满，`size_failure_window` 定的固定尺寸就白设了。
      */
     #[cfg(windows)]
-    if WINDOW_MODE.load(Ordering::SeqCst) != MODE_LOGIN {
+    if WINDOW_MODE.load(Ordering::SeqCst) == MODE_MAIN {
         fix_restore_size(win);
     }
 }
@@ -1378,7 +1379,7 @@ fn watch_service(win: tauri::WebviewWindow, app_url: tauri::Url, port: u16) {
                     match win.navigate(app_url.clone()) {
                         Ok(()) => {
                             offline = false;
-                            let _ = win.set_title(&window_title(""));
+                            let _ = win.set_title(&window_title());
                             /*
                              * 撤掉原生标题栏，把窗口还给页面的自绘标题栏（见建窗处
                              * `.decorations(!ready)` 的注释）：控制面页面自己画栏 +
@@ -1416,7 +1417,7 @@ fn watch_service(win: tauri::WebviewWindow, app_url: tauri::Url, port: u16) {
             match win.navigate(url) {
                 Ok(()) => {
                     offline = true;
-                    let _ = win.set_title(&window_title("正在恢复连接"));
+                    let _ = win.set_title(&window_title());
                     /*
                      * 兜底页是 `data:` URL，IPC 发不出去（origin 是 `null`）—— 页面自绘
                      * 标题栏的最小化/关闭按钮在那儿全是摆设，拖拽区也不工作。把**原生标题栏
@@ -1455,27 +1456,63 @@ fn offline_page() -> String {
     format!("data:text/html;charset=utf-8,{}", pct(&html))
 }
 
+/// 起不来时的窗口几何：固定大小 + 居中。
+///
+/// 为什么不用「最大化」：错误页带原生标题栏，`pre_stage_geometry` 不适用；而
+/// `maximize()` 作用在**还没显示**的窗口上会被 tao 跳过（见 `pre_stage_geometry` 的注释），
+/// 结果可能是原尺寸甚至更小的一个窗口，错误内容根本看不清。固定尺寸最稳。
+///
+/// 建窗时写的是主窗口的 `min_inner_size(880×600)`，不先放宽就缩不到 720×520。
+fn size_failure_window(win: &tauri::WebviewWindow) {
+    let _ = win.set_min_size(Some(tauri::LogicalSize::new(420.0, 300.0)));
+    let _ = win.set_size(tauri::LogicalSize::new(720.0, 520.0));
+    let _ = win.center();
+}
+
 /// 起不来时给一张**本地**错误页（不依赖任何服务）。
 ///
 /// 为什么要它：最终用户是双击进来的，起不来时如果只是一片空白或浏览器错误页，
 /// 他既不知道发生了什么、也不知道去哪儿看。这里把原因原样摆出来。
 ///
+/// 版式（2026-12-12 用户要求重做）：内容居中 —— 上方是失败图标，下面是「启动失败」，
+/// 再往下才是原因与排查提示。标题栏只写「班底」，状态不放在标题里。
+///
 /// data: URL 里不能出现非 ASCII，所以逐个字节做百分号编码。
 fn error_page(message: &str) -> String {
     let html = format!(
-        "<!doctype html><meta charset=utf-8><title>班底没起来</title>\
+        "<!doctype html><meta charset=utf-8>\
+         <meta name=color-scheme content='light dark'>\
+         <title>班底</title>\
          <style>\
-           body{{font:14px/1.8 system-ui,-apple-system,'Segoe UI',sans-serif;margin:0;padding:44px;background:#1b1d21;color:#e7e7e7}}\
-           h1{{font-size:19px;margin:0 0 14px}}\
-           pre{{white-space:pre-wrap;word-break:break-word;background:#24272c;border:1px solid #33373d;padding:14px 16px;border-radius:8px;font-size:13px}}\
-           p{{color:#9aa0a6}}\
-           code{{background:#24272c;padding:1px 5px;border-radius:4px}}\
+           :root{{color-scheme:light dark;--bg:#f7f8f9;--fg:#1f2328;--dim:#6b7280;--block:#fff;--line:#e6e8eb;--bad:#d92d20;--bad-bg:rgba(217,45,32,.09)}}\
+           @media (prefers-color-scheme:dark){{:root{{--bg:#08090a;--fg:#e8e8e8;--dim:#9aa0a6;--block:#131518;--line:#26282c;--bad:#ff6b5e;--bad-bg:rgba(255,107,94,.12)}}}}\
+           *{{box-sizing:border-box}}\
+           html,body{{height:100%}}\
+           body{{margin:0;padding:32px;display:grid;place-items:center;background:var(--bg);color:var(--fg);\
+             font:14px/1.75 system-ui,-apple-system,'Segoe UI','Microsoft YaHei',sans-serif;-webkit-font-smoothing:antialiased}}\
+           main{{width:min(560px,100%);text-align:center}}\
+           .icon{{width:76px;height:76px;margin:0 auto 20px;display:grid;place-items:center;border-radius:50%;\
+             background:var(--bad-bg);color:var(--bad)}}\
+           h1{{margin:0 0 18px;font-size:20px;font-weight:600;letter-spacing:.01em}}\
+           pre{{margin:0;padding:16px 18px;text-align:left;white-space:pre-wrap;word-break:break-word;\
+             background:var(--block);border:1px solid var(--line);border-radius:12px;color:var(--fg);\
+             font:12.5px/1.75 ui-monospace,SFMono-Regular,Consolas,monospace;max-height:38vh;overflow:auto}}\
+           .hint{{margin:18px 0 0;text-align:left;font-size:12.5px;color:var(--dim)}}\
+           .hint code{{background:var(--block);border:1px solid var(--line);padding:1px 5px;border-radius:4px}}\
          </style>\
-         <h1>班底没起来</h1><pre>{}</pre>\
-         <p>去哪儿看：<br>\
-         · 控制面的日志：数据目录下的 <code>server.log</code><br>\
-         · 它想用的端口可能被别的程序占着（上面那句会写是谁；桌面壳会自己往上找一个空端口）<br>\
-         · 装法与排查：仓库里的 <code>deploy/README.md</code></p>",
+         <main>\
+           <div class=icon>\
+             <svg width=38 height=38 viewBox='0 0 24 24' fill=none stroke=currentColor stroke-width=1.7 \
+               stroke-linecap=round stroke-linejoin=round>\
+               <path d='M21.73 18 13.73 4a2 2 0 0 0-3.46 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z'/>\
+               <path d='M12 9v4'/><path d='M12 17h.01'/>\
+             </svg>\
+           </div>\
+           <h1>启动失败</h1>\
+           <pre>{}</pre>\
+           <p class=hint>排查：数据目录下的 <code>server.log</code> 有完整日志；\
+           端口被别的程序占着时上面那句会写明是谁；部署与排查见仓库 <code>deploy/README.md</code>。</p>\
+         </main>",
         esc(message)
     );
     format!("data:text/html;charset=utf-8,{}", pct(&html))
