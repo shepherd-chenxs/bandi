@@ -11,7 +11,8 @@
  *   ② 空壳比真会话还新 → 仍开真会话（空壳不算"最近的一次会话"）；
  *   ③ 一段都没聊过 → 复用本项目空壳（最新的那只），别的项目的空壳不借；
  *   ④ 连空壳都没有 → null（调用方新建，挂到点中的项目下）；
- *   ⑤ 只认这个人的直聊（别人的 / 群 / 工单 / 已隐藏 / 别人项目的空壳都不算）。
+ *   ⑤ 只认这个人的直聊（别人的 / 群 / 工单 / 已隐藏 / 别人项目的空壳都不算）；
+ *   ⑥ 会话跟项目挂钩：别的项目里有更新的真会话也不借，只开本项目那段（2026-12-12 实报）。
  *
  * 纯逻辑、无 DOM：node tools/smoke-project-employee.mjs
  */
@@ -107,8 +108,25 @@ const p5 = pickEmployeeConversation(mixed, { projectId: PROJ, personaId: ZK });
 check('别人的 9 条 / 群 55 条 / 工单 / 已隐藏 都不算', p5?.id === 'c-running-shell', p5?.id);
 check('0 条但 status=running 算真会话（正在跑的不是空壳）', p5?.status === 'running', p5?.status);
 
-/* ---------------------------------------------- ⑥ 排序不改调用方的数组 */
-console.log('\n⑥ 纯函数：不改入参数组的顺序');
+/* ---------------------------------------------- ⑥ 会话跟项目挂钩 */
+console.log('\n⑥ 同一个人在别的项目里有更新的会话：不借，只开本项目那段');
+
+const crossProject = [
+  conv('c-other-newer', { projectId: OTHER, messageCount: 7, updatedAt: '2026-12-12T09:00:00.000Z' }),
+  conv('c-here-older', { projectId: PROJ, messageCount: 3, updatedAt: '2026-12-11T09:00:00.000Z' }),
+];
+const p6 = pickEmployeeConversation(crossProject, { projectId: PROJ, personaId: ZK });
+check('开本项目那段 c-here-older，不串到别的项目', p6?.id === 'c-here-older', p6?.id);
+const p6b = pickEmployeeConversation(crossProject, { projectId: OTHER, personaId: ZK });
+check('点别的项目那一行 → 开那个项目那段', p6b?.id === 'c-other-newer', p6b?.id);
+const p6c = pickEmployeeConversation(
+  [conv('c-other-only', { projectId: OTHER, messageCount: 7 })],
+  { projectId: PROJ, personaId: ZK },
+);
+check('本项目一段都没有 → null（不借别的项目，调用方在本项目新建）', p6c === null, String(p6c));
+
+/* ---------------------------------------------- ⑦ 排序不改调用方的数组 */
+console.log('\n⑦ 纯函数：不改入参数组的顺序');
 
 const before = live.map((c) => c.id).join(',');
 pickEmployeeConversation(live, { projectId: PROJ, personaId: ZK });
