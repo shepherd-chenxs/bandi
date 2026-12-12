@@ -3579,3 +3579,16 @@ auto，而是让描述框吃满 560px 里的剩余空间：`flex:1 1 auto; min-h
   此时括号里那颗收起来，不会两颗同时显示"正在下载"。
 - `style-machine.css`：`#machineApply` 与 `#machineCheck` 同一套文字按钮（无边框 / 无底色 / 12px）。
 - `sw.js` → v516；版本 1.9.23。
+
+#### 重连提示不再留在回话里（2026-12-12 用户："词元驿站未启动时报错，启动后 bandi 恢复工作，报错一直挂在运行信息下面；期望恢复连接后报错消失"）
+
+词元驿站没起时，模型的请求全打到本地转发上，CLI 每隔几秒吐一句
+`Reconnecting... 1/5 (unexpected status 502 Bad Gateway …)`。这些事件被当成普通 error
+一条条落进回话（`.step.bad`），恢复之后它们还在 —— 一段已经过去的故障被永久钉在那里。
+
+- `run-live.mjs`：通道类 error 只维护**一个**临时节点（`连不上模型 · 正在重连 2/5 · 已等 43 秒`，
+  悬停可看原文），**任何一条非 error 事件到了就删掉**（能出字就说明通道回来了）。
+  收尾（`__done`）也走这条清理，结论仍由 failBlock / onDone 那行负责。
+- `chat.mjs` / `projects.mjs`：`onRunError` 遇到通道类直接返回，不再落红字。
+- `run-progress.mjs`：`channelAttempt` 导出（轮次解析只留一份）。
+- `sw.js` → v517；版本 1.9.24。

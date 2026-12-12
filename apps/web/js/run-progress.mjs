@@ -44,8 +44,9 @@ export const STALL_MS = 5 * 60 * 1000;
 export const CHANNEL_FAIL_RE =
   /(reconnecting|econnreset|econnrefused|etimedout|enotfound|eai_again|epipe|fetch failed|socket (?:disconnect|hang ?up)|tls handshake|network error|50[234]\b)/i;
 
-/** 从 error 原文里抠重连轮次（codex 写 `Reconnecting... 2/5`，别家未必有） */
-function channelAttempt(message) {
+/** 从 error 原文里抠重连轮次（codex 写 `Reconnecting... 2/5`，别家未必有）。
+ *  导出给直播气泡用（run-live.mjs 那条"会自己消失"的重连行），别各写一份正则。 */
+export function channelAttempt(message) {
   const m = /reconnecting[^\d]{0,12}(\d+)\s*\/\s*(\d+)/i.exec(String(message ?? ''));
   if (!m) return { attempt: 0, total: 0 };
   const attempt = Number(m[1]);
