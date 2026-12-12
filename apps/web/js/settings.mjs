@@ -1309,7 +1309,7 @@ let machineOffProgress = null;
  *   · 查到有新版本   → 「更新到 vX.Y.Z」（点了走确认框 + 下载 + 校验 + 静默装）
  *
  * 三种结果**都要说话**，这是它和标题栏那颗最大的区别（那颗查不到是静默的）：
- *   · 有新版 → 按钮变「更新到 vX」，按钮后一句"发现新版本 vX"（2026-12-12 起同一行）
+ *   · 有新版 → 按钮变「更新到 vX」，按钮后一句"发现新版本"（2026-12-12 起同一行、不带版本号）
  *   · 已最新 → 按钮后"已是最新版本 vX"
  *   · 查不到 → 按钮后警告色"检查失败…" + toast 具体原因
  *     绝不能把"没查到"说成"已是最新"—— 用户接下来要做的事完全不同（服务端
@@ -1351,7 +1351,7 @@ function wireMachineUpdate() {
       found = await check({ force: true });
       if (found?.hasUpdate) {
         offerBtn(found);
-        say(`发现新版本 v${found.latest}`, 'ok');
+        say('发现新版本', 'ok');
       } else {
         idleBtn();
         say(`已是最新版本${found?.current ? ` v${found.current}` : ''}`, '');
@@ -1423,7 +1423,7 @@ function wireMachineUpdate() {
   if (known?.hasUpdate) {
     found = known;
     offerBtn(known);
-    say(`发现新版本 v${known.latest}`, 'ok');
+    say('发现新版本', 'ok');
   }
 
   /* 按钮正在忙（检查中 / 升级中）就别覆盖它的文案 —— 自动检查撞进来时尤其明显 */
