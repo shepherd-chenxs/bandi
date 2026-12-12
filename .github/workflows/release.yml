@@ -222,10 +222,14 @@ jobs:
           sha256sum "bandi_${v}_x64-setup.exe" "bandi-linux-x64-v${v}.tar.gz" > "SHA256SUMS-v${v}.txt"
           cat "SHA256SUMS-v${v}.txt"
 
-      - name: 生成 latest.json（应用内更新器的唯一入口）
+      - name: 生成 latest.json / latest-mirror.json（应用内更新器的入口）
         # tauri-plugin-updater 拿这个文件比版本、取 url 和签名。
-        # 端点固定成 /releases/latest/download/latest.json（见 tauri.conf.json）——
-        # 所以这个文件名**不能改**，且每次发版都得挂到最新那个 Release 上。
+        # 端点固定成 /releases/latest/download/<资产名>（见 tauri.conf.json）——
+        # 文件名**不能改**，且每次发版都得挂到最新那个 Release 上。
+        #
+        # 2026-12-12：壳里按「设置 › 网络 › 国内镜像」的 mirrorFirst 决定先拉哪一份。
+        # latest.json 的 url 是 GitHub 直连；latest-mirror.json 的 url 前缀加
+        # https://gh-proxy.com/ —— 两条都带同一个签名，装的时候仍由插件验。
         shell: bash
         run: |
           set -euo pipefail
@@ -236,14 +240,19 @@ jobs:
             const v = process.env.V;
             const sig = fs.readFileSync(`bandi_${v}_x64-setup.exe.sig`, "utf8").trim();
             const url = `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/v${v}/bandi_${v}_x64-setup.exe`;
-            const manifest = {
+            const base = {
               version: v,
               notes: `班底 ${v}`,
               pub_date: new Date().toISOString(),
               platforms: { "windows-x86_64": { signature: sig, url } },
             };
-            fs.writeFileSync("latest.json", JSON.stringify(manifest, null, 2));
-            console.log(fs.readFileSync("latest.json", "utf8"));
+            const mirrored = {
+              ...base,
+              platforms: { "windows-x86_64": { signature: sig, url: `https://gh-proxy.com/${url}` } },
+            };
+            fs.writeFileSync("latest.json", JSON.stringify(base, null, 2));
+            fs.writeFileSync("latest-mirror.json", JSON.stringify(mirrored, null, 2));
+            console.log(fs.readFileSync("latest-mirror.json", "utf8"));
           '
 
       - name: 清掉这个 Release 上不在名单里的旧资产
@@ -253,7 +262,7 @@ jobs:
         run: |
           $v = '${{ steps.ver.outputs.version }}'
           $tag = "v$v"
-          $keep = @("bandi_${v}_x64-setup.exe", "bandi_${v}_x64-setup.exe.sig", "bandi-linux-x64-v$v.tar.gz", "SHA256SUMS-v$v.txt", "latest.json")
+          $keep = @("bandi_${v}_x64-setup.exe", "bandi_${v}_x64-setup.exe.sig", "bandi-linux-x64-v$v.tar.gz", "SHA256SUMS-v$v.txt", "latest.json", "latest-mirror.json")
           try {
             $rel = Invoke-RestMethod "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" `
               -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; 'User-Agent' = 'bandi-ci' }
@@ -296,3 +305,4 @@ jobs:
             pkg/bandi-linux-x64-*.tar.gz
             pkg/SHA256SUMS-*.txt
             pkg/latest.json
+            pkg/latest-mirror.json

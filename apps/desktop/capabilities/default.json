@@ -19,6 +19,7 @@
     "allow-pick-directory",
     "allow-pick-file",
     "allow-update-check",
-    "allow-update-install"
+    "allow-update-install",
+    "allow-update-cancel"
   ]
 }
