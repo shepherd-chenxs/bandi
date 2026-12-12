@@ -2111,6 +2111,9 @@ export async function renderDeviceList() {
                 ${canUpdate ? '<button type="button" class="btn-sm" id="machineCheck">检查更新</button>' : ''}
                 <!-- 2026-12-12 用户：结果那句话跟在按钮后面，不要另起一行 -->
                 <p class="about-upd-note" id="machineUpdNote" hidden></p>
+                <!-- 2026-12-12 用户：查到新版本时，括号里给一颗「更新到此版本」的文字按钮
+                     （原来括号里写的是"当前 vX"，冗余；两颗按钮都只要字，不要边框底色） -->
+                ${canUpdate ? '<span class="about-upd-act" id="machineUpdAct" hidden>（<button type="button" id="machineApply">更新到此版本</button>）</span>' : ''}
               </div>
             </div>`)}
           ${infoRow('机器名', `<div class="machine-data">${esc(hello?.hostname || '—')}</div>`)}

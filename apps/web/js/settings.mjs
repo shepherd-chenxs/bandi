@@ -1302,23 +1302,28 @@ let machineOffInfo = null;
 let machineOffProgress = null;
 
 /**
- * 「设置 › 这台机器 › 版本行」那颗「检查更新」（2026-12-02 v1.8.4）。
+ * 「设置 › 这台机器 › 版本行」的更新入口（2026-12-02 v1.8.4；2026-12-12 拆成两颗）。
  *
- * 一颗按钮管两个动作，按 `found` 切换：
- *   · 还没查到新版本 → 「检查更新」（点了 force 查一次）
- *   · 查到有新版本   → 「更新到 vX.Y.Z」（点了走确认框 + 下载 + 校验 + 静默装）
+ * 两颗**文字按钮**，各管一件事（用户："前面的显示「检查更新」按钮，括号里显示
+ * 「更新到此版本」按钮，两个按钮均采用文字按钮"）：
+ *   · 「检查更新」永远干检查（点了 force 查一次），不再随结果改名叫"更新到 vX" ——
+ *     一颗按钮两种身份，人点了才发现在下载，容易误触；
+ *   · 查到新版本时，结果那句后面多一个括号，括号里是「更新到此版本」（点了走确认框
+ *     + 下载 + 校验 + 静默装）。名字不带版本号：版本号上面那句已经说了。
  *
  * 三种结果**都要说话**，这是它和标题栏那颗最大的区别（那颗查不到是静默的）：
- *   · 有新版 → 按钮变「更新到 vX」，按钮后一句"发现新版本"（2026-12-12 起同一行、不带版本号）
- *   · 已最新 → 按钮后"已是最新版本 vX"
- *   · 查不到 → 按钮后警告色"检查失败…" + toast 具体原因
+ *   · 有新版 → "发现新版本 vX" + 括号里的「更新到此版本」
+ *   · 已最新 → "已是最新版本 vX"，括号里那颗不出现
+ *   · 查不到 → 警告色"检查失败…" + toast 具体原因
  *     绝不能把"没查到"说成"已是最新"—— 用户接下来要做的事完全不同（服务端
  *     update.mjs 的文件头也钉着这条）。
  */
 function wireMachineUpdate() {
   const btn = document.getElementById('machineCheck');
   const note = document.getElementById('machineUpdNote');
-  if (!btn || !note) return;
+  const act = document.getElementById('machineUpdAct');
+  const applyBtn = document.getElementById('machineApply');
+  if (!btn || !note || !act || !applyBtn) return;
 
   let found = null;   // 最近一次「检查」的结果（不含自动轮询的）
 
@@ -1332,12 +1337,17 @@ function wireMachineUpdate() {
     btn.disabled = false;
     btn.classList.remove('primary');
     btn.textContent = text;
+    act.hidden = true;      // 没有可装的版本 → 括号整段不出现（连括号一起收掉）
   };
 
+  /** 查到新版本：检查按钮回到常态，括号里那颗露出来 */
   const offerBtn = (info) => {
     btn.disabled = false;
-    btn.classList.add('primary');
-    btn.textContent = `更新到 v${info.latest}`;
+    btn.classList.remove('primary');
+    btn.textContent = '检查更新';
+    act.hidden = false;
+    applyBtn.disabled = false;
+    say(`发现新版本 v${info.latest}`, 'ok');
   };
 
   async function doCheck() {
@@ -1345,13 +1355,13 @@ function wireMachineUpdate() {
     btn.disabled = true;
     btn.classList.remove('primary');
     btn.textContent = '检查中…';
+    act.hidden = true;
     say('');
     try {
       // 手动点**必须** force：服务端有 10 分钟缓存，不带就拿到十分钟前的结果，像按钮坏了
       found = await check({ force: true });
       if (found?.hasUpdate) {
         offerBtn(found);
-        say('发现新版本', 'ok');
       } else {
         idleBtn();
         say(`已是最新版本${found?.current ? ` v${found.current}` : ''}`, '');
@@ -1379,9 +1389,12 @@ function wireMachineUpdate() {
     );
     if (!ok) return;
 
-    /* busy 的置位/复位在 run() 里统一管（与标题栏那颗同一个闸） */
+    /* busy 的置位/复位在 run() 里统一管（与标题栏那颗同一个闸）。
+       进度照旧画在「检查更新」那颗上（取消下载也点它），括号里那颗先收起来 ——
+       两颗同时显示"正在下载"，看着像能点两下。 */
     btn.disabled = true;
     btn.textContent = '正在准备…';
+    act.hidden = true;
     try {
       const s = await startUpgrade({
         onState: (job) => {
@@ -1406,13 +1419,15 @@ function wireMachineUpdate() {
     }
   }
 
+  /* 「检查更新」只负责查（下载中点它 = 取消）；装的动作在括号里那颗上 */
   btn.addEventListener('click', () => {
     if (cancellable(progressSnapshot())) {
       cancelUpgrade().then((ok) => { if (ok) toast('已取消下载', 'ok'); });
       return;
     }
-    return found?.hasUpdate ? doApply() : doCheck();
+    return doCheck();
   });
+  applyBtn.addEventListener('click', () => doApply());
 
   /*
    * 与标题栏同源：标题栏（或上一轮自动检查）已经查到的新版本，进这一页就摆出来，
@@ -1423,7 +1438,6 @@ function wireMachineUpdate() {
   if (known?.hasUpdate) {
     found = known;
     offerBtn(known);
-    say('发现新版本', 'ok');
   }
 
   /* 按钮正在忙（检查中 / 升级中）就别覆盖它的文案 —— 自动检查撞进来时尤其明显 */
@@ -1433,7 +1447,6 @@ function wireMachineUpdate() {
     if (info?.hasUpdate) {
       found = info;
       offerBtn(info);
-      say(`发现新版本 v${info.latest}（当前 v${info.current ?? '?'}）`, 'ok');
     } else if (info) {
       found = null;
       idleBtn();
@@ -1451,6 +1464,7 @@ function wireMachineUpdate() {
       btn.disabled = true;
       btn.classList.remove('primary');
       btn.textContent = labelOf(job) || '正在更新…';
+      act.hidden = true;
       return true;
     }
     return false;
