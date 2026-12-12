@@ -27,7 +27,7 @@
  *   onDone:   () => { live.flushPending(); card.finish(status); ... }
  *   onRunError: () => { live.enterAnswer(); ... }
  */
-import { toolSummary } from './run-progress.mjs';
+import { CHANNEL_FAIL_RE, channelAttempt, linkText, toolSummary } from './run-progress.mjs';
 
 export function createLiveAnswer({
   card = null,
@@ -39,6 +39,40 @@ export function createLiveAnswer({
 } = {}) {
   let answerMode = false; // 真正的回复已经开始：日志行已被正文顶掉
   let pending = ''; // 工具之后的正文（可能是中间话，也可能是回复）：先攒，收尾才算数
+  /*
+   * **重连中那一行是临时的**（2026-12-12 用户实报："词元驿站未启动时报错，启动后 bandi
+   * 恢复工作，报错一直挂在运行信息下面；期望恢复连接后报错消失，这也是主流 agent 的做法"）。
+   *
+   * 以前每个 error 事件都在气泡里落一行 `.bad`，通道类（`Reconnecting... 1/5 (502 …)`）
+   * 也一样 —— 它们不是这一轮的结论，只是 CLI 在自救时吐的状态；恢复了它们还在，
+   * 等于把一段已经过去的故障永久钉在回话里。
+   *
+   * 所以这类事件只维护**一个**节点：地址固定、文字随轮次更新（`连不上模型 · 正在重连 2/5 ·
+   * 已等 43 秒`），**任何一条非 error 事件到了就删掉** —— 模型能出字就说明通道回来了。
+   * 真收尾时（`__done`）它也走这条清理，留下的结论由 failBlock / onDone 那行负责。
+   */
+  let linkNode = null;
+  let linkAt = 0;
+
+  const clearLink = () => {
+    linkNode?.remove?.();
+    linkNode = null;
+    linkAt = 0;
+  };
+
+  const paintLink = (raw) => {
+    if (!host) return;
+    const now = Date.now();
+    if (!linkAt) linkAt = now;
+    const text = linkText({ link: channelAttempt(raw), linkWaitMs: now - linkAt });
+    if (!linkNode) {
+      linkNode = document.createElement('div');
+      linkNode.className = 'step bad link';
+      appendNode(linkNode);
+    }
+    linkNode.textContent = text;
+    linkNode.title = String(raw ?? '').slice(0, 300);
+  };
 
   /**
    * 往泡里追加一段：原生模式泡里压着一行「三点 + 正在工作 + 用时」（chat.mjs 放的），
@@ -117,6 +151,16 @@ export function createLiveAnswer({
     /** 每个原始事件：中间话在"又来了工具"时作废；turn_end 到了才把攒的落成回复 */
     applyEvent(evt) {
       if (!evt) return;
+      /*
+       * 通道类 error（重连中）只画那一条临时行，不落到回话里；
+       * 别的 error 由调用方（chat.mjs / projects.mjs）落成 `.bad`。
+       */
+      if (evt.type === 'error') {
+        const raw = String(evt.message ?? evt.text ?? '');
+        if (CHANNEL_FAIL_RE.test(raw)) paintLink(raw);
+        return;
+      }
+      clearLink(); // 只要来了别的动静，就说明通道回来了 —— 重连那行当场消失
       if (native) {
         // 原生画法：工具按顺序落行，正文不受工具影响（text 走 pushText）
         if (evt.type === 'tool' || evt.type === 'tool_call') appendTool(evt);

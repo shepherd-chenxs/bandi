@@ -16,7 +16,7 @@ import { SANDBOX_LABEL, sandboxItems } from './misc.mjs';
 // 运行进度卡：对话页那一套（阶段/步数/用时/卡住提醒/停止生成）搬进任务卡讨论区 —— 2026-10-29 用户："对话里的那一套搬过来用"
 import { createProgressCard } from './run-progress-card.mjs';
 import { createLiveAnswer } from './run-live.mjs';
-import { fmtElapsed } from './run-progress.mjs';
+import { CHANNEL_FAIL_RE, fmtElapsed } from './run-progress.mjs';
 import { $, S, statusText } from './core.mjs';
 import { registerLayer, registerUp } from './navstack.mjs';
 // 项目主页的「群」分区直接开群聊（groups.mjs 不反过来依赖本模块，静态引是安全的）
@@ -5885,7 +5885,11 @@ export async function paintTaskCardPage(taskId, opts = {}) {
       // 每个原始事件喂给进度卡：走到哪一步、多久没动静、是不是卡住了，全靠它
       onEvent: (evt) => { live.applyEvent(evt); card?.applyEvent(evt); },
       onText: (chunk) => live.pushText(chunk),
-      onRunError: (msg) => { live.enterAnswer(); add('bad', '· ' + firstMeaningfulLine(msg)); card?.paint(); },
+      // 通道类（重连中）不落成回话里的红字 —— live 里那条会随恢复自己消失（见 chat.mjs 同处注释）
+      onRunError: (msg) => {
+        if (CHANNEL_FAIL_RE.test(String(msg ?? ''))) return;
+        live.enterAnswer(); add('bad', '· ' + firstMeaningfulLine(msg)); card?.paint();
+      },
       onDone: (evt) => {
         // 真正的回复先落进这一块（顶掉日志行），随后 refreshThread 从库里重画
         live.flushPending();

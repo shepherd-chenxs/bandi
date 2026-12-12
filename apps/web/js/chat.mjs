@@ -15,7 +15,7 @@ import { registerLayer } from './navstack.mjs';
 import { sandboxItems } from './misc.mjs';
 // 运行进度：纯逻辑在 run-progress.mjs（冒烟在 Node 里测）；画卡片这一层在 run-progress-card.mjs
 // （对话页 / 任务卡讨论区共用同一份，2026-10-29 用户："对话里的那一套搬过来用"）
-import { fmtElapsed, toolSummary } from './run-progress.mjs';
+import { CHANNEL_FAIL_RE, fmtElapsed, toolSummary } from './run-progress.mjs';
 import { createProgressCard } from './run-progress-card.mjs';
 import { createLiveAnswer } from './run-live.mjs';
 
@@ -1461,6 +1461,12 @@ export function attachStream(runId, whoName = '', startedAt = null, lastEventAt 
     },
     onText: (chunk) => live.pushText(chunk),
     onRunError: (msg) => {
+      /*
+       * 通道类（重连中）**不落成回话里的红字**（2026-12-12 用户实报："词元驿站未启动时报错，
+       * 启动后 bandi 恢复工作，报错一直挂在运行信息下面"）：它不是这一轮的结论，
+       * 只是 CLI 在自救。live 里那条会随恢复自己消失（见 run-live.mjs 的 linkNode）。
+       */
+      if (CHANNEL_FAIL_RE.test(String(msg ?? ''))) return;
       live.enterAnswer(); // 报错也要露在明面上，不能藏在日志泡里
       add('bad', '· ' + firstMeaningfulLine(msg));
       card?.paint();
