@@ -169,9 +169,18 @@ export function createConversation({ title, personaId, projectId = null }) {
    * 没法按项目把对话列出来。现在建会话时可以把项目一起写上：
    *   · 派活时 `withGroupProject` 兜底取它 → 员工就在项目目录里干活（见 dispatch.mjs）；
    *   · 项目页的左栏按它把会话挂到项目分组下面（见 projects.mjs 的 renderProjectList）。
-   * 可空 = 没挂项目，行为与从前一字不差。
+   *
+   * 没给项目 → 落到内置默认项目（2026-12-12 用户口径）。12-10 加项目维度时，
+   * 「新会话」「专家详情 › 发消息」这些入口建 1:1 时没传 projectId，左栏就多出
+   * 一组「未归属」的空壳。现在**任何入口**漏传都兜到默认项目，正常操作不再产生
+   * 无归属会话。这里直接查库、不 import projects.mjs：那边反过来 import 本文件的
+   * getConversation，会成环。
    */
-  const row = { id: newId('c'), title, personaId, projectId, sessionId: null, status: 'pending', createdAt: ts, updatedAt: ts };
+  const pid =
+    projectId ??
+    db.prepare('SELECT id FROM projects WHERE builtIn = 1 LIMIT 1').get()?.id ??
+    null;
+  const row = { id: newId('c'), title, personaId, projectId: pid, sessionId: null, status: 'pending', createdAt: ts, updatedAt: ts };
   db.prepare(
     `INSERT INTO conversations (id, title, personaId, projectId, sessionId, status, createdAt, updatedAt)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,

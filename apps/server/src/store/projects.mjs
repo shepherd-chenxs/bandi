@@ -282,6 +282,32 @@ function ensureDefaultWorkspace() {
 
 ensureDefaultWorkspace();
 
+/*
+ * 把「未归属」的直聊收干净（2026-12-12 用户实报："为什么会有未归属的会话"）。
+ *
+ * 12-10 加项目维度时，「聊天页头 › 新会话」「专家详情 › 发消息」这些入口建 1:1
+ * 没有传 projectId，左栏于是多出一组「未归属」的空壳。写入端已经改成默认落项目
+ * （见 conversations.mjs 的 createConversation），这里把历史空值补一次。
+ *
+ * 幂等：只动 projectId 为空、非工单（execScope 空）的直聊；不改 updatedAt ——
+ * 回填不该把会话在列表里的顺序重排。
+ */
+function adoptOrphanDirectChats() {
+  const builtIn = db.prepare('SELECT id FROM projects WHERE builtIn = 1 LIMIT 1').get();
+  if (!builtIn) return;
+  const r = db
+    .prepare(
+      `UPDATE conversations SET projectId = ?
+        WHERE projectId IS NULL
+          AND COALESCE(kind, 'direct') = 'direct'
+          AND COALESCE(execScope, '') = ''`,
+    )
+    .run(builtIn.id);
+  if (r.changes) console.log(`[项目] ${r.changes} 条未归属直聊已挂到默认项目`);
+}
+
+adoptOrphanDirectChats();
+
 
 export function listProjects() {
   // 「默认项目」(内置) 永远排到最后，其余按 updatedAt 倒序。
