@@ -15,6 +15,8 @@ import { openCodeRepoPage, renderSkillCards } from './skills.mjs';
 import {
   activeState,
   busy as updating,
+  cancellable,
+  cancelUpgrade,
   check,
   labelOf,
   onInfo,
@@ -1307,9 +1309,9 @@ let machineOffProgress = null;
  *   · 查到有新版本   → 「更新到 vX.Y.Z」（点了走确认框 + 下载 + 校验 + 静默装）
  *
  * 三种结果**都要说话**，这是它和标题栏那颗最大的区别（那颗查不到是静默的）：
- *   · 有新版 → 按钮变「更新到 vX」，行下一句"发现新版本 …"
- *   · 已最新 → 行下"已是最新版本 vX"
- *   · 查不到 → 行下警告色"检查失败…" + toast 具体原因
+ *   · 有新版 → 按钮变「更新到 vX」，按钮后一句"发现新版本 vX"（2026-12-12 起同一行）
+ *   · 已最新 → 按钮后"已是最新版本 vX"
+ *   · 查不到 → 按钮后警告色"检查失败…" + toast 具体原因
  *     绝不能把"没查到"说成"已是最新"—— 用户接下来要做的事完全不同（服务端
  *     update.mjs 的文件头也钉着这条）。
  */
@@ -1349,7 +1351,7 @@ function wireMachineUpdate() {
       found = await check({ force: true });
       if (found?.hasUpdate) {
         offerBtn(found);
-        say(`发现新版本 v${found.latest}（当前 v${found.current ?? '?'}）`, 'ok');
+        say(`发现新版本 v${found.latest}`, 'ok');
       } else {
         idleBtn();
         say(`已是最新版本${found?.current ? ` v${found.current}` : ''}`, '');
@@ -1385,6 +1387,10 @@ function wireMachineUpdate() {
         onState: (job) => {
           const line = labelOf(job);
           if (line) btn.textContent = line;
+          // 下载中把按钮解禁成「取消下载」（2026-12-12 用户："过程中无法取消"）
+          const canCancel = cancellable(job);
+          btn.disabled = !canCancel;
+          if (canCancel) btn.textContent = `${line || '正在下载…'} · 取消`;
         },
       });
       if (s?.state === 'installing') return; // 页面马上就要被安装器关掉，别再改回来
@@ -1400,7 +1406,13 @@ function wireMachineUpdate() {
     }
   }
 
-  btn.addEventListener('click', () => (found?.hasUpdate ? doApply() : doCheck()));
+  btn.addEventListener('click', () => {
+    if (cancellable(progressSnapshot())) {
+      cancelUpgrade().then((ok) => { if (ok) toast('已取消下载', 'ok'); });
+      return;
+    }
+    return found?.hasUpdate ? doApply() : doCheck();
+  });
 
   /*
    * 与标题栏同源：标题栏（或上一轮自动检查）已经查到的新版本，进这一页就摆出来，
@@ -1411,7 +1423,7 @@ function wireMachineUpdate() {
   if (known?.hasUpdate) {
     found = known;
     offerBtn(known);
-    say(`发现新版本 v${known.latest}（当前 v${known.current ?? '?'}）`, 'ok');
+    say(`发现新版本 v${known.latest}`, 'ok');
   }
 
   /* 按钮正在忙（检查中 / 升级中）就别覆盖它的文案 —— 自动检查撞进来时尤其明显 */

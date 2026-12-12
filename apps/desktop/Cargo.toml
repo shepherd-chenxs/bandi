@@ -31,6 +31,12 @@ serde_json = { version = "1", features = ["preserve_order"] }
 tauri = { version = "2", features = ["webview-data-url", "tray-icon", "image-png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# 2026-12-12：应用内更新要能「下载中途取消」—— 插件的 download() 没有 cancel 参数，
+# 只能把 download future 和取消旗 select，取消分支一返回 future 被丢掉、连接随之断开；
+# sleep 也只用到这一处。只开这两个 feature，别把当初卸掉的那堆 tokio 依赖又拖回来。
+tokio = { version = "1", features = ["macros", "time"] }
+# 更新清单端点要按「国内镜像」开关动态排序，UpdaterBuilder::endpoints 收的是 Url。
+url = "2"
 # 单实例：开机自启已经拉起一个班底时，用户再点桌面图标不该开出第二个窗口
 # （两个窗口连同一个 18787 端口，看着就是"数据重复了一份"的错觉）。
 # 插件必须注册在 Builder 的**第一位**，否则窗口会先建出来再被拦。

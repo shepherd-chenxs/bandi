@@ -16,3 +16,8 @@ commands.allow = ["update_check"]
 identifier = "allow-update-install"
 description = "允许页面下载并静默安装新版本（update_install）。装完由安装器把应用重新拉起来，本进程在安装前就退出（Windows）。"
 commands.allow = ["update_install"]
+
+[[permission]]
+identifier = "allow-update-cancel"
+description = "允许页面在下载安装包的过程中取消（update_cancel）。2026-12-12 用户实报『过程中无法取消』后加的；壳会 abort 掉下载 task，连接随之中断。"
+commands.allow = ["update_cancel"]

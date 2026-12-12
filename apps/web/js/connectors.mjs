@@ -2109,8 +2109,9 @@ export async function renderDeviceList() {
               <div class="about-ver-line">
                 <span class="machine-data">${hello?.version ? esc(`v${hello.version}`) : '—'}</span>
                 ${canUpdate ? '<button type="button" class="btn-sm" id="machineCheck">检查更新</button>' : ''}
+                <!-- 2026-12-12 用户：结果那句话跟在按钮后面，不要另起一行 -->
+                <p class="about-upd-note" id="machineUpdNote" hidden></p>
               </div>
-              <p class="about-upd-note" id="machineUpdNote" hidden></p>
             </div>`)}
           ${infoRow('机器名', `<div class="machine-data">${esc(hello?.hostname || '—')}</div>`)}
         </div>

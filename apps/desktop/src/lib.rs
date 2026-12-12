@@ -80,6 +80,68 @@ static QUITTING: AtomicBool = AtomicBool::new(false);
 /// 唯一防线。这里再锁一道，同时点两次也只会有一个真去下载/安装。
 static UPDATE_BUSY: AtomicBool = AtomicBool::new(false);
 
+/// 下载中用户按了「取消下载」（2026-12-12 用户实报："下载慢，而且过程中无法取消"）。
+///
+/// 插件只给分片回调、没有 cancel 参数，所以取消只能是**把那个 download future 丢掉**：
+/// `update_install` 把它钉在栈上、和这个旗子 select，取消分支一返回，reqwest 的连接
+/// 随 future 一起 drop。下一轮 `update_install` 开头会复位。
+static UPDATE_CANCEL: AtomicBool = AtomicBool::new(false);
+
+/// 更新清单的两个入口（同一份 Release 上的两个资产）。
+///
+/// 2026-12-12 之前壳里只认 `latest.json`，而它的下载 URL 写死成 GitHub 直连 ——
+/// 「设置 › 偏好设置 › 网络 › 国内镜像」那颗开关根本没接进来，用户看到的是
+/// "开关开着、安装包还是从 github.com 慢慢拉"。现在发布同时挂 `latest-mirror.json`
+/// （下载 URL 走 gh-proxy），壳按 `mirrorFirst` 决定先拉哪一份；签名校验仍由
+/// 插件做，一条也不能少。
+const GH_LATEST: &str =
+    "https://github.com/shepherd-chenxs/bandi/releases/latest/download/latest.json";
+const GH_LATEST_MIRROR: &str =
+    "https://github.com/shepherd-chenxs/bandi/releases/latest/download/latest-mirror.json";
+const GH_PROXY: &str = "https://gh-proxy.com/";
+
+/// 「国内镜像」的真源是 `%APPDATA%\bandi\config.json` 的 `mirrorFirst`
+/// （apps/server/src/config.mjs）。壳里也要读它，否则开关管不到自更新。
+/// 没设过时按服务端同一个默认：开（2026-12-03 起国内镜像默认开）。
+fn mirror_first() -> bool {
+    let dir = match std::env::var("BANDI_DATA") {
+        Ok(d) if !d.trim().is_empty() => std::path::PathBuf::from(d),
+        _ => match std::env::var("APPDATA") {
+            Ok(appdata) => std::path::PathBuf::from(appdata).join("bandi"),
+            Err(_) => return true,
+        },
+    };
+    let Ok(raw) = std::fs::read_to_string(dir.join("config.json")) else {
+        return true;
+    };
+    let Ok(cfg) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return true;
+    };
+    cfg.get("mirrorFirst")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true)
+}
+
+/// 按「国内镜像」开关排好清单顺序的更新器：开 = 镜像清单在前，关 = 直连清单在前。
+fn updater_for(app: &tauri::AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
+    use tauri_plugin_updater::UpdaterExt;
+
+    let parse = |s: String| url::Url::parse(&s).map_err(|e| format!("更新地址不对：{e}"));
+    let direct = parse(GH_LATEST.to_string())?;
+    let mirror = parse(format!("{}{}", GH_PROXY, GH_LATEST_MIRROR))?;
+    let endpoints = if mirror_first() {
+        vec![mirror, direct]
+    } else {
+        vec![direct, mirror]
+    };
+
+    app.updater_builder()
+        .endpoints(endpoints)
+        .map_err(|e| format!("更新器没准备好：{e}"))?
+        .build()
+        .map_err(|e| format!("更新器没准备好：{e}"))
+}
+
 /// 提前返回（查不到更新 / 下载失败）时自动放锁；安装成功这条路进程会被安装器关掉，
 /// 锁放不放已经无所谓了。
 struct UpdateBusyGuard;
@@ -274,7 +336,8 @@ pub fn run() {
             pick_directory,
             pick_file,
             update_check,
-            update_install
+            update_install,
+            update_cancel
         ])
         .setup(|app| {
             // 起控制面（最多等 45 秒）。这段时间还没有窗口 —— 用户看到的是"程序正在启动"。
@@ -993,10 +1056,8 @@ fn open_in_system_browser(url: &str) {
 /// cmd，也就不存在控制台窗口。
 #[tauri::command]
 async fn update_check(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    use tauri_plugin_updater::UpdaterExt;
-
     let current = app.package_info().version.to_string();
-    let updater = app.updater().map_err(|e| format!("更新器没准备好：{e}"))?;
+    let updater = updater_for(&app)?;
     // 查不到**照实报错**，不说成"已是最新"：服务端那条也钉着这句话，用户接下来
     // 要做的事完全不同（一个该查网络，一个什么都不用做）。
     let found = updater.check().await.map_err(|e| format!("查不到最新版本：{e}"))?;
@@ -1012,17 +1073,27 @@ async fn update_check(app: tauri::AppHandle) -> Result<serde_json::Value, String
     })
 }
 
+/// 下载中用户按「取消下载」时调这里：立旗，`update_install` 的 select 那个分支
+/// 会在 200ms 内看到并丢掉下载 future（连接随之断开）。没有正在跑的更新时调它无害
+/// （下一轮 `update_install` 开头会把旗复位）。
+#[tauri::command]
+fn update_cancel() {
+    UPDATE_CANCEL.store(true, Ordering::SeqCst);
+}
+
 /// 下载并装上。**这是最后一句会执行到的话**：Windows 上 `install()` 会起安装器然后
 /// `std::process::exit(0)`，进程就此结束 —— 前端不要等它的返回值来收尾，窗口会被
 /// 安装器关掉、装完自己回来。
 ///
 /// 进度用事件 `bandi-update-progress` 往外发（{ got, total, pct, installing }）：
 /// 命令是 await 着的，不能靠返回值刷进度条。
+///
+/// 「下载」这一步和取消旗 `select`（2026-12-12）：插件没有 cancel 参数，唯一能让
+/// 用户在下载中途停下来的办法就是丢掉 download future —— 连接会随它一起断。
 #[tauri::command]
 async fn update_install(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     use std::sync::atomic::{AtomicU64, Ordering};
     use tauri::Emitter;
-    use tauri_plugin_updater::UpdaterExt;
 
     // 先占锁：第二次点「更新」（另一个入口 / 刷新后的页面 / 第二个窗口）直接回绝，
     // 不然会并发下载、并发起安装器，最坏是装到一半互相覆盖。
@@ -1030,32 +1101,58 @@ async fn update_install(app: tauri::AppHandle) -> Result<serde_json::Value, Stri
         return Err("已经在更新中了，等这次装完再试".to_string());
     }
     let _busy = UpdateBusyGuard;
+    UPDATE_CANCEL.store(false, Ordering::SeqCst);
 
-    let updater = app.updater().map_err(|e| format!("更新器没准备好：{e}"))?;
+    let updater = updater_for(&app)?;
     let Some(update) = updater.check().await.map_err(|e| format!("查不到最新版本：{e}"))?
     else {
         return Err("已经是最新版本，没有可装的更新".to_string());
     };
     let latest = update.version.to_string();
 
+    /*
+     * 下载和「取消旗」赛跑：谁先到就选谁。
+     *
+     * 取消不是"通知插件停"——插件的 `download()` 没有 cancel 参数。能停下来的唯一
+     * 办法是**把这个 future 丢掉**：reqwest 的连接随 future 一起 drop。所以这里不
+     * spawn，直接把 download 钉在栈上 select，取消分支一返回，连接就断了。
+     */
     let got = AtomicU64::new(0);
     let emitter = app.clone();
-    let bytes = update
-        .download(
-            move |chunk, total| {
-                let n = got.fetch_add(chunk as u64, Ordering::Relaxed) + chunk as u64;
-                let pct = total
-                    .filter(|t| *t > 0)
-                    .map(|t| (n.saturating_mul(100) / t).min(100) as u32);
-                let _ = emitter.emit(
-                    "bandi-update-progress",
-                    serde_json::json!({ "got": n, "total": total, "pct": pct }),
-                );
-            },
-            || {},
-        )
-        .await
-        .map_err(|e| format!("下载安装包失败：{e}"))?;
+    let download = update.download(
+        move |chunk, total| {
+            let n = got.fetch_add(chunk as u64, Ordering::Relaxed) + chunk as u64;
+            let pct = total
+                .filter(|t| *t > 0)
+                .map(|t| (n.saturating_mul(100) / t).min(100) as u32);
+            let _ = emitter.emit(
+                "bandi-update-progress",
+                serde_json::json!({ "got": n, "total": total, "pct": pct }),
+            );
+        },
+        || {},
+    );
+    tokio::pin!(download);
+
+    let cancelled = async {
+        while !UPDATE_CANCEL.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    };
+    tokio::pin!(cancelled);
+
+    let bytes = match tokio::select! {
+        res = &mut download => Some(res),
+        _ = &mut cancelled => None,
+    } {
+        Some(res) => res.map_err(|e| format!("下载安装包失败：{e}"))?,
+        None => return Err("已取消下载".to_string()),
+    };
+
+    // 取消发生在"最后一片刚下完、安装还没开始"的缝里：这里再挡一次。
+    if UPDATE_CANCEL.load(Ordering::SeqCst) {
+        return Err("已取消下载".to_string());
+    }
 
     let _ = app.emit(
         "bandi-update-progress",

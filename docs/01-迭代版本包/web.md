@@ -3509,3 +3509,23 @@ auto，而是让描述框吃满 560px 里的剩余空间：`flex:1 1 auto; min-h
   `index.html` / `projects.mjs` / `flowpages.mjs` / `skills.mjs` / `experts.mjs` / 各 `style*.css`
   全动了，旧缓存的入口、页面和样式都对不上，必须整包重建）。清单注释说"新增模块必须进"，
   这三颗是漏登记，不是有意按需加载。
+
+#### 本机信息版本行收成一行（2026-12-12 用户："这个文案放到更新按钮后面，不要做两行。（当前 v1.9.14）括号里的说明去掉"）
+
+「设置 › 这台机器 › 版本」原来版本号/按钮一行、结果那句话另起一行，两行挤在一格里显得碎。
+
+- `connectors.mjs`：`#machineUpdNote` 从 `.about-ver` 挪进 `.about-ver-line`，跟在「检查更新」按钮后面。
+- `settings.mjs`：有新版时只说「发现新版本 vX」，「（当前 vX）」删掉 —— 版本号本来就在同一行左边。
+- `style-machine.css`：`.about-ver` 去掉纵向排布，`.about-ver-line` / `.about-upd-note` 加 `white-space: nowrap`，保证一直是一行。
+- `sw.js` → v510。
+
+#### 应用内更新：下载中途可取消（2026-12-12 用户："两个问题，1、下载慢 2、过程中无法取消"）
+
+- `update.mjs`：新增 `cancellable(job)` / `cancelUpgrade()`；壳里下载中把 `update_cancel` 发过去，
+  `update_install` 以「已取消下载」reject 时归为 `cancelled` 状态，不弹红条；`labelOf` 补 `cancelled`。
+- `titlebar.mjs` / `settings.mjs`：下载中按钮解禁成「下载中 X% · 取消」，点一下即取消；两处共用同一份状态。
+- `lib.rs`：`update_install` 里把 download future 钉在栈上、和「取消旗」`tokio::select!`，
+  取消分支一返回就丢掉 future（连接随之断开）；新增 `update_cancel` 命令（ACL：`allow-update-cancel`）。
+  下载慢的另一半在发布侧：`release.yml` 额外产出 `latest-mirror.json`，壳按 `config.json` 的
+  `mirrorFirst` 决定先拉镜像清单还是直连清单。
+- `sw.js` → v511。
