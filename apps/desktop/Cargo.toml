@@ -32,8 +32,8 @@ tauri = { version = "2", features = ["webview-data-url", "tray-icon", "image-png
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # 2026-12-12：应用内更新要能「下载中途取消」—— 插件的 download() 没有 cancel 参数，
-# 只能把下载+安装放进 task，用 select! 等「取消旗」先到就 abort；sleep 也只用到这一处。
-# 只开这两个 feature，别把当初卸掉的那堆 tokio 依赖又拖回来。
+# 只能把 download future 和取消旗 select，取消分支一返回 future 被丢掉、连接随之断开；
+# sleep 也只用到这一处。只开这两个 feature，别把当初卸掉的那堆 tokio 依赖又拖回来。
 tokio = { version = "1", features = ["macros", "time"] }
 # 更新清单端点要按「国内镜像」开关动态排序，UpdaterBuilder::endpoints 收的是 Url。
 url = "2"

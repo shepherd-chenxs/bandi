@@ -3524,7 +3524,8 @@ auto，而是让描述框吃满 560px 里的剩余空间：`flex:1 1 auto; min-h
 - `update.mjs`：新增 `cancellable(job)` / `cancelUpgrade()`；壳里下载中把 `update_cancel` 发过去，
   `update_install` 以「已取消下载」reject 时归为 `cancelled` 状态，不弹红条；`labelOf` 补 `cancelled`。
 - `titlebar.mjs` / `settings.mjs`：下载中按钮解禁成「下载中 X% · 取消」，点一下即取消；两处共用同一份状态。
-- `lib.rs`：`update_install` 把「下载 + 安装」放进 task，`tokio::select!` 等取消旗先到就 `abort` 掉；
-  新增 `update_cancel` 命令（ACL：`allow-update-cancel`）。下载慢的另一半在发布侧：
-  `release.yml` 额外产出 `latest-mirror.json`，壳按 `config.json` 的 `mirrorFirst` 决定先拉镜像清单还是直连清单。
+- `lib.rs`：`update_install` 里把 download future 钉在栈上、和「取消旗」`tokio::select!`，
+  取消分支一返回就丢掉 future（连接随之断开）；新增 `update_cancel` 命令（ACL：`allow-update-cancel`）。
+  下载慢的另一半在发布侧：`release.yml` 额外产出 `latest-mirror.json`，壳按 `config.json` 的
+  `mirrorFirst` 决定先拉镜像清单还是直连清单。
 - `sw.js` → v511。

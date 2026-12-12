@@ -82,10 +82,9 @@ static UPDATE_BUSY: AtomicBool = AtomicBool::new(false);
 
 /// 下载中用户按了「取消下载」（2026-12-12 用户实报："下载慢，而且过程中无法取消"）。
 ///
-/// 插件只给分片回调、没有 cancel 参数，所以取消只能是**把下载 task abort 掉**：
-/// `update_install` 把「下载 + 安装」整条放进 task，这里立旗后 select 的另一条分支
-/// abort 它 —— 连接随 future 一起断，不用等安装包下完。下一轮 `update_install`
-/// 开头会复位。
+/// 插件只给分片回调、没有 cancel 参数，所以取消只能是**把那个 download future 丢掉**：
+/// `update_install` 把它钉在栈上、和这个旗子 select，取消分支一返回，reqwest 的连接
+/// 随 future 一起 drop。下一轮 `update_install` 开头会复位。
 static UPDATE_CANCEL: AtomicBool = AtomicBool::new(false);
 
 /// 更新清单的两个入口（同一份 Release 上的两个资产）。
@@ -1074,9 +1073,9 @@ async fn update_check(app: tauri::AppHandle) -> Result<serde_json::Value, String
     })
 }
 
-/// 下载中用户按「取消下载」时调这里：立旗，`update_install` 的 select 那条分支
-/// 会在 200ms 内看到并 abort 掉下载 task。没有正在跑的更新时调它无害（下一轮
-/// `update_install` 开头会把旗复位）。
+/// 下载中用户按「取消下载」时调这里：立旗，`update_install` 的 select 那个分支
+/// 会在 200ms 内看到并丢掉下载 future（连接随之断开）。没有正在跑的更新时调它无害
+/// （下一轮 `update_install` 开头会把旗复位）。
 #[tauri::command]
 fn update_cancel() {
     UPDATE_CANCEL.store(true, Ordering::SeqCst);
@@ -1089,8 +1088,8 @@ fn update_cancel() {
 /// 进度用事件 `bandi-update-progress` 往外发（{ got, total, pct, installing }）：
 /// 命令是 await 着的，不能靠返回值刷进度条。
 ///
-/// 「下载 + 安装」整条放在 task 里（2026-12-12）：只有 task 能被 abort，而插件的
-/// `download()` 没有 cancel 参数 —— 这是唯一能让用户在下载中途停下来的办法。
+/// 「下载」这一步和取消旗 `select`（2026-12-12）：插件没有 cancel 参数，唯一能让
+/// 用户在下载中途停下来的办法就是丢掉 download future —— 连接会随它一起断。
 #[tauri::command]
 async fn update_install(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1111,65 +1110,30 @@ async fn update_install(app: tauri::AppHandle) -> Result<serde_json::Value, Stri
     };
     let latest = update.version.to_string();
 
-    let task_app = app.clone();
-    let mut task = tauri::async_runtime::spawn(async move {
-        let got = AtomicU64::new(0);
-        let emitter = task_app.clone();
-        let bytes = update
-            .download(
-                move |chunk, total| {
-                    let n = got.fetch_add(chunk as u64, Ordering::Relaxed) + chunk as u64;
-                    let pct = total
-                        .filter(|t| *t > 0)
-                        .map(|t| (n.saturating_mul(100) / t).min(100) as u32);
-                    let _ = emitter.emit(
-                        "bandi-update-progress",
-                        serde_json::json!({ "got": n, "total": total, "pct": pct }),
-                    );
-                },
-                || {},
-            )
-            .await
-            .map_err(|e| format!("下载安装包失败：{e}"))?;
+    /*
+     * 下载和「取消旗」赛跑：谁先到就选谁。
+     *
+     * 取消不是"通知插件停"——插件的 `download()` 没有 cancel 参数。能停下来的唯一
+     * 办法是**把这个 future 丢掉**：reqwest 的连接随 future 一起 drop。所以这里不
+     * spawn，直接把 download 钉在栈上 select，取消分支一返回，连接就断了。
+     */
+    let got = AtomicU64::new(0);
+    let emitter = app.clone();
+    let download = update.download(
+        move |chunk, total| {
+            let n = got.fetch_add(chunk as u64, Ordering::Relaxed) + chunk as u64;
+            let pct = total
+                .filter(|t| *t > 0)
+                .map(|t| (n.saturating_mul(100) / t).min(100) as u32);
+            let _ = emitter.emit(
+                "bandi-update-progress",
+                serde_json::json!({ "got": n, "total": total, "pct": pct }),
+            );
+        },
+        || {},
+    );
+    tokio::pin!(download);
 
-        // 取消发生在"最后一片刚下完、安装还没开始"的缝里：这里再挡一次。
-        if UPDATE_CANCEL.load(Ordering::SeqCst) {
-            return Err("已取消下载".to_string());
-        }
-
-        let _ = task_app.emit(
-            "bandi-update-progress",
-            serde_json::json!({ "pct": 100, "installing": true }),
-        );
-
-        /*
-         * 先把自己的摊子收了**再**装，顺序不能反。
-         *
-         * 安装器要覆盖 `$INSTDIR\node.exe`，而控制面就是它 —— 那个 node 是 shell.mjs 起的
-         * 子进程，本进程一 `exit` 就成孤儿，安装器静默覆盖会直接失败（v1.8.2 那次"点了升级
-         * 版本没变"就是这么来的）。`shell::stop()` 的做法跟正常退出一样：关 stdin 让
-         * shell.mjs 自己收掉它起的控制面，最多等 STOP_GRACE（8 秒）再掐。
-         *
-         * 收完之后页面就连不上服务了（页面本身就是它发的），所以顺手把窗口藏掉 ——
-         * 用户看到的是"窗口收起 → 静默装 → 新版自己回来"，而不是一屏断线的错误。
-         */
-        shell::stop();
-        if let Some(win) = task_app.get_webview_window("main") {
-            let _ = win.hide();
-        }
-
-        update.install(bytes).map_err(|e| format!("安装失败：{e}"))?;
-
-        // 走到这儿说明不是 Windows（那边 install 里已经 exit 了，这行永远到不了）。
-        // 别的平台装完自己重开；`Ok` 只是为了让返回类型闭合，前端拿不到它。
-        #[cfg(not(windows))]
-        task_app.restart();
-        #[allow(unreachable_code)]
-        Ok::<serde_json::Value, String>(serde_json::json!({ "installing": true, "latest": latest }))
-    });
-
-    // 等「下载+安装」或「用户取消」谁先到。select 结束后再 abort —— 在分支里直接叫
-    // abort 会和 `&mut task` 那个借用打架。
     let cancelled = async {
         while !UPDATE_CANCEL.load(Ordering::SeqCst) {
             tokio::time::sleep(Duration::from_millis(200)).await;
@@ -1177,20 +1141,48 @@ async fn update_install(app: tauri::AppHandle) -> Result<serde_json::Value, Stri
     };
     tokio::pin!(cancelled);
 
-    let settled = tokio::select! {
-        res = &mut task => Some(res),
+    let bytes = match tokio::select! {
+        res = &mut download => Some(res),
         _ = &mut cancelled => None,
+    } {
+        Some(res) => res.map_err(|e| format!("下载安装包失败：{e}"))?,
+        None => return Err("已取消下载".to_string()),
     };
 
-    match settled {
-        Some(res) => res
-            .map_err(|e| format!("更新任务异常：{e}"))
-            .and_then(|r| r),
-        None => {
-            task.abort();
-            Err("已取消下载".to_string())
-        }
+    // 取消发生在"最后一片刚下完、安装还没开始"的缝里：这里再挡一次。
+    if UPDATE_CANCEL.load(Ordering::SeqCst) {
+        return Err("已取消下载".to_string());
     }
+
+    let _ = app.emit(
+        "bandi-update-progress",
+        serde_json::json!({ "pct": 100, "installing": true }),
+    );
+
+    /*
+     * 先把自己的摊子收了**再**装，顺序不能反。
+     *
+     * 安装器要覆盖 `$INSTDIR\node.exe`，而控制面就是它 —— 那个 node 是 shell.mjs 起的
+     * 子进程，本进程一 `exit` 就成孤儿，安装器静默覆盖会直接失败（v1.8.2 那次"点了升级
+     * 版本没变"就是这么来的）。`shell::stop()` 的做法跟正常退出一样：关 stdin 让
+     * shell.mjs 自己收掉它起的控制面，最多等 STOP_GRACE（8 秒）再掐。
+     *
+     * 收完之后页面就连不上服务了（页面本身就是它发的），所以顺手把窗口藏掉 ——
+     * 用户看到的是"窗口收起 → 静默装 → 新版自己回来"，而不是一屏断线的错误。
+     */
+    shell::stop();
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.hide();
+    }
+
+    update.install(bytes).map_err(|e| format!("安装失败：{e}"))?;
+
+    // 走到这儿说明不是 Windows（那边 install 里已经 exit 了，这行永远到不了）。
+    // 别的平台装完自己重开；`Ok` 只是为了让返回类型闭合，前端拿不到它。
+    #[cfg(not(windows))]
+    app.restart();
+    #[allow(unreachable_code)]
+    Ok(serde_json::json!({ "installing": true, "latest": latest }))
 }
 
 /// 返回：选中的绝对路径；用户取消返回 `None`；出问题返回 `Err`（前端会退回页内浏览）。
