@@ -744,6 +744,14 @@ try {
 } catch (err) {
   console.log(`内置连接器 seed 失败（不影响启动）：${err?.message ?? err}`);
 }
+// 连接器账本里的本地脚本路径跟随安装位置（2026-12-12）：catalog 的 `${repo}` 是安装时
+// 展开的绝对路径，换目录重装后旧路径失效，宝螺这类连接器会永远 check 失败。
+try {
+  const healed = connectors.healLocalPaths();
+  if (healed.length) console.log(`连接器路径已跟随安装位置更新：${healed.join('、')}`);
+} catch (err) {
+  console.log(`连接器路径自愈失败（不影响启动）：${err?.message ?? err}`);
+}
 // 过期登录会话（2026-10-28 第三刀）：启动时扫一次就够 —— 不需要定时器
 // （平时 `userBySession` 撞到过期的也会顺手删，这里只是把"没人再来的"批量收掉；
 //   2026-10-31 起四道口径一起清：expiresAt 30 天 / 绝对 12h / 空闲 30min）

@@ -211,7 +211,7 @@ export function available(entry, { fresh = false } = {}) {
       timeout: c.timeoutMs,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: process.env,
+      env: childEnv(),
       encoding: 'utf8',
     });
     result = { ok: true };
@@ -305,7 +305,7 @@ export async function openDesktopApp(entry) {
       timeout: c.timeoutMs ?? 8000,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'ignore'],
-      env: process.env,
+      env: childEnv(),
       encoding: 'utf8',
     });
   } catch {
@@ -490,6 +490,52 @@ export function ensureBuiltinConnectors() {
 }
 
 /**
+ * 把账本里指向**旧安装目录**的本地脚本路径改回当前 repoRoot（2026-12-12 用户实报）。
+ *
+ * 为什么会有旧路径：catalog 的 `${repo}` 是在**安装那一刻**展开成绝对路径存进账本的
+ * （见 catalog.mjs 的 substitute）。用户换安装目录重装（比如从
+ * `%LOCALAPPDATA%\Programs\bandi-desktop` 换到 `D:\Program Files\bandi-desktop`）后，
+ * 账本里还是老路径 —— 宝螺这类连接器的 check 就永远跑在一个不存在的文件上，
+ * 表现同样是"装好了却不认"（与 PATH 里没有 node 是两个独立的坑，都会走到同一句提示）。
+ *
+ * 只动 `source.kind === 'local'` 且 ref 是仓库内相对路径（`apps/...`）的条目：
+ * 这种条目的脚本一定在 repoRoot 下，路径可以安全重算。用户自己的脚本、远端 HTTP 一律不碰。
+ * 幂等：路径已经对了就一个字节都不写。返回这次改了哪些 id。
+ */
+export function healLocalPaths() {
+  const saved = readSaved();
+  const moved = [];
+  const norm = (s) => String(s ?? '').replace(/\\/g, '/');
+  for (const [id, raw] of Object.entries(saved)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const src = raw.source && typeof raw.source === 'object' ? raw.source : {};
+    if (String(src.kind) !== 'local') continue;
+    const ref = norm(src.ref);
+    if (!ref.startsWith('apps/')) continue;
+    const want = path.join(repoRoot, ...ref.split('/'));
+    if (!fs.existsSync(want)) continue;
+    /* 只改「是这个脚本、但目录不对」的那种参数；别人手写的相对参数原样留着 */
+    const fixArgs = (list) =>
+      Array.isArray(list)
+        ? list.map((a) => {
+            const s = norm(a);
+            return s.endsWith(ref) && s !== norm(want) ? want : a;
+          })
+        : list;
+    const next = { ...raw, args: fixArgs(raw.args) };
+    if (raw.check && typeof raw.check === 'object') {
+      next.check = { ...raw.check, args: fixArgs(raw.check.args) };
+    }
+    if (JSON.stringify(next) !== JSON.stringify(raw)) {
+      saved[id] = next;
+      moved.push(id);
+    }
+  }
+  if (moved.length) writeSaved(saved);
+  return moved;
+}
+
+/**
  * Windows 上 `npx` / `npm` 是 .cmd 垫片：直接起会 ENOENT —— Node 和 CLI 的 MCP 客户端
  * 都不会自己解析 PATHEXT（实测：spawn npx → ENOENT；cmd /c npx → 270ms 起来）。
  * 所以统一在这一处补一层 cmd /c，codex、claude、实探三条路都走它，不各写一遍。
@@ -503,6 +549,29 @@ function launcher(entry) {
   const ext = path.extname(cmd).toLowerCase();
   if (path.isAbsolute(cmd) && (ext === '.exe' || ext === '.com')) return { command: cmd, args: entry.args };
   return { command: shell, args: ['/c', cmd, ...entry.args] };
+}
+
+/**
+ * 连接器子进程的环境：保证 `node` 一定解析得到（2026-12-12 用户实报「宝螺装了却没检测到」）。
+ *
+ * 为什么：桌面版自带 node（安装目录里那份），但它**不在系统 PATH 上**；而连接器的
+ * check / 启动命令写的就是 `node`（见 apps/server/catalog/connectors.json）。GUI 双击起的班底，
+ * PATH 是 Explorer 那份（没有 node），`cmd /c node …` 直接回「'node' 不是内部或外部命令」
+ * —— check 失败，界面上就成了"装了也显示未安装/未连接"。
+ *
+ * 做法与 `agentEnv()`（git-repos.mjs）同一条口径：把我们自己的 node 目录排在最前，
+ * 只影响班底派出去的子进程，不动系统环境。
+ */
+function childEnv() {
+  const env = { ...process.env };
+  const dir = path.dirname(process.execPath);
+  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+  const cur = env[key] ?? '';
+  const same = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+  if (!cur.split(path.delimiter).some((d) => d && same(d, dir))) {
+    env[key] = cur ? `${dir}${path.delimiter}${cur}` : dir;
+  }
+  return env;
 }
 
 /* ------------------------------------------------------------ 接线：codex */
@@ -680,7 +749,7 @@ export function probe(id, { timeoutMs = 20000, force = false } = {}) {
   if (!force && hit && Date.now() - hit.at < PROBE_TTL) return Promise.resolve(hit.data);
 
   // 引用型凭据：从**本进程**的环境解析（子进程也是这么继承的）。缺了直接说，别等它起不来
-  const env = { ...process.env };
+  const env = childEnv();
   const missing = [];
   for (const [k, v] of Object.entries(e.env)) {
     if (isRef(v)) {
