@@ -434,6 +434,44 @@
   }
 
   /*
+   * 项目分隔带 + 员工行加高（2026-12-13 用户：项目栏要加背景色分隔、数字员工行加高）。
+   *   · 项目名那一行铺一条浅底色通栏当"分组标题带"，员工行仍铺白 —— 组与组靠这条
+   *     带子分开，不做卡片（真机上卡片式反而显得零碎）；
+   *   · 员工行从桌面那套 30px 出头的小行抬到 50px，头像 20→32、字号 12.5→15，
+   *     触屏上更好点，也让项目内成员之间不再挤成一片。
+   */
+  .list-body .item.pj-row { background: var(--mb-fill); }
+  .list-body .item.pj-row:active { background: var(--mb-press, var(--active)); }
+  /* 上一组的员工列表之后才留 8px：组头上方一条白缝，分组带才立得起来 */
+  .pj-sess-list + .item.pj-row,
+  .pj-sess-list + .pj-grp-head.is-loose { margin-top: 8px; }
+
+  /* 「未归属」不是项目行，但同样是一条分组标题带，跟项目行对齐 */
+  .list-body .pj-grp-head.is-loose {
+    padding: 14px var(--mb-pad, 16px);
+    border-radius: 0;
+    background: var(--mb-fill);
+  }
+  .list-body .pj-grp-head.is-loose .pj-grp-name { font-size: 16px; font-weight: 500; }
+
+  .pj-sess-list { padding: 3px 8px 9px 15px; }
+  .pj-sess {
+    min-height: 50px;
+    gap: 10px;
+    padding: 9px 10px;
+    border-radius: 10px;
+  }
+  .pj-sess:active { background: var(--mb-press, var(--active)); }
+  .pj-sess-ava,
+  .pj-sess-ava .avatar {
+    width: 32px; height: 32px; flex: 0 0 32px;
+  }
+  .pj-sess-ava .avatar { font-size: 13px; }
+  .pj-sess-t { font-size: 15px; }
+  .pj-sess-tag { font-size: 11px; padding: 0 4px; }
+  .pj-sess-empty { padding: 10px 10px 12px; font-size: 13px; }
+
+  /*
    * 行内那颗状态点（「● 10 人 · …」）：8px 圆点在 14px 文字里偏大且悬空，
    * 压到 7px 并以 inline-block 跟随文字基线 —— 桌面是 flex 子项，手机这里是文字流。
    */
