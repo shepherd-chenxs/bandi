@@ -17,8 +17,8 @@
  *     没有格（换机器清过历史）就直接调 close 收画面。
  *   registerUp(view, fn)
  *     下钻页的上一层 —— 必须**与页内那颗 ‹ 是同一个动作**（同一个函数引用，别抄一遍）。
- *   一级栏的非首页 tab（通讯录 / 会话 / 我的…）按返回先回「工作台」，不是退 App：
- *     registerHomeUp('plugins', () => setNav('plugins'))
+ *   一级栏的非首页 tab（任务 / 定时任务 / 我的…）按返回先回「项目」，不是退 App：
+ *     registerHomeUp('projects', () => setNav('projects'))
  *
  * 判断顺序：栈顶浮层 → 下钻页的上一层 → 非首页 tab 回家 → 交还壳（退后台）。
  * 最后一档是 Android 的标准语义：根页按返回 = 退到桌面，而不是被吞掉做成"按了没反应"。

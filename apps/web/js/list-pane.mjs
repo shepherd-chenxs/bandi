@@ -103,6 +103,9 @@ export function renderList() {
      body.no-list 整列收起 —— 这儿没有清单可画。不接住的话会掉到最底下兜底，
      在隐藏的左栏里白跑一趟数据、还会把标题/搜索框状态带歪。 */
   if (S.nav === 'tasks') return;
+  /* 定时任务（2026-12-13 升成手机底部 tab）：跟「任务」同款整页 —— 左栏由 body.no-list
+     整列收起，这里没有清单可画，不接住只会掉到兜底分支白跑一趟。 */
+  if (S.nav === 'schedules') return;
   /* 项目（2026-12-05 升成一级栏）：左栏 = 项目列表，画法与「工作台 › 项目」那套**同一份**
      （renderProjectList）。看板态（projectList=false）左栏整列收起，没有清单可画 ——
      不接住的话会掉到最底下按兜底分支，在隐藏的左栏里白画一份清单。 */
@@ -176,21 +179,10 @@ export function renderList() {
         '<div class="who"><div class="line1"><b>我的</b></div></div>' +
         '</div></div></div>';
       /*
-       * 底部的退场行（2026-12-02）：原来在「我的 › 设置」子页最底下，那个子页撤了，
-       * 跟着搬到设置列表页最底 —— 手机上"走人"是低频且不可逆的动作，收在设置最下面
-       * （2026-11-11 用户原话："退出按钮放到设置页面"）。桌面一直是「我的」身份卡底。
-       *
-       * 走事件而不是 import logout：list-pane 与 settings 本来就互相 import，再加一条
-       * 调用关系只会让环更难拆 —— settings.mjs 那边认领 mb-logout，调的是同一个 logout()。
-       * data-nodetail：让 mobile.mjs 的列表点击委托跳过它（否则会被当成"进详情"压一格历史）。
+       * 底部的退场行 2026-12-13 搬回「我的」页（用户："手机端的把退出按钮从设置里拿出来，
+       * 然后去掉设置菜单"）—— 手机不再有设置入口，这一页只剩深链接可达的偏好分节，
+       * 退场行留在一个进不来的地方等于藏起来了。
        */
-      const outRow = S.auth?.kind === 'user'
-        ? '<div class="mb-set-group"><div class="mb-set-card">'
-          + '<div class="item mb-set-out" data-me-logout data-nodetail role="button" tabindex="0">'
-          + '<div class="who"><div class="line1"><b>退出登录</b></div></div></div></div></div>'
-        : '<div class="mb-set-group"><div class="mb-set-card">'
-          + '<div class="item mb-set-out" data-me-login data-nodetail role="button" tabindex="0">'
-          + '<div class="who"><div class="line1"><b>去登录</b></div></div></div></div></div>';
       body.innerHTML =
         backRow +
         (shown.length
@@ -216,13 +208,10 @@ export function renderList() {
                   g.title ? `<div class="mb-set-head">${headIcon}${esc(g.title)}</div>` : ''
                 }<div class="mb-set-card">${rows}</div></div>`;
               })
-              .join('') + outRow
+              .join('')
           : '<div class="empty" style="padding:40px 16px">没找到相关的设置</div>');
       body.querySelector('[data-me-back]').onclick = () =>
         document.dispatchEvent(new CustomEvent('mb-nav', { detail: { nav: 'me' } }));
-      body.querySelector('[data-me-logout]')?.addEventListener('click', () =>
-        document.dispatchEvent(new CustomEvent('mb-logout')));
-      body.querySelector('[data-me-login]')?.addEventListener('click', () => location.reload());
       body.querySelectorAll('[data-set]').forEach((el) => {
         el.onclick = () => openSettings(el.dataset.set);
         el.onkeydown = (ev) => {

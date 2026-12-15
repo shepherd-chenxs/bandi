@@ -230,9 +230,10 @@ export const ROUTES = {
     // 从会话卡票 / 流程步骤点开的是弹窗，不进这条路由（2026-10-26）。
     return openTaskCardPage(id, { fromAll, fromFlow });
   },
-  // 定时任务：工作台里的一页（2026-10-17 从设置搬过来）
+  // 定时任务：工作台里的一页（2026-10-17 从设置搬过来）。2026-12-13 起它也是手机底部
+  // 的一个 tab —— 高亮由 state.mjs 折算回「工作台」，手机 tab 栏再按 S.route 点亮自己。
   schedules: () => {
-    setNav('plugins', { skipOpen: true });
+    setNav('schedules', { skipOpen: true });
     return openSchedules();
   },
   // 协作中心 2026-11-07 随协作子系统整体退场；存过的旧位置 {view:'collab'}

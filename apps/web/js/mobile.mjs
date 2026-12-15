@@ -5,7 +5,7 @@
  *      mobile.css 的 @media，行为相关折叠走这两个状态类）；
  *   ② 主从折叠：窄屏下"左栏列表 + 右栏详情"变两级导航 —— 点列表行进详情
  *      （body.mb-detail-open），顶部「← 返回」栏回列表，滚动位置保留；
- *   ③ 底部导航（P1-1）：≤900px 四 tab「工作台 / 项目 / 任务 / 我的」，详情页自动隐藏；
+ *   ③ 底部导航（P1-1）：≤900px 四 tab「项目 / 任务 / 定时任务 / 我的」，详情页自动隐藏；
  *   ④ 键盘适配：visualViewport 高度喂给 --mb-vh，对话页输入栏不挡；
  *   ⑤ 401 引导（PRD P0-3）：会话失效（E4010/E4012）→ **壳里交给壳**静默重签票
  *      （`BandiShell.sessionExpired`），浏览器才重载一次拿中枢登录页。
@@ -20,7 +20,7 @@
  * 的输出结构；不动 #listBody 的 innerHTML；搜索/筛选照旧只重画结果块。
  */
 import { load, setNav } from './state.mjs';
-import { $ } from './core.mjs';
+import { $, S } from './core.mjs';
 import { closeDrawer } from './experts.mjs';
 import { back as stackBack, canGoUp, registerHomeUp, registerLayer } from './navstack.mjs';
 
@@ -147,8 +147,11 @@ backbar.querySelector('button').addEventListener('click', leaveDetail);
 document.body.append(backbar);
 
 // 聊天页自带的返回按钮（chat.mjs 的 .mb-chat-back）派这个事件回来 —— 走事件
-// 而不是 import，避免 chat.mjs 反向依赖 mobile.mjs 造成循环
-document.addEventListener('mb-back', leaveDetail);
+// 而不是 import，避免 chat.mjs 反向依赖 mobile.mjs 造成循环。
+// 这里走 navstack 而不是直接 leaveDetail：从项目详情点进来的私聊
+// （route projConv）由 project-subpage 层先接住，返回该回项目详情，不是把整个
+// 详情折叠收掉（2026-12-13 用户实报）。
+document.addEventListener('mb-back', () => stackBack());
 
 /*
  * 程序化进详情（2026-11-03）：不是点列表行进来的详情 —— 刷新后 restorePlace 直达
@@ -281,10 +284,11 @@ registerLayer({
   },
 });
 /*
- * 非首页 tab 按返回 = 回工作台（Android / 主流手机 App 同款：通讯录、会话、我的都不是"根"）。
+ * 非首页 tab 按返回 = 回首页 tab（Android / 主流手机 App 同款：通讯录、会话、我的都不是"根"）。
  * 不登记的话这些 tab 按返回直接退后台 —— 那不是"退出 App 的自由"，是"回不去了"。
+ * 2026-12-13：首页 tab 由「工作台」换成「项目」（工作台 tab 已撤，项目是第一格）。
  */
-registerHomeUp('plugins', () => setNav('plugins'));
+registerHomeUp('projects', () => setNav('projects'));
 
 /*
  * 挂给壳（app.local.bandi.mobile 的 BandiShell 之外，直接 evaluateJavascript 调）：
@@ -320,9 +324,11 @@ $('listBody').addEventListener(
 /* ---------------------------------------------------------------- ③ 底部导航 */
 
 /*
- * 四 tab：工作台 / 项目 / 任务 / 我的 —— 映射 setNav('plugins' | 'projects' | 'tasks' | 'me')。
- * 2026-12-10：消息 / 通讯录入口收掉，空出的两格换成项目 / 任务（跟桌面一级栏对齐）。
- * 高亮同步机制不变：setNav 点亮桌面 rail 上对应的 data-nav，syncTabs 按 .nav-btn.active 对齐。
+ * 四 tab：项目 / 任务 / 定时任务 / 我的 —— 映射 setNav('projects' | 'tasks' | 'schedules' | 'me')。
+ * 2026-12-13：撤掉「工作台」tab（它只是去别的页的中转，手机上每样都有自己的入口），
+ * 空出的那格给「定时任务」—— 到点跑活是手机上最常看的一页，不该再先进工作台点磁贴。
+ * 高亮同步机制不变：setNav 点亮桌面 rail 上对应的 data-nav，syncTabs 按 .nav-btn.active 对齐；
+ * 定时任务在 rail 上没有按钮（高亮折到「工作台」），这颗 tab 按 S.route 认领。
  *
  * 信箱（2026-11-11）**不进 tab 栏**：用户拍板把入口放到「我的」页（settings.mjs 的 openMe，
  * 窄屏才画那一行），tab 栏保持四颗。这里只留注释说明来过又撤掉的那一版 ——
@@ -339,10 +345,6 @@ $('listBody').addEventListener(
 const tabbar = document.createElement('nav');
 tabbar.className = 'mb-tabbar';
 tabbar.innerHTML = `
-  <button type="button" class="mb-tab" data-tab="plugins">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="3" width="7.6" height="7.6" rx="2"/><rect x="13.4" y="3" width="7.6" height="7.6" rx="2"/><rect x="3" y="13.4" width="7.6" height="7.6" rx="2"/><rect x="13.4" y="13.4" width="7.6" height="7.6" rx="2"/></svg>
-    <span>工作台</span>
-  </button>
   <button type="button" class="mb-tab" data-tab="projects">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3.4 7.4a2 2 0 0 1 2-2h3.3l1.9 2.1h6.9a2 2 0 0 1 2 2v8.1a2 2 0 0 1-2 2H5.4a2 2 0 0 1-2-2z"/><path d="M3.4 10.6h17.1" stroke-linecap="round"/></svg>
     <span>项目</span>
@@ -350,6 +352,11 @@ tabbar.innerHTML = `
   <button type="button" class="mb-tab" data-tab="tasks">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4.4" width="16" height="15.6" rx="2.4"/><path d="M8.2 9.6l1.5 1.5 2.8-2.8"/><path d="M8.2 15.4l1.5 1.5 2.8-2.8"/></svg>
     <span>任务</span>
+  </button>
+  <!-- 定时任务（2026-12-13）：顶掉原来的「工作台」格。图标跟工作台宫格里那张卡同款时钟。 -->
+  <button type="button" class="mb-tab" data-tab="schedules">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.5V12l3 2.2"/></svg>
+    <span>定时任务</span>
   </button>
   <!-- 「我的」= 人形轮廓（2026-11 第二版）：原来是"圆 + 八条放射线"，那是**亮度/太阳**
        的图形语言，图标下面还写着「我的」—— 第一眼会被读成"切换主题"。
@@ -414,14 +421,16 @@ document.addEventListener('mb-nav', (e) => {
 });
 
 function syncTabs() {
-  // 高亮以左栏 .nav-btn.active 为准 —— setNav 已经把 workflows / experts 折算到「工作台」
-  // 那一格（见 state.mjs 的 hl），所以这里只读 DOM，**不再做第二套映射**：
+  // 高亮以左栏 .nav-btn.active 为准 —— setNav 已经把 workflows / experts / schedules 折算到
+  // 「工作台」那一格（见 state.mjs 的 hl），所以这里只读 DOM，**不再做第二套映射**：
   // 2026-12-11 之前这里还留着一条「tasks → 亮工作台」的老规则，而任务早就是自己的 tab 了，
   // 结果是停在任务页时「工作台」和「任务」一起亮。
   const activeNav = document.querySelector('.nav-btn.active')?.dataset.nav ?? '';
+  // 定时任务没有对应的 rail 按钮（高亮体现在「工作台」上），这颗 tab 只能按具体路由认领。
+  const onSchedules = S.route?.view === 'schedules';
   tabbar.querySelectorAll('.mb-tab').forEach((b) => {
     const hit =
-      activeNav === b.dataset.tab ||
+      (b.dataset.tab === 'schedules' ? onSchedules : activeNav === b.dataset.tab) ||
       // 设置页是「我的」的下一级（2026-11-01）：停在设置上时 tab 仍亮「我的」。
       // 不然手机上从「我的」点进设置后，底部 tab 一个都不亮 —— 看着像"哪儿都没选中"。
       // 信箱（2026-11-11 起入口在「我的」页）同理：它现在是「我的」的下一级，

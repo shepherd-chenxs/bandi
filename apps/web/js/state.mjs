@@ -144,7 +144,7 @@ export async function load(opts = {}) {
  * 以前逐个写 `if (nav === 'messages') …`，删了栏目就得回来补一条，漏一个就画出一页
  * rail 上根本没有按钮的界面（用户实报过两次）。
  */
-export const NAVS = new Set(['inbox', 'tasks', 'projects', 'plugins', 'workflows', 'experts', 'settings', 'me']);
+export const NAVS = new Set(['inbox', 'tasks', 'projects', 'plugins', 'workflows', 'experts', 'schedules', 'settings', 'me']);
 
 
 
@@ -182,7 +182,9 @@ export function setNav(nav, opts = {}) {
   // 它仍是一级栏的一种状态（左栏归属、位置记忆都靠它），所以高亮落在「工作台」上 ——
   // 否则看着像"哪儿都没选中"。
   // 专家库同理（2026-12-10）：入口在工作台宫格的磁贴里，高亮跟着落在「工作台」。
-  const hl = nav === 'workflows' || nav === 'experts' ? 'plugins' : nav;
+  // 定时任务（2026-12-13）：手机升成底部 tab 后它有了自己的 nav，桌面 rail 仍没有按钮，
+  // 高亮同样落在「工作台」（手机上由 tab 栏按 S.route 单独点「定时任务」）。
+  const hl = nav === 'workflows' || nav === 'experts' || nav === 'schedules' ? 'plugins' : nav;
   document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.nav === hl));
   setListTitle(
     nav === 'inbox' ? '信箱'
@@ -191,6 +193,7 @@ export function setNav(nav, opts = {}) {
     : nav === 'plugins' ? '工作台'
     : nav === 'projects' ? '项目'
     : nav === 'experts' ? '专家库'
+    : nav === 'schedules' ? '定时任务'
     : nav === 'me' ? '我的'
     : '设置',
   );
@@ -199,12 +202,12 @@ export function setNav(nav, opts = {}) {
   // 消息/通讯录页已下线：右上角 ＋ 只在项目页露脸（其余整页左栏都收起）
   $('listAction').classList.toggle(
     'hidden',
-    nav === 'settings' || nav === 'inbox' || nav === 'workflows' || nav === 'plugins' || nav === 'experts' || nav === 'me' || nav === 'tasks',
+    nav === 'settings' || nav === 'inbox' || nav === 'workflows' || nav === 'plugins' || nav === 'experts' || nav === 'schedules' || nav === 'me' || nav === 'tasks',
   );
   // 工作台：宫格首页左栏整个收掉；进插件后左栏让位给插件自己的列表（搜索框对插件没用）。
   // 专家库是整页卡片墙，搜索框同样没用 —— 一起收掉。我的页同理（整页，见 settings.mjs openMe）。
   // 信箱（2026-11-12）：通知多了翻着找费劲，搜索框放开 —— 过滤在 inbox.mjs 自己做。
-  $('search').closest('.list-search')?.classList.toggle('hidden', nav === 'plugins' || nav === 'experts' || nav === 'me' || nav === 'tasks');
+  $('search').closest('.list-search')?.classList.toggle('hidden', nav === 'plugins' || nav === 'experts' || nav === 'schedules' || nav === 'me' || nav === 'tasks');
   // 换栏顺手清搜索（2026-10-29）：旧关键词是上一个栏的语境（在代码托管搜仓库名，
   // 切到项目不该还滤着）。只在**真的换了栏**时清 —— 同栏内点行重摆
   // （比如项目树里点开一段会话）不能把用户正打着字的搜索框清掉。
@@ -217,7 +220,7 @@ export function setNav(nav, opts = {}) {
   // 工作台是整页宫格，二级列表栏在那儿没用 —— 整列收掉（见 CSS 的 body.no-list）。专家库、我的页同理。
   // 信箱（2026-11-11 用户："改成左侧列表，右边详情"）：左栏不再收掉，清单就住在二级列表里。
   // 任务（2026-12-04 升成一级栏）：任务页是满屏看板/列表，左栏同样没有东西可放，一起收掉。
-  document.body.classList.toggle('no-list', nav === 'plugins' || nav === 'experts' || nav === 'me' || nav === 'tasks');
+  document.body.classList.toggle('no-list', nav === 'plugins' || nav === 'experts' || nav === 'schedules' || nav === 'me' || nav === 'tasks');
   /*
    * 占位文案按栏回落（2026-11-02）：各页在自己的 renderList 分支里改 placeholder
    * （搜流程 / 搜项目名 / 搜索设置 …），换栏时先归位默认值，否则从设置切回消息，
@@ -250,6 +253,9 @@ export function setNav(nav, opts = {}) {
   // 别在这儿直接 import openTaskBoard：state ← projects 已经反向依赖（projects 要 setNav），
   // 再连一条就成环了；openRoute 本来就是"整站唯一的分发点"。
   else if (nav === 'tasks') openRoute({ view: 'taskBoard' }).catch((e) => toast(e.message, 'error'));
+  // 定时任务（2026-12-13 升成手机底部 tab）：页面仍住在工作台那套整页里（#pluginView），
+  // 跟「任务」一样走 openRoute 转一手；ROUTES.schedules 里把 nav 落成 schedules。
+  else if (nav === 'schedules') openRoute({ view: 'schedules' }).catch((e) => toast(e.message, 'error'));
   else if (nav === 'inbox') openInbox();
   // 兜底（一级栏之外的老 nav 名）：主区回聊天视图
   else showView('chat');
