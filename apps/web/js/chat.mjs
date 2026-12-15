@@ -2693,7 +2693,7 @@ function permDetailHtml(persona, role, perms) {
     : [];
   // repo-keeper 额外
   const repoApis = permKeys.includes('repo.deliver')
-    ? [{ call: 'POST /api/agent/deliver', note: '交付：提交→推送→开 PR' }]
+    ? [{ call: 'POST /api/agent/deliver', note: '交付：推送→开 PR（默认只推已提交；仓库按这次活的项目选）' }]
     : [];
 
   const section = (title, items) => items.length ? `

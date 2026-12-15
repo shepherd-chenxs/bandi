@@ -39,6 +39,9 @@ const RUN = [
   // 交付动作（2026-11-19）：把"提交→推送→开PR"和"跑全量闸门"做成两条运行钥匙可达的动作。
   // 治的是"6 条命令 = 6 次模型往返 = 6 分钟纯等待"（实报 r-4c85d92c）；纯静态断言，不起服务。
   'apps/server/src/smoke-agent-deliver.mjs',
+  // 交付误投（2026-12-15，实报 PR #144）：仓库管家跨项目代管时，仓库要按「这次活的项目」选
+  // （run → 项目 → root），交付默认只推已提交。真 handler + 两个本地裸仓库 + 假 GitHub。
+  'apps/server/src/smoke-agent-deliver-repo.mjs',
   // 产物发进聊天（2026-11-23）：员工把本地成片/图登记成会话附件，回话带可点 chip。
   // 纯静态断言，不起服务。
   'apps/server/src/smoke-agent-files.mjs',

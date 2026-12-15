@@ -330,7 +330,7 @@ export const ROUTES = [
    * 所以不需要另外教它"能干什么"。
    */
   { id: 'agent.gate', m: ['POST'], path: p('/api/agent/gate'), auth: 'session', run: true, call: 'POST /api/agent/gate', note: '跑全量闸门：只回"过没过 + 挂了哪几项 + 日志路径"，别自己一条条跑用例' },
-  { id: 'agent.deliver', m: ['POST'], path: p('/api/agent/deliver'), auth: 'session', run: true, call: 'POST /api/agent/deliver', note: '交付：提交 → 推送 → 开 PR 一条命令做完，体 {title, message}；别自己拼 git 命令' },
+  { id: 'agent.deliver', m: ['POST'], path: p('/api/agent/deliver'), auth: 'session', run: true, call: 'POST /api/agent/deliver', note: '交付：推送 → 开 PR 一条命令做完，体 {title, message}；默认只推已提交（includeDirty:false），要带未提交改动必须 includeDirty:true + paths 点名。仓库按这次活的项目选，不按工作目录' },
   /*
    * 产物发进聊天（2026-11-23）：做出了成片 / 图 / 报告，用这条把本地文件登记成本次会话附件，
    * 回话里就带一颗能点开的 chip（也把返回的 url 写进回话文本兜底）。

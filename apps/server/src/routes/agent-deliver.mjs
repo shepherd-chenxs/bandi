@@ -64,19 +64,89 @@ function identityOf(req, res) {
 }
 
 /**
- * 认仓库：persona.cwd 必须落在某个已接入仓库里。
- * 返回 `{ row }` 或 `{ error }`（错误话里要说清"你现在在哪、该怎么接"）。
+ * 这次运行属于哪个**真实项目**：run.projectId 优先 → 卡 → 会话，跳过内置「默认项目」。
+ *
+ * 为什么跳过内置默认项目：1:1 会话建出来一律兜到它（store/conversations.mjs），root 是
+ * `文档\bandi\default-workspace`，不是任何人的仓库。若把它当成项目归属，普通聊天里
+ * 原本按 persona.cwd 交付的活会突然 400 —— 这不是这次要改的行为。
+ * 真正带仓库的项目（builtIn=0）仍然优先于 cwd，跨项目代管正是靠它纠正。
  */
-function repoOf(persona) {
+function projectOfRun(cred) {
+  let runRow = null;
+  try {
+    runRow = store.getRunRow(cred.runId);
+  } catch {
+    /* 库读不到就按没有项目归属处理 */
+  }
+  const realProject = (projectId) => {
+    if (!projectId) return null;
+    try {
+      const project = store.getProject(projectId);
+      return project && !project.builtIn ? { projectId, project } : null;
+    } catch {
+      return null;
+    }
+  };
+  const fromRun = realProject(runRow?.projectId ?? null);
+  if (fromRun) return fromRun;
+  let cardProjectId = null;
+  try {
+    cardProjectId = store.getProjectTaskByRunId(cred.runId)?.projectId ?? null;
+  } catch {
+    /* 卡查不到就继续看会话 */
+  }
+  const fromCard = realProject(cardProjectId);
+  if (fromCard) return fromCard;
+  let convProjectId = null;
+  try {
+    convProjectId = runRow?.conversationId
+      ? store.getProjectTaskByConversation(runRow.conversationId)?.projectId ?? null
+      : null;
+  } catch {
+    /* 会话查不到就当没有 */
+  }
+  return realProject(convProjectId);
+}
+
+/**
+ * 认仓库：**先按这次活的项目**（run → 项目 → project.root），与卡上 `/pr/create` 同一条链；
+ * 项目推不出来（普通聊天之类）才退回 persona.cwd。
+ *
+ * 为什么不先看 persona.cwd（2026-12-15 误投事故）：仓库管家跨项目代管时 cwd 还停在
+ * 自己的仓库，活却属于别的项目 —— 按 cwd 认就会把 PR 开到错误仓库（实报 PR #144）。
+ */
+function repoOf(persona, cred) {
+  const ctx = projectOfRun(cred);
+  if (ctx?.project) {
+    const root = String(ctx.project.root ?? '').trim();
+    if (!root) {
+      return { error: `这次活挂着项目「${ctx.project.name ?? ctx.project.id}」，但项目目录是空的 —— 让雇主在项目里指定一个仓库目录` };
+    }
+    const hit = git.repoForCwd(root);
+    if (!hit) {
+      return {
+        error: `这次活挂着项目「${ctx.project.name ?? ctx.project.id}」（目录 ${root}），它不在任何**已接入**的仓库里。先去「工作台 → 研发 → 代码托管」把这个仓库接进来，别按工作目录猜一个仓库交付`,
+      };
+    }
+    const row = store.getGitRepoByRef(hit.fullName);
+    if (!row) {
+      return { error: `项目目录对应的仓库 ${hit.fullName} 已经不在清单里了 —— 去「代码托管」重新接一次` };
+    }
+    return { row, cwd: root, source: 'project', projectName: ctx.project.name ?? null };
+  }
   const cwd = String(persona.cwd ?? '').trim();
   if (!cwd) {
-    return { error: '你的工作目录还没设 —— 让雇主在「员工」里给你指定一个仓库目录（或让仓库管家去接仓库）' };
+    return { error: '这次活没有项目归属，你的工作目录也没设 —— 让雇主在「员工」里给你指定一个仓库目录（或让仓库管家去接仓库）' };
   }
-  const row = git.repoForCwd(cwd);
+  const hit = git.repoForCwd(cwd);
+  if (!hit) {
+    return { error: `这次活没有项目归属，工作目录 ${cwd} 也不在任何**已接入**的仓库里。先让雇主在「代码托管」把仓库接入，或把工作目录改到已接入仓库的目录下` };
+  }
+  const row = store.getGitRepoByRef(hit.fullName);
   if (!row) {
-    return { error: `你的工作目录 ${cwd} 不在任何**已接入**的仓库里。先让雇主在「代码托管」把仓库接入，或把工作目录改到已接入仓库的目录下` };
+    return { error: `工作目录对应的仓库 ${hit.fullName} 已经不在清单里了 —— 去「代码托管」重新接一次` };
   }
-  return { row, cwd };
+  return { row, cwd, source: 'cwd' };
 }
 
 /**
@@ -175,7 +245,7 @@ export async function handleAgentDeliver(req, res, url) {
       `交付权只给仓库管家（你的岗位是「${roleNameOf(persona.roleKey) ?? '未设岗位'}」）。要交付就把改动说给仓库管家，或让雇主在面板上点按钮。`), true;
   }
 
-  const found = repoOf(persona);
+  const found = repoOf(persona, id.cred);
   if (found.error) return fail(res, 400, 'E2078', found.error), true;
   const { row } = found;
 
@@ -207,6 +277,18 @@ export async function handleAgentDeliver(req, res, url) {
   }
   const message = String(body.message ?? title).trim() || title;
 
+  /*
+   * 交付默认只推**已提交**的（2026-12-15 误投事故）：原来 includeDirty:true 且没有 paths，
+   * 等于 git add -A —— 把同目录里别人 11 个未提交改动一起卷走了。要带脏文件必须显式开关
+   * 并在 `paths` 里点名，不给"全量脏文件"留默认。
+   */
+  const includeDirty = body.includeDirty === true;
+  const paths = Array.isArray(body.paths) && body.paths.length ? body.paths.map(String).filter(Boolean) : null;
+  if (includeDirty && !paths) {
+    return fail(res, 400, 'E2078',
+      '要带未提交的改动，必须在 `paths` 里点名这次交付的文件 —— 不点名就会把同目录别人的脏文件一起推走（交付默认只推已提交）'), true;
+  }
+
   let out;
   try {
     out = await git.openPr(row, {
@@ -215,8 +297,9 @@ export async function handleAgentDeliver(req, res, url) {
       body: String(body.body ?? ''),
       branch: body.branch ? String(body.branch) : undefined,
       base: body.base ? String(body.base) : undefined,
+      paths: includeDirty ? paths : null,
       push: true,
-      includeDirty: true,
+      includeDirty,
     });
   } catch (e) {
     return fail(res, 400, 'E2079', `交付没成：${String(e?.message ?? e)}`), true;
@@ -229,6 +312,9 @@ export async function handleAgentDeliver(req, res, url) {
   return sendJson(res, 201, {
     ok: true,
     created: !!out.created,
+    repo: row.fullName,
+    repoSource: found.source,
+    project: found.projectName ?? null,
     pr: { number: pr.number ?? null, url: pr.url ?? null, title: pr.title ?? title, head: pr.headRef ?? out.branch ?? null, base: pr.baseRef ?? out.base ?? null },
     branch: out.branch ?? null,
     files: files.slice(0, FILES_MAX),
