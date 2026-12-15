@@ -22,6 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { dataDir, repoRoot } from './config.mjs';
 import { readToken, repoForCwd } from './git-repos.mjs';
+import { can } from './roles.mjs';
 
 /** 试点范围：只有这些岗位的运行动能拿到 git 凭据（2026-11-13 用户拍板"先试研发岗"） */
 const GIT_ROLES = new Set(['dev']);
@@ -103,11 +104,14 @@ export function agentGitStatus({ roleKey = '', cwd = '' } = {}) {
  * 为什么必须明说：员工以前接到的口径是"代码动作归平台，你只改文件"（那时确实没凭据）。
  * 不说清楚，它照旧不会推、失败了照旧报"没权限"，等于白给。
  */
-export function gitAbilityBrief() {
+export function gitAbilityBrief({ persona = null } = {}) {
+  const canDeliver = !!persona && can(persona, 'repo.deliver');
   return [
     '【git 能力 · 本轮有效】这一步你**可以直接操作 git**（推的是岗位身份，不是雇主的个人账号）：',
     '- 能 `git fetch origin`、`git push origin <你的分支>`。推不上去先自己查（`git ls-remote --heads origin`、`git log --oneline origin/main..HEAD`、`git merge-base`），别直接报"没权限"就停。',
     '- 会被 pre-push 闸拦下的三件事：**直推 main/master**、**改写远端已有历史**（非快进 / force）、**推 .env 或私钥类文件**。名字像凭据的普通文件会先扫内容，干净自动放行；扫出密钥特征就把文件挪出改动或挪进 tests/fixtures。被拦就自己收拾好再推；不要用 `--no-verify` 绕闸。',
-    '- 建 PR 仍然归平台（动作节点 / 工作台「建 PR」）：推完分支把**分支名 + 一句改了什么**写进小结，平台会用它开 PR。',
+    canDeliver
+      ? '- 你已经拿到交付权：直接用能力清单里的「交付」（`POST /api/agent/deliver`，一条命令做完提交/推送/开 PR，别自己拼 git）。开完 PR 把 **PR 号 + 链接 + 一句改了什么**写进小结。'
+      : '- 建 PR 仍然归平台（动作节点 / 工作台「建 PR」）：推完分支把**分支名 + 一句改了什么**写进小结，平台会用它开 PR。',
   ].join('\n');
 }
