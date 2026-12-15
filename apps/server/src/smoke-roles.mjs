@@ -61,13 +61,19 @@ try {
     [...roleOf('pm').permissions].sort().join(',') === 'card.advance,card.create,card.split,team.coordinate',
     roleOf('pm').permissions.join(','));
   /*
-   * 2026-11-19 改口径：原来断言"除 PM 外**一律没有**权限"。加了交付权 `repo.deliver`
-   * （只给仓库管家）之后，这条从"没人有权"变成"**只有一个例外**，而且例外只有一个权限"。
-   * 断言并没有放松：它现在同时盯住"谁有"和"有哪些"——多给一个岗位、多挂一个权限都会红。
+   * 2026-12-15 用户拍板：研发是交付 PR 的第一责任人（写代码、提交、开 PR 一条链），
+   * 交付权 `repo.deliver` 给研发；合并权 `repo.merge` 仍只属于仓库管家 ——
+   * 能推代码 ≠ 能改主干。名单写死：多给一个岗位、多挂一条权限都会红。
    */
-  check('非项目经理的权限只有一个例外：仓库管家的交付权（不多给、不多挂）',
-    ROLES.filter((r) => r.key !== 'pm' && r.permissions.length > 0)
-      .every((r) => r.key === 'repo-keeper' && [...r.permissions].sort().join(',') === 'repo.deliver'),
+  check('交付权只给研发与仓库管家，合并权只给仓库管家（不多给、不多挂）',
+    ROLES.filter((r) => r.permissions.length > 0)
+      .every((r) => {
+        const perms = [...r.permissions].sort().join(',');
+        if (r.key === 'pm') return perms === 'card.advance,card.create,card.split,team.coordinate';
+        if (r.key === 'dev') return perms === 'repo.deliver';
+        if (r.key === 'repo-keeper') return perms === 'repo.deliver,repo.merge';
+        return false;
+      }),
     ROLES.filter((r) => r.permissions.length).map((r) => `${r.key}:${r.permissions.join('+')}`).join(','));
   check('验收权仍不下放（task.review 全员为空）',
     ROLES.every((r) => !r.permissions.includes('task.review')));

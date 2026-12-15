@@ -20,6 +20,7 @@ import * as store from './store.mjs';
 import * as git from './git-repos.mjs';
 import { registerActionNode, finishActionTask, startWorkflow, assignCurrentStep, abortWorkflow } from './workflows.mjs';
 import { upsertRepoCard } from './project-tasks.mjs';
+import { can } from './roles.mjs';
 
 const clip = (s, n) => {
   const t = String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -139,10 +140,13 @@ export const MAX_CHANGE_LINES = 400;
  * 合并四条闸（PRD 第六节判定表）——**纯函数**，冒烟钉它。
  * @returns {{ pass: boolean, reasons: string[] }} 没过的话 reasons 是说人话的原因清单
  */
-export function evaluateGates({ verdict, checksState = 'none', files = [], additions = 0, deletions = 0, maxLines = MAX_CHANGE_LINES } = {}) {
+export function evaluateGates({ verdict, checksState = 'none', files = [], additions = 0, deletions = 0, maxLines = MAX_CHANGE_LINES, requireGate = true } = {}) {
   const reasons = [];
   if (verdict !== 'worth') reasons.push('管理员结论不是「值得合」');
-  if (checksState !== 'success') {
+  // 仓库关掉检查门槛（requireGate=0）时，"没有 CI" 不算拦：这与界面那颗合并按钮同一条口径，
+  // 否则没配 CI 的仓库永远停在待验收，仓库管家的合并权等于摆设。pending / failure 仍然拦。
+  const checksOk = checksState === 'success' || (!requireGate && checksState === 'none');
+  if (!checksOk) {
     reasons.push(checksState === 'none' ? '没有 CI 检查结果（没绿不算过 —— 闸门的规矩）' : 'CI 有没过的检查');
   }
   const sensitive = touchSensitive(files);
@@ -276,12 +280,15 @@ async function runMergeNode({ runId, task }) {
 
   const files = await git.listPullFiles(repo, number);
   const checks = await git.getChecks(repo, pull.headSha);
+  const repoRow = store.getGitRepoByRef(repo);
   const gates = evaluateGates({
     verdict,
     checksState: checks.state,
     files,
     additions: pull.additions,
     deletions: pull.deletions,
+    // 查不到仓行时保守当"要检查"（requireGate 删掉默认是 1，别因一次读失败放宽闸）
+    requireGate: repoRow?.requireGate !== 0,
   });
 
   // 结论先落卡 —— 无论后面走哪条分支，人都该在卡上直接看到管理员的判断
@@ -318,8 +325,14 @@ async function runMergeNode({ runId, task }) {
     store.touchWorkflowRun(runId);
     return;
   }
-  const repoRow = store.getGitRepoByRef(repo);
-  if (!repoRow?.autoMerge) {
+  /*
+   * 授权（2026-12-15 用户拍板）：值班管家有 `repo.merge` 就等于"这个仓库的合并交给管家"，
+   * 不再要求雇主在仓库设置里另勾一次自动合并。仓库开关 autoMerge 仍然算授权（存量仓库照旧），
+   * 两者是"或"：权限位是岗位口径，开关是仓库口径，谁给了都放行。
+   * 结论 / 四闸 / SHA 锁一个都不放宽 —— 拿不准、闸没过照样停「待验收」。
+   */
+  const keeper = repoRow?.keeperPersonaId ? store.getPersona(repoRow.keeperPersonaId) : null;
+  if (!repoRow?.autoMerge && !can(keeper, 'repo.merge')) {
     store.updateWorkflowTask(task.id, {
       status: 'review',
       note: '审阅通过、四条闸全过。点「通过」就合并；想全自动，去「工作台 → 研发 → 代码托管」给这个仓库勾上「自动合并」',

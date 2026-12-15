@@ -25,7 +25,7 @@
  * ## 身份与权限
  *
  * 钥匙同 `/api/agent/cards`（`X-Bandi-Run-Token`，每轮现发、收尾作废）；
- * 权限位 `repo.deliver`（目前只有「仓库管家」拿到）。工作目录必须落在**已接入的仓库**里 ——
+ * 权限位 `repo.deliver`（研发工程师与仓库管家拿到）。工作目录必须落在**已接入的仓库**里 ——
  * 拿 `repoForCwd(persona.cwd)` 认，认不出来就明说，不许去猜一个目录。
  */
 
@@ -242,7 +242,7 @@ export async function handleAgentDeliver(req, res, url) {
 
   if (!can(persona, 'repo.deliver')) {
     return fail(res, 403, 'E2077',
-      `交付权只给仓库管家（你的岗位是「${roleNameOf(persona.roleKey) ?? '未设岗位'}」）。要交付就把改动说给仓库管家，或让雇主在面板上点按钮。`), true;
+      `交付权只给研发工程师和仓库管家（你的岗位是「${roleNameOf(persona.roleKey) ?? '未设岗位'}」）。要交付就把改动说给研发或仓库管家，或让雇主在面板上点按钮。`), true;
   }
 
   const found = repoOf(persona, id.cred);

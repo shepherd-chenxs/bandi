@@ -26,7 +26,13 @@ export const PERMISSIONS = {
    * 实报 r-4c85d92c），平台明明有原子动作却没给它通道。权限位就是那道门：
    * 只有该动仓库的岗位拿得到，不是人人可推。
    */
-  'repo.deliver': '交付：提交 → 推送 → 开 PR（一条命令，别自己拼 git）',
+  'repo.deliver': '交付：提交 → 推送 → 开 PR（一条命令，别自己拼 git；研发与仓库管家可用）',
+  /*
+   * 合并权（2026-12-15 用户拍板）：仓库管家审完值得合、四条闸全过时，可以自己把 PR 合进主干，
+   * 不再每一步都等人点。仍与交付权分开：能推代码 ≠ 能改主干，两个岗位动作各自授权。
+   * 闸门在服务端（CI 绿 / 非草稿 / 无冲突 / 敏感文件与改动量），不在提示词里。
+   */
+  'repo.merge': '合并：把审阅通过、闸门全过的 PR 合进 base 分支（不用人再点一次）',
   // 预留：验收权本期**不下放**，仍是雇主的动作（2026-11-11 用户拍板，见设计文档第三节）
   'task.review': '验收：待验收 → 完成 / 退回（预留，所有岗位默认为空）',
 };
@@ -59,7 +65,7 @@ export const ROLES = [
     skills: ['brainstorming', 'requesting-code-review'] },
   { key: 'ui', name: 'UI 设计师', kind: 'expert', permissions: [],
     skills: [] },
-  { key: 'dev', name: '研发工程师', kind: 'expert', permissions: [],
+  { key: 'dev', name: '研发工程师', kind: 'expert', permissions: ['repo.deliver'],
     skills: ['bandi-repo', 'test-driven-development', 'systematic-debugging', 'verification-before-completion'] },
   { key: 'test', name: '测试工程师', kind: 'expert', permissions: [],
     skills: ['bandi-repo', 'webapp-testing', 'systematic-debugging'] },
@@ -73,7 +79,7 @@ export const ROLES = [
     skills: ['doc-coauthoring'] },
   { key: 'director', name: '短视频编导', kind: 'expert', permissions: [],
     skills: ['brainstorming'] },
-  { key: 'repo-keeper', name: '仓库管家', kind: 'expert', permissions: ['repo.deliver'],
+  { key: 'repo-keeper', name: '仓库管家', kind: 'expert', permissions: ['repo.deliver', 'repo.merge'],
     skills: ['bandi-git', 'verification-before-completion'] },
   { key: 'steward', name: '系统管家', kind: 'builtin', permissions: [],
     skills: [] },
