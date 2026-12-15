@@ -100,7 +100,7 @@ const PM_CAPS = [
 const REPO_CAPS = [
   {
     ids: ['agent.deliver'],
-    text: '交付：提交 → 推送 → 开 PR（一条命令，别自己拼 git）',
+    text: '交付：推送 → 开 PR（一条命令，别自己拼 git）。默认只推**已提交**；要带未提交改动必须 includeDirty:true + paths 点名。仓库按这次活的项目选，不按工作目录',
   },
 ];
 

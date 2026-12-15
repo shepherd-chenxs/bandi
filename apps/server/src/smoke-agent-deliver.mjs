@@ -52,7 +52,7 @@ const keeperBrief = runCredentialBrief({ persona: keeperPersona });
 const keeperIds = capabilityRouteIds({ persona: keeperPersona });
 check('能力清单覆盖 agent.gate', keeperIds.includes('agent.gate'));
 check('能力清单覆盖 agent.deliver', keeperIds.includes('agent.deliver'));
-check('仓库管家注入文本写清交付能力', /提交 → 推送 → 开 PR/.test(keeperBrief));
+check('仓库管家注入文本写清交付能力', /推送 → 开 PR/.test(keeperBrief) && /默认只推\*\*已提交\*\*/.test(keeperBrief), keeperBrief.slice(keeperBrief.indexOf('交付：'), keeperBrief.indexOf('交付：') + 80));
 check('PM 清单仍带建卡通道（没把老通道挤掉）', capabilityRouteIds({ pm: true }).includes('agent.cards.batch'));
 
 console.log('\n④ 只到 PR 为止，绝不自动合并');
