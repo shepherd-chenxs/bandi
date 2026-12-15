@@ -105,6 +105,36 @@ const runReview = async ({ repo, number, verdict }) => {
 
 const cardOf = (number) => store.getProjectTaskByExternalKey(project.id, `pr:${number}`);
 
+/**
+ * 生产同款路径：审阅结果由 `resultOf()` 生成（**没有 finalText**，全文只在
+ * `run_events.__done` / 会话消息里），合并节点仍必须读到「结论：值得合」。
+ * 2026-12-15 实报（PR #146）：合并节点只读 `result.finalText`，永远拿到空串 → 误判「拿不准」。
+ */
+const runReviewReal = async ({ repo, number, verdict }) => {
+  const run = await pr.startPrReview({ repo, pr: { number }, projectId: project.id });
+  const t1 = store.listWorkflowTasks(run.id)[0];
+  const reply = `看了改动\n\n结论：${verdict}`;
+  const conv = store.createConversation({ title: `审阅 ${number}`, personaId: keeper.id, projectId: project.id });
+  const agentRun = store.createRun({ conversationId: conv.id, runtime: 'codex', personaId: keeper.id, taskId: t1.id, projectId: project.id });
+  store.appendRunEvent(agentRun.id, 1, { type: '__done', finalText: reply });
+  store.finishRun(agentRun.id, { status: 'done' });
+  store.addMessage({ conversationId: conv.id, runId: agentRun.id, role: 'assistant', text: reply, personaId: keeper.id });
+  store.updateWorkflowTask(t1.id, {
+    status: 'done',
+    conversationId: conv.id,
+    agentRunId: agentRun.id,
+    result: JSON.stringify(wf.resultOf({ status: 'done', finalText: reply })),
+    endedAt: new Date().toISOString(),
+  });
+  wf.decide(run.id, '通过');
+  for (let i = 0; i < 80; i += 1) {
+    const task = store.listWorkflowTasks(run.id).at(-1);
+    if (task && task.status !== 'doing') return { run, task };
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return { run, task: store.listWorkflowTasks(run.id).at(-1) };
+};
+
 console.log('\n① 管家有合并权 + 四闸全过 → 审阅流程里直接合，不用人再点');
 const p1 = gh.seed('smoke/merge-repo', { number: 301, title: '可以合', head: 'fix/a', base: 'main', headSha: 'sha-301' });
 gh.seedChecks('smoke/merge-repo', 'sha-301', 'success');
@@ -141,6 +171,16 @@ check('仓库管家确有 repo.merge（权限在，但只用于审阅流程）',
 check('研发没有 repo.merge', can(dev, 'repo.merge') === false);
 const src = fs.readFileSync(new URL('./routes/git.mjs', import.meta.url), 'utf8');
 check('卡上 /merge 对运行钥匙一律 403（不按权限放行）', /prOf\[2\] === '\/merge' && req\.bandiAuth\?\.kind === 'run'\) \{\s*\n\s*return fail\(res, 403, 'E4034'/.test(src));
+
+console.log('\n⑤ 真实 resultOf 路径：result 里没有 finalText，结论仍要读得出来（2026-12-15 实报 PR #146）');
+const p5 = gh.seed('smoke/merge-repo', { number: 305, title: '真实审阅形状', head: 'fix/e', base: 'main', headSha: 'sha-305' });
+gh.seedChecks('smoke/merge-repo', 'sha-305', 'success');
+const r5 = await runReviewReal({ repo: 'smoke/merge-repo', number: p5.number, verdict: '值得合' });
+const r5Result = JSON.parse(store.listWorkflowTasks(r5.run.id)[0].result ?? '{}');
+check('前置：result 里确实没有 finalText（resultOf 的约定）', !('finalText' in r5Result), JSON.stringify(Object.keys(r5Result)));
+check('假 GitHub 收到 PUT /pulls/305/merge', gh.hits(/PUT \/repos\/smoke\/merge-repo\/pulls\/305\/merge/).length === 1);
+check('PR 状态变 merged', gh.pulls.get('smoke/merge-repo').find((p) => p.number === 305).state === 'merged');
+check('合并节点任务办完（不是停在待验收）', r5.task?.status === 'done', String(r5.task?.status));
 
 console.log(`\n${failed ? `✗ ${failed} 项没过` : '✓ 全部通过'}`);
 process.exit(failed ? 1 : 0);
