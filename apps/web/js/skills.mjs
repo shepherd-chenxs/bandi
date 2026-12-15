@@ -3253,13 +3253,10 @@ function schQueryRows(jobs, opts, actionLabelOf, projectNameOf) {
 }
 
 /*
- * 定时任务页的上一层 = 工作台宫格。页内那颗 ‹ 与**系统返回键**共用这一个函数
- * （navstack.mjs 的 registerUp，2026-11-11）：两处若各写一份，早晚会漂成两个去处。
+ * 定时任务 2026-12-13 升成手机底部 tab：手机上它是根页面，不再有「上一层」——
+ * 系统返回键按一级栏的规矩回首页 tab（见 mobile.mjs 的 registerHomeUp）。
+ * 桌面仍从工作台宫格进来，页头面包屑「工作台 › 定时任务」照旧指回宫格。
  */
-const schBackToWorkbench = () => setNav('plugins');
-registerUp('schedules', schBackToWorkbench);
-/* 其余两处下钻（2026-11-11）：代码托管回宫格（面包屑 工作台 › 代码托管 同款）；
-   技能详情回「设置 › 技能」清单（编辑器页头面包屑 to:'skills' 同一个去处）。 */
 registerUp('codeRepos', () => setNav('plugins'));
 registerUp('skill', () => void openSettings('skills'));
 
@@ -3406,13 +3403,13 @@ export async function renderSchedules() {
 
   /*
    * 窄屏导航栏照**任务看板**的（2026-11-06 用户："顶部导航栏修改一下，对标任务面板的"）：
-   * 三槽 —— 左 ‹ 返回工作台 / 居中「定时任务」/ 右 ＋ 新建。面包屑（工作台 › 定时任务）
+   * 两槽 —— 居中「定时任务」/ 右 ＋ 新建。面包屑（工作台 › 定时任务）
    * 与胶囊「＋ 新建任务」撤掉：进 App 不进网页，这是看板定稿的规矩（projects.mjs §21）。
+   * 2026-12-13 起它自己是底部 tab（不再是工作台的子页），左边那颗 ‹ 一并撤掉。
    * 桌面（>900）一行不动，照旧 headRow + 面包屑。
    */
   const narrowHead = document.body.classList.contains('mb-narrow')
     ? `<div class="detail-head kb-l-head">
-        <button type="button" class="kb-l-navbtn back" data-sch-back aria-label="返回工作台">${KB_ICON_BACK}</button>
         <h1 class="kb-l-navtitle">定时任务</h1>
         <button type="button" class="kb-l-navbtn add" id="schNew" aria-label="新建任务">${KB_ICON_PLUS}</button>
       </div>`
@@ -3591,8 +3588,7 @@ export async function renderSchedules() {
     paint();
   });
 
-  // 返回只有一层含义（与看板同一口径）：定时任务 → 工作台
-  view.querySelector('[data-sch-back]')?.addEventListener('click', schBackToWorkbench);
+  // 窄屏没有「上一层」（定时任务本身是底部 tab），系统返回键交给一级栏的回家规则
   /* 新建时把查询条里选着的项目带上（2026-12-05）：这一页正筛在某个项目上，
      在这儿建的任务自然也属于它 —— 不带的话，人得自己回弹窗里再选一次，忘了就挂成全局的。 */
   $('schNew')?.addEventListener('click', () => {

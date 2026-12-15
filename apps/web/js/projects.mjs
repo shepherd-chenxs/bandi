@@ -518,11 +518,12 @@ export function renderProjectList() {
  * 手机端的项目列表。
  *
  * 2026-12-10 第二改：底部 tab 的「消息」撤掉后，手机上不能只剩下项目清单 ——
- * 那样 1:1 会话就没入口了。所以这一版把**项目行 + 它下面的会话行**一起列：
- *   · 项目行跟以前一样，点进详情页（统计卡那页）；
- *   · 会话行点进聊天（`openProjConversation`，手机端会走详情/折叠态那套）；
- *   · 没挂项目的老会话收进「未归属」，不能因为没项目就消失。
- * 折叠不搬过来：手机是一列长列表，藏起来的入口比展开的更难找。
+ * 那样 1:1 会话就没入口了。所以这一版把**项目行 + 它下面的会话行**一起列。
+ *
+ * 2026-12-13 用户改口（截图："这个数字员工列表和群聊放到项目页"）：手机上这一列**只留项目行**，
+ * 群聊与数字员工搬进项目详情页（renderProjDetail 的窄屏分支）—— 项目多了以后，每个项目
+ * 底下拖一串会话，一屏看不到两个项目；详情页里再挑人，跟"进项目再干活"的心智一致。
+ * 「未归属」没有项目页可放，仍留在列表里。PC 端（renderProjectList）一个像素不动。
  */
 function renderProjectListPhone(raw) {
   const q = raw.toLowerCase();
@@ -540,8 +541,7 @@ function renderProjectListPhone(raw) {
   const parts = [];
   for (const p of projects) {
     pjEnsureMembers(p);
-    /* 手机上没有「私聊」选人入口（＋ 那颗钮只在桌面组头），所以这边照旧列全部成员；
-       桌面按点选结果显示（见 pjProjectEmployees）。 */
+    /* 员工行不画了，但搜索仍要认人：搜到某个成员时，把他所在的项目留下（进去就能找到他）。 */
     const all = pjPickablePeople(p);
     const hp = hitProj(p);
     const shown = hp ? all : all.filter((e) => hitEmp(p, e));
@@ -550,12 +550,6 @@ function renderProjectListPhone(raw) {
               <div class="pj-name">${esc(p.name)}</div>
               ${p.builtIn ? '<i class="pj-tag">内置</i>' : ''}
             </div>`);
-    const showGroup = (pjTeamOf(p)?.memberCount ?? 0) > 0;
-    parts.push(`<div class="pj-sess-list">
-      ${showGroup ? pjGroupChatHtml(p, pjLatestGroup(p)) : ''}
-      ${shown.map((e) => pjEmpHtml(p, e)).join('')}
-      ${!shown.length ? '<div class="pj-sess-empty">还没有数字员工</div>' : ''}
-    </div>`);
   }
   const looseShown = pjLooseEmployees().filter((e) => hitEmp(null, e));
   if (looseShown.length) {
@@ -864,6 +858,22 @@ export async function renderProjDetail(p) {
   // 手机端不输出页头行（2026-11-08 用户：「这一行去掉」）：名称/目录顶部导航栏已经有了，
   // 删除是低频操作留给电脑。
   const onPhone = document.body.classList.contains('mb-narrow');
+  /*
+   * 手机详情页的「群聊 + 数字员工」（2026-12-13 用户："这个数字员工列表和群聊放到项目页"）：
+   * 从项目列表搬到这儿，成员清单可能还没缓存过（没在列表页里画过）—— 现拉一次，
+   * 否则这一区会空着，看着像"项目里没有人"。
+   */
+  if (onPhone && !pjCachedMembers(p)) {
+    try {
+      const d = await api(`/api/projects/${encodeURIComponent(p.id)}/team`);
+      pjTeamCache.set(p.id, {
+        members: d?.team?.members ?? [],
+        count: pjTeamOf(p)?.memberCount ?? (d?.team?.members?.length ?? 0),
+      });
+    } catch { /* 拉不到就按空画，不影响统计卡 */ }
+  }
+  const phonePeople = onPhone ? pjPickablePeople(p) : [];
+  const showGroupRow = (pjTeamOf(p)?.memberCount ?? 0) > 0 || !!pjLatestGroup(p);
   box.innerHTML = `
     ${onPhone ? '' : `
     <!-- 手机端不输出页头行：名称/目录顶部导航栏（‹ 项目名）已经有了，删除留给电脑。 -->
@@ -895,6 +905,7 @@ export async function renderProjDetail(p) {
       ? `<div class="dim" style="margin-top:14px">项目数据取不到：${esc(err)}</div>`
       : `<div class="pj-stats">
           <div class="pj-card" role="button" tabindex="0" data-pj-all="tasks">
+            <span class="pj-card-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4.4" width="16" height="15.6" rx="2.4"/><path d="M8.2 9.6l1.5 1.5 2.8-2.8"/><path d="M8.2 15.4l1.5 1.5 2.8-2.8"/></svg></span>
             <span class="pj-card-k">任务</span>
             <span class="pj-card-n${t.total ? '' : ' is-zero'}">${t.total ?? 0}</span>
             <span class="pj-card-s">${taskHint}</span>
@@ -902,6 +913,7 @@ export async function renderProjDetail(p) {
           </div>
 
           <div class="pj-card" role="button" tabindex="0" data-pj-all="runs">
+            <span class="pj-card-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.2"/><path d="M10 8.4l5.2 3.6-5.2 3.6z"/></svg></span>
             <span class="pj-card-k">流程实例</span>
             <span class="pj-card-n${runs.total ? '' : ' is-zero'}">${runs.total ?? 0}</span>
             <span class="pj-card-s">${runHint}</span>
@@ -910,6 +922,7 @@ export async function renderProjDetail(p) {
 
           <!-- 团队：没有团队（项目刚建/异常）就没有去处，这张卡不可点（不画 ›、hover 也不亮） -->
           <div class="pj-card${pjGroup ? '' : ' is-dead'}" role="button" tabindex="0"${pjGroup ? ' data-pj-all="group"' : ''}>
+            <span class="pj-card-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><path d="M3.5 19c.6-3 2.8-4.6 5.5-4.6s4.9 1.6 5.5 4.6"/><path d="M15.4 5.7a3 3 0 0 1 0 5.5"/><path d="M17.2 14.5c1.9.6 3 2 3.3 4.5"/></svg></span>
             <span class="pj-card-k">团队</span>
             <span class="pj-card-n${pjGroup ? '' : ' is-zero'}">${pjGroup ? pjGroup.memberCount : 0}<i class="pj-card-u">人</i></span>
             <span class="pj-card-s">${esc(groupHint)}</span>
@@ -917,12 +930,21 @@ export async function renderProjDetail(p) {
           </div>
 
           <div class="pj-card" role="button" tabindex="0" data-pj-all="schedules">
+            <span class="pj-card-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.5V12l3 2.2"/></svg></span>
             <span class="pj-card-k">定时任务</span>
             <span class="pj-card-n${pjSchedules.length ? '' : ' is-zero'}">${pjSchedules.length}</span>
             <span class="pj-card-s">${schedHint}</span>
             <span class="pj-card-go" aria-hidden="true">›</span>
           </div>
         </div>`}
+    ${onPhone
+      ? `<div class="pj-grp-head is-loose pj-detail-sec"><span class="pj-grp-name">群聊与数字员工</span></div>
+        <div class="pj-sess-list">
+          ${showGroupRow ? pjGroupChatHtml(p, pjLatestGroup(p)) : ''}
+          ${phonePeople.map((e) => pjEmpHtml(p, e)).join('')}
+          ${!phonePeople.length ? '<div class="pj-sess-empty">还没有数字员工</div>' : ''}
+        </div>`
+      : ''}
   `;
   handleCopyPaths(box); // 目录 pill 可点复制（整颗按钮，见 ui.mjs 的 handleCopyPaths）
 
@@ -940,6 +962,19 @@ export async function renderProjDetail(p) {
    * 卡里不再嵌小按钮（那颗「＋」2026-12-05 改成了箭头），所以点哪儿都是整卡的动作。
    */
   box.onclick = async (e) => {
+    /* 手机上「群聊 + 数字员工」区的行（2026-12-13 从项目列表搬进来）：
+       群聊行 / 员工行分别开对应会话，跟列表页那套是同一批动作。 */
+    const sess = e.target.closest('.pj-sess');
+    if (sess) {
+      try {
+        if (sess.dataset.conv) await openProjConversation(sess.dataset.conv);
+        else if (sess.dataset.grpProj) await openProjectGroup(sess.dataset.grpProj);
+        else if (sess.dataset.emp) await openProjectEmployee(sess.dataset.proj || null, sess.dataset.emp);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+      return;
+    }
     const all = e.target.closest('[data-pj-all]');
     if (!all) return;
     try {
@@ -2624,11 +2659,43 @@ registerLayer({
 });
 
 /* 下钻页的上一层（navstack.mjs，2026-11-11）：与各页页内 ‹ / 面包屑同一个去处。
-   项目清单页手机上没有可见的返回钮（页头只写「项目」），系统返回键是唯一的回宫格路 ——
-   不登记的话按返回直接退 App（用户实报）。 */
-registerUp('projects', () => setNav('plugins'));
+   项目清单页现在是手机首页 tab（2026-12-13 撤工作台后），按返回就该退后台，
+   不再回「工作台」——那条老映射会把手机带到一个没有 tab 高亮的页面上。 */
 registerUp('project', () => void openProjectsPage());
 registerUp('taskBoard', () => (S.boardAll ? setNav('plugins') : void openProjectsPage()));
+
+/*
+ * 项目详情里点进去的整页子页：任务看板（route 'project'）、项目维度的定时任务
+ * （route 'schedules'）、项目团队页（route 'projGroup'）、项目私聊（route 'projConv'）、
+ * 项目维度的流程实例总览（route 'flowRun' + S.flowGlobal）。返回先回项目详情，
+ * 不是一步退出到项目列表（2026-12-13 用户实报："点任务进入到任务列表页，点击系统的
+ * 返回按钮，直接返回到项目列表页了。期望回到项目详情页"，流程实例列表页、团队页、
+ * 私聊页同一条毛病）。
+ *
+ * 为什么需要单独一层：详情态本身登记了 detail 层（level 10），它排在 ups 前面，
+ * 一按返回就把整个主从折叠收掉。这一层 level 20 先接住，按"页内 ‹ 同款动作"
+ * 重画项目详情；定时任务作为底部 tab 打开时详情态没开，这层不生效，仍走一级栏回家。
+ * 团队页 / 私聊页在手机上也只有「项目详情」这一个入口（2026-12-13 起项目列表不再挂
+ * 群行、员工行），不会误伤从列表点进来的路径。带具体实例的流程页（pickRunId）由
+ * flowpages 的 flow-direct 层（level 40）先接，不走这里。
+ */
+registerLayer({
+  name: 'project-subpage',
+  level: 20,
+  active: () => document.body.classList.contains('mb-narrow')
+    && document.body.classList.contains('mb-detail-open')
+    && !!S.projSel
+    && (S.route?.view === 'project'
+      || S.route?.view === 'schedules'
+      || S.route?.view === 'projGroup'
+      || S.route?.view === 'projConv'
+      || (S.route?.view === 'flowRun' && S.flowGlobal)),
+  close: () => {
+    // 私聊页带着 mb-chat（聊天头自己那一行），回详情前先摘掉，否则返回栏还藏着
+    document.body.classList.remove('mb-chat');
+    openProjectsPage(S.projSel).catch((err) => toast(err.message, 'error'));
+  },
+});
 
 /*
  * 手机整页的任务卡（openTaskCardPage 压的 {tcCard:true} 那格）退回来了 = 离开这张卡。

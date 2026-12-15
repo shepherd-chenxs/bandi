@@ -290,8 +290,8 @@ export async function openMe() {
            无描边，块间 10px 页底灰；行间内缩 20 的 hairline。
            主题行（2026-11-17 第五版）：行内分段开关，点档即生效，不再弹底部选择。
            「当前设备」行只在壳里 + 中枢账号会话画 —— 设备列表只存在于壳的启动页。
-           「设置」行换栏进全站那套设置页（2026-12-02 起，不再是 openMeSet 子页）；
-           主题行留在这里当快捷方式 —— 和设置›偏好 是同一个 setTheme，不算第二份。 */
+           2026-12-13 用户："手机端的把退出按钮从设置里拿出来，然后去掉设置菜单" ——
+           「设置」入口行撤掉（手机不再有设置这一级），退场行从设置列表搬到这里自己一块卡。 */
         `<section class="set-sec me-one-sec">
              <div class="me-one-box" id="meOneBox">
                <div class="me-kv me-cache-row" id="meThemeRow">
@@ -312,11 +312,15 @@ export async function openMe() {
                       </button>`
                    : ''
                }
-               <button type="button" class="me-kv me-cache-row" id="meSetEntry">
-                 <span class="me-k">设置</span>
-                 <span class="me-v">外观 · 扩展 · 本机</span>
-                 <i class="me-chevron" aria-hidden="true">›</i>
-               </button>
+             </div>
+           </section>
+           <section class="set-sec me-one-sec">
+             <div class="me-one-box">
+               ${
+                 canLogout
+                   ? '<button type="button" class="me-kv me-out me-out-danger" id="meLogout">退出登录</button>'
+                   : '<button type="button" class="me-kv me-out" id="meGoLogin">去登录</button>'
+               }
              </div>
            </section>`
       }
@@ -463,9 +467,8 @@ export async function openMe() {
   $('meProfileOpen')?.addEventListener('click', () => openMeProfile());
   /*
    * 信箱入口（2026-11-11 手机端）：hero 右上角那颗信封图标。走 mb-nav 事件让
-   * mobile.mjs 统一 setNav —— 跟下面设置入口（goSet）同一条解环路子，
-   * settings 不直接 import state.mjs。（原「平台通知」行入口已删 —— 图标足够，
-   * 2026-11-11 用户："这个去掉"。）
+   * mobile.mjs 统一 setNav，settings 不直接 import state.mjs（原「平台通知」行入口
+   * 已删 —— 图标足够，2026-11-11 用户："这个去掉"）。
    */
   $('meInboxIcon')?.addEventListener('click', () => {
     document.dispatchEvent(new CustomEvent('mb-nav', { detail: { nav: 'inbox' } }));
@@ -478,21 +481,6 @@ export async function openMe() {
   $('meSwitchDevice')?.addEventListener('click', () => {
     if (nativeShell) { nativeShell.openDeviceList(); return; }
     if (shell?.home) location.href = shell.home + '#bandi-devices';
-  });
-  /*
-   * 「设置」入口（2026-11-11 建，2026-12-02 改）：进的是**全站同一套设置页**。
-   *
-   * 原来这里开的是 openMeSet —— 另一套只给手机的子页（机器三行 / 缓清 / 退出），
-   * 与桌面的六个分节同名不同物。结果手机看不到插件、连接器、关于、检查更新，
-   * 而 contacts.mjs 里那套"主流手机设置页"版式只有深链接能达到。
-   * 现在改成一次换栏：设置页是「我的」的下一级（底部 tab 仍亮「我的」，
-   * 返回行走「← 我的」），条目按窄屏过滤见 settingsGroups 的 NARROW_HIDDEN。
-   *
-   * 走 mb-nav 事件而不是直接 setNav：settings 与 state.mjs 互相 import 会成环
-   * （state.mjs 的 settings 分支调 openSettings），事件是本站既有的解环手法。
-   */
-  $('meSetEntry')?.addEventListener('click', () => {
-    document.dispatchEvent(new CustomEvent('mb-nav', { detail: { nav: 'settings' } }));
   });
   /*
    * 右栏「快捷入口」（2026-12-02 P2）：落到对应的设置分节。
@@ -975,8 +963,11 @@ export function settingsSections({ includeHidden = false } = {}) {
  *
  * 「运行时」2026-12-03 单列成页后也进这份名单：它是装/接/换版本的重管理，跟数据备份
  * 同一档。深链接（聊天气泡的「设置 → 运行时」）照样能打开那页，只是手机左栏不多一行。
+ *
+ * 「扩展」「这台机器」2026-12-13 进名单（用户："手机端不显示拓展和这台机器"）：
+ * 两者都是坐电脑上做的重活；深链接 / 已存的 S.settingsSection 仍能打开（includeHidden）。
  */
-const NARROW_HIDDEN = new Set(['security', 'runtimes']);
+const NARROW_HIDDEN = new Set(['security', 'runtimes', 'extensions', 'machine']);
 
 /**
  * 左栏分组渲染用：`[{title, items}]`。
@@ -996,8 +987,8 @@ export function settingsGroups({ includeHidden = false } = {}) {
  * 返回键：设置页的上一层是「我的」（2026-12-02 归一后）。
  *
  * 手机上从「我的」点进设置，系统返回键该回「我的」。不登记的话，navstack 落到兜底规则
- * ——"非首页 tab 回工作台"（mobile.mjs 的 registerHomeUp('plugins')），人会从设置直接
- * 跳到工作台，等于回来的路不对。
+ * ——"非首页 tab 回首页 tab"（mobile.mjs 的 registerHomeUp('projects')），人会从设置直接
+ * 跳到项目页，等于回来的路不对。
  *
  * 走事件而不是 import setNav：settings.mjs 与 state.mjs 互相 import 会成环
  * （state.mjs 的 settings 分支调 openSettings），mb-nav 是本站既有的解环手法。
@@ -1128,6 +1119,11 @@ export function openSettings(section) {
 async function loadPrefsExtras() {
   const host = $('prefsSecHost');
   if (!host) return;
+  /* 手机端不画「回复」「网络」两节（2026-12-13 用户："手机端：回复和网络去掉"）——
+     回复模式是排查"运行时本来怎么答"的实验开关，国内镜像管的是下载链路，都是这台
+     机器的桌面偏好；手机只留外观 + 缓存。不渲染就不请求：回复模式开机已随 /api/state
+     落到 S.replyMode，聊天直播画法不依赖这一页。 */
+  if (document.body.classList.contains('mb-narrow')) return;
   let data = null;
   try {
     data = await api('/api/prefs');
@@ -1280,12 +1276,9 @@ async function logout() {
 }
 
 /*
- * 手机设置列表底部的退场行（2026-12-02）：contacts.mjs 渲染那一行时派 mb-logout 过来。
- * 为什么不让 contacts 直接 import logout：两个模块本来就互相 import，再加一条调用
- * 关系只是把环缠得更紧 —— 事件是本站既有的解环手法（mb-nav / mb-cv-home 同款）。
- * 口径只有这一处：logout() 同时清会话票与访问令牌，别处再写就是第二套。
+ * 手机设置列表底部那行退场行 2026-12-13 已搬回「我的」页，`mb-logout` 事件随之撤掉 ——
+ * 现在两端的退场按钮都是本页自己画的 `#meLogout`，直接调 logout()（同一把，别写第二套）。
  */
-document.addEventListener('mb-logout', () => void logout());
 
 /* 「关于」页已于 2026-12-02 撤掉 —— 版本 / 机器名 / 实例 / 服务地址 / 检查更新
    全部并进「设置 › 这台机器」（connectors.mjs 的 renderDeviceList）。这里不再有第二个宿主。

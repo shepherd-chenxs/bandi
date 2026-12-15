@@ -22,6 +22,9 @@
  * ══════════════════════════════════════════════════════════════════════
  */
 
+/* 通讯录式统计行的彩色图标（2026-12-13）：只在窄屏的行布局里出现，桌面卡片隐藏 */
+.pj-card-ico { display: none; }
+
 /* ============================================================ 0. 设计 token */
 
 /*
@@ -391,6 +394,8 @@
    * chevron 直接照抄设置分节行那套 `::after` 斜角（同一个 App 里"能进去"的手势得长一样）。
    */
   .list-body .item.pj-row {
+    /* 2026-12-13 用户："高度增加，背景色去掉" —— 44px 太矮，回到 56；不再铺分组底色，
+       跟普通列表行一样只靠内缩分割线区分。 */
     min-height: 56px;
     padding: 0 var(--mb-pad, 16px);
     padding-right: calc(var(--mb-pad, 16px) + 18px);
@@ -434,23 +439,35 @@
   }
 
   /*
-   * 项目分隔带 + 员工行加高（2026-12-13 用户：项目栏要加背景色分隔、数字员工行加高）。
-   *   · 项目名那一行铺一条浅底色通栏当"分组标题带"，员工行仍铺白 —— 组与组靠这条
-   *     带子分开，不做卡片（真机上卡片式反而显得零碎）；
-   *   · 员工行从桌面那套 30px 出头的小行抬到 50px，头像 20→32、字号 12.5→15，
-   *     触屏上更好点，也让项目内成员之间不再挤成一片。
+   * 员工行加高（2026-12-13 用户：项目栏要加背景色分隔、数字员工行加高）。
+   * 项目行那一版底色当天就按用户要求撤掉了（"背景色去掉"，见 .pj-row 的 min-height 注释），
+   * 这里只剩员工行：从桌面那套 30px 出头的小行抬到 50px，头像 20→32、字号 12.5→15，
+   * 触屏上更好点，也让项目内成员之间不再挤成一片。
    */
-  .list-body .item.pj-row { background: var(--mb-fill); }
+  .list-body .item.pj-row { background: transparent; }
   .list-body .item.pj-row:active { background: var(--mb-press, var(--active)); }
-  /* 上一组的员工列表之后才留 8px：组头上方一条白缝，分组带才立得起来 */
+  /*
+   * 最后一栏也要有收尾分割线（2026-12-13 用户："最后一栏也要显示分割线"）。
+   * 行间线画在**下一行**的 ::before 上（见 .item + .item::before），末行没有下一个
+   * 兄弟就拿不到线 —— 这里补在底边。颜色/粗细跟行间线用同一套变量（2026-12-13
+   * 用户："这个线的颜色和粗细要改成一样"）：.item + .item::before 在手机档是
+   * 0.5px + --mb-hairline，这里照抄，别退回到 1px + --line。
+   */
+  body.mb-narrow #listBody > .item.pj-row:last-child {
+    background-image: linear-gradient(var(--mb-hairline, var(--line)), var(--mb-hairline, var(--line)));
+    background-repeat: no-repeat;
+    background-position: var(--mb-pad, 16px) 100%;
+    background-size: calc(100% - var(--mb-pad, 16px)) 0.5px;
+  }
+  /* 上一组的员工列表之后才留 8px：组头上方一条白缝，分组才立得起来 */
   .pj-sess-list + .item.pj-row,
   .pj-sess-list + .pj-grp-head.is-loose { margin-top: 8px; }
 
-  /* 「未归属」不是项目行，但同样是一条分组标题带，跟项目行对齐 */
+  /* 「未归属」不是项目行，但同样是一条分组标题：跟项目行一样不铺底色 */
   .list-body .pj-grp-head.is-loose {
-    padding: 14px var(--mb-pad, 16px);
+    padding: 10px var(--mb-pad, 16px);
     border-radius: 0;
-    background: var(--mb-fill);
+    background: transparent;
   }
   .list-body .pj-grp-head.is-loose .pj-grp-name { font-size: 16px; font-weight: 500; }
 
@@ -470,6 +487,124 @@
   .pj-sess-t { font-size: 15px; }
   .pj-sess-tag { font-size: 11px; padding: 0 4px; }
   .pj-sess-empty { padding: 10px 10px 12px; font-size: 13px; }
+
+  /* 项目详情页里的「群聊与数字员工」区（2026-12-13 从项目列表搬进来）：
+     行不再靠左栏那套 15px 内缩，跟上面的统计卡对齐；组头收成一张圆角条。 */
+  .detail-body .pj-grp-head.is-loose.pj-detail-sec {
+    margin-top: 16px;
+    padding: 10px 16px;
+    border-radius: 10px;
+    background: var(--mb-fill);
+  }
+  .detail-body .pj-detail-sec .pj-grp-name { font-size: 16px; font-weight: 500; }
+  .detail-body .pj-detail-sec + .pj-sess-list { padding: 4px 0 12px; }
+
+  /*
+   * 四张统计卡（2026-12-13 用户："改成横向的，一行一个，像是微信通讯录的布局那样" →
+   * 看参考图后："改成这种布局，两边也不要有间隙"）。
+   * 2×2 网格在手机上像仪表盘；现在整页通栏，一张卡 = 一行（40px 彩色图标 + 名称 + 行尾数字），
+   * 行间内缩 hairline，跟微信通讯录同一套读法。
+   * **只覆盖窄屏**：PC 的 4 列卡片（style.css 的 .pj-stats）一个像素不动。
+   */
+  /* 详情页整页通栏：反吃 .detail-body 的左右内边距，统计行和下面的员工行都顶到屏幕边 */
+  body.mb-narrow #projDetail.detail-body {
+    padding-left: 0;
+    padding-right: 0;
+    padding-top: 12px;
+  }
+  body.mb-narrow .pj-stats {
+    grid-template-columns: 1fr;
+    gap: 0;
+    margin-top: 0;
+  }
+  body.mb-narrow .pj-card {
+    position: relative;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    min-height: 56px;
+    padding: 8px 16px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  body.mb-narrow .pj-card:hover { border-color: transparent; background: transparent; }
+  body.mb-narrow .pj-card:active { background: var(--mb-press, var(--active)); }
+  /* 行间线从头像右侧起（微信通讯录同款）：16 内边距 + 40 图标 + 12 间距 = 68 */
+  body.mb-narrow .pj-card + .pj-card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 68px;
+    right: 0;
+    height: 1px;
+    background: var(--line);
+    pointer-events: none;
+  }
+  /* 图标只在窄屏出现（PC 卡片保持原来的"大数字 + 副文案"） */
+  body.mb-narrow .pj-card-ico {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    flex: 0 0 40px;
+    border-radius: 8px;
+    color: #fff;
+  }
+  body.mb-narrow .pj-card-ico svg { width: 22px; height: 22px; }
+  body.mb-narrow .pj-stats .pj-card:nth-child(1) .pj-card-ico { background: #2f7cf6; }
+  body.mb-narrow .pj-stats .pj-card:nth-child(2) .pj-card-ico { background: #12b76a; }
+  body.mb-narrow .pj-stats .pj-card:nth-child(3) .pj-card-ico { background: #f79009; }
+  body.mb-narrow .pj-stats .pj-card:nth-child(4) .pj-card-ico { background: #b54708; }
+  body.mb-narrow .pj-card-k { order: 0; flex: none; font-size: 17px; color: var(--text); }
+  /* 副文案整段去掉（2026-12-13 用户截图："去掉这几个说明文案"）：
+     还没有任务 / 还没有跑过流程 / 项目名 / 到点自动干活，还没设 —— 这四句在行里只占位置；
+     数字压到行尾，通讯录式的一行只有「图标 + 名称 + 数字」。PC 卡片照旧保留副文案。 */
+  body.mb-narrow .pj-card-s { display: none; }
+  body.mb-narrow .pj-card-n { order: 2; flex: none; margin-left: auto; font-size: 17px; line-height: 1; }
+  body.mb-narrow .pj-card-go { display: none; }
+
+  /* 「群聊与数字员工」区：组头拉通成灰底分节条，行也顶到两边（微信通讯录的分节法） */
+  body.mb-narrow #projDetail .pj-grp-head.is-loose.pj-detail-sec {
+    margin-top: 12px;
+    padding: 7px 16px;
+    border-radius: 0;
+    background: var(--mb-fill);
+  }
+  body.mb-narrow #projDetail .pj-detail-sec .pj-grp-name {
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--mb-text-3, var(--dim));
+  }
+  body.mb-narrow #projDetail .pj-detail-sec + .pj-sess-list { padding: 0 0 12px; }
+  body.mb-narrow #projDetail .pj-sess {
+    position: relative;
+    min-height: 54px;
+    padding: 8px 16px;
+    border-radius: 0;
+  }
+  body.mb-narrow #projDetail .pj-sess + .pj-sess::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 58px;   /* 16 内边距 + 32 头像 + 10 间距 */
+    right: 0;
+    height: 1px;
+    background: var(--line);
+    pointer-events: none;
+  }
+  /*
+   * 末行收尾线（2026-12-13 用户："加分割线，个上面那个一样"）：行间线画在下一行的
+   * ::before 上，最后一个员工下面没有下一行。位置/粗细/颜色照抄上面那条
+   * （左 58px、1px、--line），用底边背景渐变补，别用 border（会通栏贯穿）。
+   */
+  body.mb-narrow #projDetail .pj-sess:last-child {
+    background-image: linear-gradient(var(--line), var(--line));
+    background-repeat: no-repeat;
+    background-position: 58px 100%;
+    background-size: calc(100% - 58px) 1px;
+  }
 
   /*
    * 行内那颗状态点（「● 10 人 · …」）：8px 圆点在 14px 文字里偏大且悬空，
@@ -691,14 +826,9 @@
   #listBody.mb-set .item[data-set] .line1 b { font-size: 17px; font-weight: 400; }
 
   /*
-   * 设置列表底部的退场行（2026-12-02）：原来挂在「我的 › 设置」子页底，子页撤了搬到这里。
-   * 与卡片同一套语言（不是红块按钮），只把字染 --bad、居中 —— iOS 设置页"退出登录"
-   * 就是这张卡。特异性带 #listBody.mb-set，压得住 style.css 那条桌面窄列的 12.5px。
+   * 设置列表底部的退场行（2026-12-02 建，2026-12-13 撤）：退场行搬回「我的」页
+   * （用户："手机端的把退出按钮从设置里拿出来，然后去掉设置菜单"），这里不再有那一行。
    */
-  #listBody.mb-set .mb-set-card .item.mb-set-out { justify-content: center; }
-  #listBody.mb-set .mb-set-card .item.mb-set-out .line1 b {
-    font-size: 17px; font-weight: 400; color: var(--bad);
-  }
 
   /*
    * 子页顶部已经有返回栏（`.mb-backbar`）写着「偏好设置」，内容区不该再挂一条同名标题 ——
@@ -974,7 +1104,7 @@
 
   .bubble {
     border: 0;
-    border-radius: var(--mb-r-bubble, 16px);
+    border-radius: 8px;
     background: var(--bubble);
     padding: 9px 12px;
     font-size: 16px;
@@ -990,6 +1120,18 @@
   .row.agent .bubble { background: none; border: 0; border-radius: 0; padding: 0; max-width: 100%; }
   .row.agent .bubble pre { margin-left: 0; margin-right: 0; }
   .row.agent .btime { left: 0; }
+  /*
+   * 2026-12-13 用户："对话双方的头像改成一样大小" —— 员工抬头那枚头像是桌面口径的
+   * 20px（style-ide.css），跟真人「我」的 .avatar.sm 32px 摆在一起一高一矮；
+   * 手机上统一抬到 32，名字仍在头像右侧，圆角跟聊天区其它头像一致。
+   */
+  .row.agent .agent-head .avatar {
+    width: 32px;
+    height: 32px;
+    flex-basis: 32px;
+    font-size: 13px;
+    border-radius: 10px;
+  }
 
   /* 时间戳：11px，贴着气泡下沿（绝对定位由 style.css 给，这里只调坐标和字号） */
   .btime { left: 40px; font-size: 11px; }
@@ -1387,6 +1529,22 @@ body.mb-chat {
 }
 
 body.mb-chat main {
+  grid-row: 1;
+}
+
+/*
+ * 页面自己带导航栏时（`.kb-l-head`：任务看板 / 任务卡 / 定时任务…），外层详情返回栏让位
+ * —— 2026-12-13 用户实报"手机端有双导航栏"：项目详情里点任务卡进看板，看板自己有一行
+ * 返回栏，外层详情返回栏还压在上面。跟 mb-chat 同一套收场：藏栏 + 把首行收回去，
+ * 否则会空出一条 52px 的缝。
+ */
+body.mb-detail-open:has(#pluginView .kb-l-head) .mb-backbar {
+  display: none;
+}
+body.mb-detail-open:has(#pluginView .kb-l-head) {
+  grid-template-rows: minmax(0, 1fr);
+}
+body.mb-detail-open:has(#pluginView .kb-l-head) main {
   grid-row: 1;
 }
 
@@ -2756,10 +2914,14 @@ body.mb-chat .chat-head .mb-chat-back {
     background: var(--mb-bubble-them, var(--panel));
     color: var(--mb-text, var(--text));
     border: 0;
-    border-radius: var(--mb-r-bubble, 16px);
-    padding: 9px 13px;
+    /* 2026-12-13 用户："气泡圆角减小" —— 16px 太圆，收到 8px（仍是对称圆角）。 */
+    border-radius: 8px;
+    /* 2026-12-13 用户："聊天只有一行的情况下，气泡高度和头像高度要一致" ——
+       16px 字号配 22px 行高、上下各 5px，单行正好 32px = .avatar.sm 的尺寸，
+       气泡顶边与头像顶边齐平；多行只是按 22px 一行往下长。 */
+    padding: 5px 12px;
     font-size: 16px;
-    line-height: 1.5;
+    line-height: 22px;
     max-width: 80%;
     /* 中文标点不落行首（「登录」被拆成两行很难看）；anywhere 管长词，strict 管标点 */
     line-break: strict;
@@ -5716,12 +5878,11 @@ body.tc-sheet-open .tc-page.tc-m .tc-main-scroll { overflow: hidden; }
   /* 白块通栏，页左右不再留 16 —— 留白由块内的 padding 自己给 */
   body.mb-narrow #groupView .detail-body { padding: 0 0 10px; }
 
-  /* hero：满宽白块，hairline 分界换成灰缝 */
+  /* hero（头像 + 团队名 + 发消息）整块去掉（2026-12-13 用户截图："手机端这个去掉"）：
+     团队名在顶部导航栏已经有了，发消息入口在项目详情的「群聊」行 —— 这一条在手机上纯重复。
+     页面直接从成员宫格开始。 */
   body.mb-narrow #groupView .hero {
-    margin: 0 0 10px;
-    padding: 16px;
-    border-bottom: 0;
-    background: var(--mb-surface, var(--side));
+    display: none;
   }
 
   /* 分组块：满宽白，块与块之间露 10px 页底灰 */
