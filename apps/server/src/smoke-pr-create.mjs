@@ -615,6 +615,12 @@ try {
     const l1 = await req(`/api/git/repos/${id}/prs`);
     check('GET /prs 列出开着的 PR（number/url/author/headSha）', l1.status === 200 && l1.b.prs?.[0]?.number === 77 && /github\.test/.test(l1.b.prs[0].url) && !!l1.b.prs[0].headSha, JSON.stringify(l1.b.prs?.[0]));
     check('没挂在卡上的 PR taskId=null', l1.b.prs?.[0]?.taskId === null, String(l1.b.prs?.[0]?.taskId));
+    /* 2026-12-15：没配 CI 的仓库 checks 恒为 none，检查门槛靠 baseProtected 决定拦不拦 */
+    check('/prs 带 baseProtected=false（main 没保护 → 不拿「未开始」拦合并）', l1.b.prs?.[0]?.baseProtected === false, String(l1.b.prs?.[0]?.baseProtected));
+    gh.seedBranchProtected('smoke/demo', 'main', true);
+    const lProtected = await req(`/api/git/repos/${id}/prs`);
+    check('/prs 带 baseProtected=true（有保护 → 照旧等检查）', lProtected.b.prs?.find((p) => p.number === 77)?.baseProtected === true, String(lProtected.b.prs?.find((p) => p.number === 77)?.baseProtected));
+    gh.seedBranchProtected('smoke/demo', 'main', false);
 
     /* 2026-12-10：当前分支的 PR 已合并（不在 open 列表里）也要能显示终态，不能落到「还没有 PR」 */
     gh.seed('smoke/demo', { number: 126, title: '已合并的改动', head: pushed.branch, base: 'main', state: 'merged' });

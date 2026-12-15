@@ -495,6 +495,9 @@ export async function handleGit(req, res, url) {
             } catch {
               /* 查不到就 unknown（界面显示"检查未知"），不挡合并按钮之外的别的事 */
             }
+            /* base 分支保护（2026-12-15）：没配 CI 的仓库 checks 恒为 none，若 base 根本没保护
+               （GitHub 自己都允许合），前端检查门槛不该再把它拦死。查不到给 null = 保守照旧拦。 */
+            const baseProtected = await git.branchProtected(ref, p.baseRef ?? row.defaultBranch ?? null);
             const card = linked.get(p.number) ?? null;
             return {
               ...p,
@@ -502,6 +505,7 @@ export async function handleGit(req, res, url) {
               taskStatus: card?.status ?? null,
               taskHandling: card ? cardHandling(card) : false,
               checks,
+              baseProtected,
             };
           }),
         );

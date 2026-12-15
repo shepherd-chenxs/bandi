@@ -34,6 +34,8 @@ export async function startGitHubMock() {
   const deletedRefs = []; // 被删掉的分支 ref
   /** 某个 commit 的 CI 结果（默认 none —— 现有用例靠"没有 CI"钉住闸的坏脾气） */
   const checks = new Map();
+  /** 分支保护（repo -> { branch: protected }）：2026-12-15 PR 列表判检查门槛用 */
+  const branches = new Map();
   /** Actions（2026-10-29 gate 明细 / 重跑用）：`${repo}#${sha}` -> { runs, jobs } */
   const actions = new Map();
   const reruns = []; // 被 POST /rerun 过的 run id
@@ -144,6 +146,15 @@ export async function startGitHubMock() {
           clone_url: `http://github.test/${repo}.git`,
           permissions: { push: true, pull: true, admin: false },
         });
+      }
+
+      /* GET /repos/{repo}/branches/{branch} —— 分支保护（PR 列表判「检查门槛该不该拦」） */
+      const branchReq = /^\/repos\/([^/]+\/[^/]+)\/branches\/(.+)$/.exec(pathname);
+      if (branchReq && req.method === 'GET') {
+        const repo = decodeURIComponent(branchReq[1]);
+        const name = decodeURIComponent(branchReq[2]);
+        const protectedMap = branches.get(repo) ?? {};
+        return send(res, 200, { name, protected: protectedMap[name] === true, commit: { sha: 'sha-main-1' } });
       }
 
       /* POST /repos/{repo}/pulls —— 建 */
@@ -259,6 +270,12 @@ export async function startGitHubMock() {
     deletedRefs,
     seed,
     seedChecks,
+    /** 预置分支保护（默认 false —— 没配 CI 的仓库靠它把合并按钮放出来） */
+    seedBranchProtected: (repo, branch, on = true) => {
+      const m = branches.get(repo) ?? {};
+      m[branch] = !!on;
+      branches.set(repo, m);
+    },
     /** 预置 Actions run（gate 明细 / 重跑的用例）：默认一条失败的 run，jobs 可选 */
     seedActions: (repo, sha, { conclusion = 'failure', jobs = [] } = {}) => {
       const run = { id: ++nextRunId, conclusion, html_url: 'http://github.test/log' };
@@ -273,6 +290,7 @@ export async function startGitHubMock() {
     lastHit: (re) => calls.filter((c) => re.test(`${c.method} ${c.pathname}`)).pop() ?? null,
     reset: () => {
       pulls.clear();
+      branches.clear();
       calls.length = 0;
       deletedRefs.length = 0;
       checks.clear();
