@@ -1486,7 +1486,12 @@ export async function renderGitRepos(root = $('pluginView')) {
        * 没配 CI 的仓库同理 —— 那本来就该去 GitHub 上看着合，不该在「可以合」里假装就绪。
        * 2026-11-24 起这条按仓库可关：requireGate=0 的仓库跳过，交给 GitHub 自己判。
        */
-      if (requireGate && p.checks?.state === 'none') return '这条提交上还没有检查结果 —— 等 gate 起来（刚建的 PR 一般几十秒）';
+      /*
+       * base 分支没有保护（baseProtected === false，2026-12-15 token-station PR #1 实报）：
+       * GitHub 自己都允许合，这条「检查还没起来」不该把合并按钮永久灰掉 —— 没配 CI 的仓库
+       * checks 恒为 none，开着检查门槛就再也合不了。查不到（null/undefined）照旧保守拦。
+       */
+      if (requireGate && p.checks?.state === 'none' && p.baseProtected !== false) return '这条提交上还没有检查结果 —— 等 gate 起来（刚建的 PR 一般几十秒）';
       if (p.checks?.state === 'unknown') return null; // 没拿到检查状态不拦 —— 由 GitHub 自己判，失败原话带回
       return null;
     };

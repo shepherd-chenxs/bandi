@@ -42,6 +42,10 @@ const RUN = [
   // 交付误投（2026-12-15，实报 PR #144）：仓库管家跨项目代管时，仓库要按「这次活的项目」选
   // （run → 项目 → root），交付默认只推已提交。真 handler + 两个本地裸仓库 + 假 GitHub。
   'apps/server/src/smoke-agent-deliver-repo.mjs',
+  // 仓库管家合并权（2026-12-15 用户拍板）：值班管家有 repo.merge 时，审阅流程的 pr-merge
+  // 在结论「值得合」+ 四闸 + SHA 锁全过时自动合；换没权限的人 / 拿不准 / CI 红则停待验收。
+  // 真流程引擎 + 本地裸仓库 + 假 GitHub。
+  'apps/server/src/smoke-agent-merge.mjs',
   // 产物发进聊天（2026-11-23）：员工把本地成片/图登记成会话附件，回话带可点 chip。
   // 纯静态断言，不起服务。
   'apps/server/src/smoke-agent-files.mjs',

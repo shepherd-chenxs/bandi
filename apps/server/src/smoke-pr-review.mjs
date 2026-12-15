@@ -220,5 +220,17 @@ await new Promise((r) => setTimeout(r, 50)); // handler 是异步调的（见 st
 check('30 秒节拍也会捡起没有经办人的动作节点', picked.includes('平台动作') && autoRuns === 2, JSON.stringify({ picked, runs: autoRuns }));
 check('那个动作任务已经进入「进行中」', store.listWorkflowTasks(pendingRun.id).at(-1)?.status === 'doing');
 
+console.log('\n⑪ 合并授权按岗位（2026-12-15 用户拍板：仓库管家有合并权）');
+const { can } = await import('./roles.mjs');
+check('仓库管家有 repo.merge', can({ roleKey: 'repo-keeper' }, 'repo.merge') === true);
+check('研发工程师没有 repo.merge', can({ roleKey: 'dev' }, 'repo.merge') === false);
+check('项目经理没有 repo.merge', can({ roleKey: 'pm' }, 'repo.merge') === false);
+check('没绑管家、也没开 autoMerge → 不合（can(null) 为假）', can(null, 'repo.merge') === false);
+/* 仓库关了检查门槛（requireGate=0）时，checks=none 不再当"没绿"拦住；pending / failure 照拦 */
+check('检查门槛关掉：none 可过', pr.evaluateGates({ verdict: 'worth', checksState: 'none', files: okFiles, requireGate: false }).pass === true);
+check('检查门槛关掉：pending 仍拦', pr.evaluateGates({ verdict: 'worth', checksState: 'pending', files: okFiles, requireGate: false }).pass === false);
+check('检查门槛关掉：failure 仍拦', pr.evaluateGates({ verdict: 'worth', checksState: 'failure', files: okFiles, requireGate: false }).pass === false);
+check('默认（不传 requireGate）仍按"没绿不算过"', pr.evaluateGates({ verdict: 'worth', checksState: 'none', files: okFiles }).pass === false);
+
 console.log(`\n${failed ? `✗ ${failed} 项没过` : '✓ 全部通过'}`);
 process.exit(failed ? 1 : 0);

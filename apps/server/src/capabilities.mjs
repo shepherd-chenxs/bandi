@@ -79,7 +79,7 @@ const COMMON_CAPS = [
   { ids: ['persona.notes'], text: '查某个员工记住的口径与踩过的坑（经验簿）' },
   { ids: ['persona.facts'], text: '查某个员工跑通轮次里抽出的验证命令 / 常改文件（事实层）' },
   { ids: ['card.patch'], text: '改**自己建的 / 自己当群助手那张**卡（状态 / 重跑 / 取消 / 改派）' },
-  { ids: ['card.pr'], text: '干完活把 PR 挂到卡上（关联 / 刷新 / 建 PR；合并一律要人）' },
+  { ids: ['card.pr'], text: '干完活把 PR 挂到卡上（关联 / 刷新 / 建 PR；合并一律走审阅流程或人来点）' },
   { ids: ['agent.gate'], text: '跑全量闸门（过没过 + 挂了哪几项 + 日志路径）' },
   { ids: ['agent.files'], text: '把本地文件发进聊天' },
 ];
@@ -96,7 +96,7 @@ const PM_CAPS = [
   },
 ];
 
-/* 交付权按权限：只有仓库管家（repo.deliver）拿得到。 */
+/* 交付权按权限：研发工程师与仓库管家（repo.deliver）拿得到。 */
 const REPO_CAPS = [
   {
     ids: ['agent.deliver'],

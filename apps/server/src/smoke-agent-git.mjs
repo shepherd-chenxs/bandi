@@ -65,6 +65,17 @@ check(!!env.BANDI_HOOK_LOG, '给了推送审计落点（agent-pushes.jsonl）');
 check(/git fetch|git push/.test(gitAbilityBrief()), '任务里会明说"你现在能推"（不说等于白给）');
 check(/--no-verify/.test(gitAbilityBrief()), '明说"不要绕闸"');
 
+/* 2026-12-15：交付权下放给研发后，gitAbilityBrief 不能再一律写"建 PR 归平台" */
+console.log('\n④ git 能力文案按交付权区分（2026-12-15：研发有 repo.deliver）');
+const devBrief = gitAbilityBrief({ persona: { roleKey: 'dev' } });
+const keeperBrief = gitAbilityBrief({ persona: { roleKey: 'repo-keeper' } });
+const pmBrief = gitAbilityBrief({ persona: { roleKey: 'pm' } });
+check(/\/api\/agent\/deliver/.test(devBrief), '研发拿到交付权 → 文案指向 POST /api/agent/deliver');
+check(!/归平台/.test(devBrief), '研发文案不再说"建 PR 归平台"');
+check(/\/api\/agent\/deliver/.test(keeperBrief), '仓库管家同样指向交付接口');
+check(/归平台/.test(pmBrief), '没有交付权的岗位仍按原口径（建 PR 归平台）');
+check(/归平台/.test(gitAbilityBrief()), '不传 persona 时保守按原口径（不误报有权）');
+
 try {
   fs.rmSync(tmp, { recursive: true, force: true });
 } catch {

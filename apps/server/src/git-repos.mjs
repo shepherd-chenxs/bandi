@@ -1650,6 +1650,26 @@ export async function pullChecks(repo, sha) {
 }
 
 /**
+ * base 分支在 GitHub 上有没有保护（2026-12-15 实报：token-station 的 PR #1 合不了）。
+ *
+ * 为什么需要它：检查门槛（requireGate）的初衷是「main 有分支保护时，检查没跑完会被 GitHub 拒」。
+ * 但没配 CI 的仓库（只有 tag 发版 workflow），checks.state 恒为 none，前端 blockReason 就把合并
+ * 按钮永久灰掉 —— 连 GitHub 本身都不拦（main 没有保护）也被平台拦死了。
+ * 这里只读 `GET /branches/{branch}` 的 `protected`（不需要 admin 权限）；读不到返回 null，
+ * 前端按「可能有保护」保守处理，行为不变。
+ */
+export async function branchProtected(repo, branch) {
+  const b = String(branch ?? '').trim();
+  if (!b) return null;
+  try {
+    const data = await ghFetch(repoApiPath(repo, `/branches/${encodeURIComponent(b)}`));
+    return typeof data?.protected === 'boolean' ? data.protected : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * gate 明细（2026-10-29 用户："界面如果不通过就卡住了，得有个修复功能"）：
  * 行上那颗 `gate ✗` 只会说"红了"，人只能跑去 GitHub 翻日志 —— 就地给出**红在哪**：
  *   · runs：这条 headSha 上每条 check 的结论 / 耗时 / 详情链接；

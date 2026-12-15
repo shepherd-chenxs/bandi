@@ -535,7 +535,7 @@ export function startRun({ thread, member, task, standing = null, watermark = 0,
   const agentTask =
     (cred ? `${baseTask}\n\n${runCredentialBrief({ pm: can(persona, 'card.create'), persona })}` : baseTask) +
     // 真发了 git 能力才说 —— 没说等于让它继续以为"代码动作归平台、我推不了"
-    (Object.keys(gitEnv).length ? `\n\n${gitAbilityBrief()}` : '') +
+    (Object.keys(gitEnv).length ? `\n\n${gitAbilityBrief({ persona })}` : '') +
     (sandboxBlocked
       ? `\n\n（权限提醒：你当前的权限档是「${effSandbox}」，这种档在无人审批的运行方式下跑不动命令 —— ` +
         `需要执行命令/改文件的动作这轮都会被拒。这不是网络或环境故障，别往"连不上/没工具"的方向诊断；` +

@@ -2691,10 +2691,15 @@ function permDetailHtml(persona, role, perms) {
         { call: 'POST /api/agent/cards/batch', note: '批量建卡' },
       ]
     : [];
-  // repo-keeper 额外
-  const repoApis = permKeys.includes('repo.deliver')
-    ? [{ call: 'POST /api/agent/deliver', note: '交付：推送→开 PR（默认只推已提交；仓库按这次活的项目选）' }]
-    : [];
+  // repo-keeper 额外（2026-12-15 加合并权：合并由审阅流程的 pr-merge 节点执行，不是员工手调接口）
+  const repoApis = [
+    ...(permKeys.includes('repo.deliver')
+      ? [{ call: 'POST /api/agent/deliver', note: '交付：推送→开 PR（默认只推已提交；仓库按这次活的项目选）' }]
+      : []),
+    ...(permKeys.includes('repo.merge')
+      ? [{ call: '流程节点：pr-merge', note: '合并：审阅结论「值得合」+ 四条闸 + SHA 锁全过时自动合；拿不准 / 闸没过停「待验收」' }]
+      : []),
+  ];
 
   const section = (title, items) => items.length ? `
     <div class="mb-role-section">
@@ -2719,7 +2724,7 @@ function permDetailHtml(persona, role, perms) {
         </div>
         ${section('通用能力（所有人）', commonApis)}
         ${permKeys.includes('card.create') ? section('PM 专属', pmApis) : ''}
-        ${permKeys.includes('repo.deliver') ? section('仓库专属', repoApis) : ''}
+        ${repoApis.length ? section('仓库专属', repoApis) : ''}
       </div>
     </div>
   `;

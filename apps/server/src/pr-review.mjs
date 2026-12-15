@@ -20,6 +20,7 @@ import * as store from './store.mjs';
 import * as git from './git-repos.mjs';
 import { registerActionNode, finishActionTask, startWorkflow, assignCurrentStep, abortWorkflow } from './workflows.mjs';
 import { upsertRepoCard } from './project-tasks.mjs';
+import { can } from './roles.mjs';
 
 const clip = (s, n) => {
   const t = String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -139,10 +140,13 @@ export const MAX_CHANGE_LINES = 400;
  * 合并四条闸（PRD 第六节判定表）——**纯函数**，冒烟钉它。
  * @returns {{ pass: boolean, reasons: string[] }} 没过的话 reasons 是说人话的原因清单
  */
-export function evaluateGates({ verdict, checksState = 'none', files = [], additions = 0, deletions = 0, maxLines = MAX_CHANGE_LINES } = {}) {
+export function evaluateGates({ verdict, checksState = 'none', files = [], additions = 0, deletions = 0, maxLines = MAX_CHANGE_LINES, requireGate = true } = {}) {
   const reasons = [];
   if (verdict !== 'worth') reasons.push('管理员结论不是「值得合」');
-  if (checksState !== 'success') {
+  // 仓库关掉检查门槛（requireGate=0）时，"没有 CI" 不算拦：这与界面那颗合并按钮同一条口径，
+  // 否则没配 CI 的仓库永远停在待验收，仓库管家的合并权等于摆设。pending / failure 仍然拦。
+  const checksOk = checksState === 'success' || (!requireGate && checksState === 'none');
+  if (!checksOk) {
     reasons.push(checksState === 'none' ? '没有 CI 检查结果（没绿不算过 —— 闸门的规矩）' : 'CI 有没过的检查');
   }
   const sensitive = touchSensitive(files);
@@ -211,26 +215,74 @@ export async function startPrReview({ repo, pr, projectId }) {
 /* ---------------------------------------------------------- 合并动作节点 */
 
 /**
- * 从**这一步之前最近一次有产出的办理**里拿管理员全文（result 是 resultOf 的 JSON，见 workflows.resultOf）。
+ * 一步办理的「全文」—— 结论解析只认原始回话，不认 result.summary。
+ *
+ * 2026-12-15 实报（PR #146）：审阅节点明明写了「结论：值得合」，合并节点却判成「⚠️ 拿不准」。
+ * 根因：`resultOf()` 只落 `{ state, summary, artifacts, error }`（界面只展示一句话/产物），
+ * 从没写过 `finalText` —— 老代码 `JSON.parse(result).finalText` 永远拿到空串。
+ * 全文其实一直在两个地方：
+ *   · `run_events` 的最后一条 `__done` 事件（`finalText` 原文，`[完成]` 还没被剥）；
+ *   · 没留事件的老数据 → 该 run 在会话里的最后一条 assistant 消息。
+ * 两处都按「这一步自己的 agentRunId」取 —— 一步多轮时只认最后一轮，不串到别的步骤。
+ */
+function fullTextOfWorkflowTask(task) {
+  if (!task) return '';
+  if (task.result) {
+    try {
+      const saved = String(JSON.parse(task.result)?.finalText ?? '');
+      if (saved) return saved; // 兼容手工/老数据里带 finalText 的形状
+    } catch {
+      /* 坏 JSON 当没有，继续往下找原文 */
+    }
+  }
+  const runId = task.agentRunId;
+  if (runId) {
+    let done = null;
+    try {
+      for (const ev of store.listRunEvents(runId)) {
+        try {
+          const evt = JSON.parse(ev.evt);
+          if (evt?.type === '__done') done = evt;
+        } catch {
+          /* 坏事件跳过 */
+        }
+      }
+    } catch {
+      /* 取不到事件就走消息兜底 */
+    }
+    if (typeof done?.finalText === 'string' && done.finalText) return done.finalText;
+  }
+  if (task.conversationId) {
+    try {
+      const msgs = store
+        .listMessages(task.conversationId)
+        .filter((m) => m.role === 'assistant' && (!runId || m.runId === runId) && String(m.text ?? '').trim());
+      const last = msgs[msgs.length - 1];
+      if (last) return String(last.text);
+    } catch {
+      /* 会话读不到就当没有 */
+    }
+  }
+  return '';
+}
+
+/**
+ * 从**这一步之前最近一次有产出的办理**里拿管理员全文。
  *
  * 原来写死 `nodeId === 'n1'`（只认「PR 审阅」模板）。2026-10-25 加了第二条内建流程
  * 「PR 交付」：那条流程的审阅节点叫 n3，合并节点还是这一颗 ——
  * 合并逻辑凭什么要认识别人的节点 id？所以改成**按时间倒着找最近一份带 result 的办理**：
  * 合并节点自己是"当前这一步"，没有 result；再往前就是刚刚办完的审阅。
  * 这样模板怎么改名/换 id，合并都只认"上一个办完的人说了什么"。
+ *
+ * 找到最近一份就停（哪怕全文是空）—— 不能退到更早的「开发完成」，
+ * 那是研发的自述，不是管理员结论；把它当结论解析只会得到「拿不准」。
  */
 function reviewTextOf(runId) {
   const tasks = store.listWorkflowTasks(runId);
   for (let i = tasks.length - 1; i >= 0; i -= 1) {
-    const raw = tasks[i]?.result;
-    if (!raw) continue;
-    try {
-      // 找到最近一份就停（哪怕 finalText 是空）—— 不能退到更早的「开发完成」，
-      // 那是研发的自述，不是管理员结论；把它当结论解析只会得到「拿不准」。
-      return String(JSON.parse(raw)?.finalText ?? '');
-    } catch {
-      return '';
-    }
+    if (!tasks[i]?.result) continue;
+    return fullTextOfWorkflowTask(tasks[i]);
   }
   return '';
 }
@@ -276,12 +328,15 @@ async function runMergeNode({ runId, task }) {
 
   const files = await git.listPullFiles(repo, number);
   const checks = await git.getChecks(repo, pull.headSha);
+  const repoRow = store.getGitRepoByRef(repo);
   const gates = evaluateGates({
     verdict,
     checksState: checks.state,
     files,
     additions: pull.additions,
     deletions: pull.deletions,
+    // 查不到仓行时保守当"要检查"（requireGate 删掉默认是 1，别因一次读失败放宽闸）
+    requireGate: repoRow?.requireGate !== 0,
   });
 
   // 结论先落卡 —— 无论后面走哪条分支，人都该在卡上直接看到管理员的判断
@@ -318,8 +373,14 @@ async function runMergeNode({ runId, task }) {
     store.touchWorkflowRun(runId);
     return;
   }
-  const repoRow = store.getGitRepoByRef(repo);
-  if (!repoRow?.autoMerge) {
+  /*
+   * 授权（2026-12-15 用户拍板）：值班管家有 `repo.merge` 就等于"这个仓库的合并交给管家"，
+   * 不再要求雇主在仓库设置里另勾一次自动合并。仓库开关 autoMerge 仍然算授权（存量仓库照旧），
+   * 两者是"或"：权限位是岗位口径，开关是仓库口径，谁给了都放行。
+   * 结论 / 四闸 / SHA 锁一个都不放宽 —— 拿不准、闸没过照样停「待验收」。
+   */
+  const keeper = repoRow?.keeperPersonaId ? store.getPersona(repoRow.keeperPersonaId) : null;
+  if (!repoRow?.autoMerge && !can(keeper, 'repo.merge')) {
     store.updateWorkflowTask(task.id, {
       status: 'review',
       note: '审阅通过、四条闸全过。点「通过」就合并；想全自动，去「工作台 → 研发 → 代码托管」给这个仓库勾上「自动合并」',
